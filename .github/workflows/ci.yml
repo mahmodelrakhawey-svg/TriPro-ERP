@@ -45,6 +45,10 @@ jobs:
 
       - name: Run Test Suite
         run: npm run test -- --run
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://unit-test-placeholder.supabase.co' }}
+          VITE_SUPABASE_KEY: ${{ secrets.VITE_SUPABASE_KEY || 'unit-test-anon-key-placeholder' }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_KEY || 'unit-test-anon-key-placeholder' }}
 
       - name: Build Application
         run: npm run build
