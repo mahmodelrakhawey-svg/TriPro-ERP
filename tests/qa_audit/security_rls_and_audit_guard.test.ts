@@ -38,5 +38,20 @@ describe('🛡️ QA Audit — Multi-Tenancy, SQL Immutability & Security Guards
     expect(immutabilitySql).toContain('trg_guard_%I_status_downgrade');
     expect(rlsSql).toContain('trg_guard_profile_role_tampering');
     expect(lockingSql).toContain('FOR UPDATE');
+
+    const atomicJeSql = fs.readFileSync(
+      path.resolve(process.cwd(), 'sql_updates/2026-12-01_atomic_update_journal_entry_rpc.sql'),
+      'utf8'
+    );
+    const schemaRpcs = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), 'supabase/schema_rpcs.json'), 'utf8')
+    );
+
+    expect(atomicJeSql).toContain('update_journal_entry_atomic');
+    expect(atomicJeSql).toContain('FOR UPDATE');
+    expect(atomicJeSql).toContain('TRIPRO_BALANCE_GUARD');
+    expect(atomicJeSql).toContain('FROM PUBLIC, anon');
+    expect(schemaRpcs.update_journal_entry_atomic).toContain('p_entry_id');
+    expect(schemaRpcs.update_journal_entry_atomic).toContain('p_org_id');
   });
 });

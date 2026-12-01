@@ -13,7 +13,7 @@ import { createJournalEntrySchema } from '../../utils/validationSchemas';
 import { ApprovalWorkflowService } from '../../services/approvalWorkflowService';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
 const JournalEntryForm = () => {
-  const { accounts, costCenters, addEntry, can, currentUser } = useAccounting();
+  const { accounts, costCenters, addEntry, can, currentUser, refreshData } = useAccounting();
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [description, setDescription] = useState('');
   const [reference, setReference] = useState('');
@@ -280,15 +280,10 @@ const JournalEntryForm = () => {
       const userOrgId = getActiveOrgIdSync(fallbackOrgId) || await resolveActiveOrgId(fallbackOrgId);
       const finalReference = reference.trim() || `MAN-${Date.now().toString().slice(-6)}`;
 
-      if (editingId && currentUser?.role !== 'demo') {
-        let delJeQuery = supabase.from('journal_entries').delete().eq('id', editingId);
-        if (userOrgId) delJeQuery = delJeQuery.eq('organization_id', userOrgId);
-        const { error: deleteError } = await delJeQuery;
-        if (deleteError) throw deleteError;
-      }
-
       // 🛡️ فحص مسار وسلسلة الاعتمادات لقيود اليومية اليدوية
       const totalAmount = lines.reduce((sum, l) => sum + Number(l.debit || 0), 0);
+      let requiresApproval = false;
+      let workflowName = '';
 
       try {
         const approval = await ApprovalWorkflowService.checkAndSubmit({
@@ -296,32 +291,64 @@ const JournalEntryForm = () => {
           docType: 'JOURNAL_ENTRY',
           amount: totalAmount,
           docId: editingId || crypto.randomUUID(),
-          docRef: result.data.reference,
+          docRef: result.data.reference || finalReference,
           requesterName: (currentUser as any)?.name || (currentUser as any)?.full_name || 'محاسب النظام'
         });
-
-        if (approval.requires_approval) {
-          await addEntry({
-            date: result.data.date,
-            reference: result.data.reference,
-            description: `[قيد معلق للاعتماد: ${approval.workflow_name}] ${result.data.description || ''}`.trim(),
-            lines: lines.map(l => ({
-              accountId: l.account_id,
-              debit: Number(l.debit || 0),
-              credit: Number(l.credit || 0),
-              costCenterId: l.cost_center_id
-            })),
-            status: 'draft',
-            attachments
-          });
-
-          toast.warning(`تم حفظ القيد كمسودة وتوجيهه للاعتماد بموجب مسار "${approval.workflow_name}" ⏳`);
-          submitLockRef.current = false;
-          setIsSubmitting(false);
-          return navigate('/general-journal');
-        }
+        requiresApproval = Boolean(approval.requires_approval);
+        workflowName = approval.workflow_name || '';
       } catch (appErr) {
         logger.warn('Approval workflow check notice for journal entry:', appErr);
+      }
+
+      const targetStatus: 'draft' | 'posted' = requiresApproval ? 'draft' : 'posted';
+      const targetDescription = requiresApproval
+        ? `[قيد معلق للاعتماد: ${workflowName}] ${result.data.description || ''}`.trim()
+        : result.data.description;
+
+      if (editingId && currentUser?.role !== 'demo' && userOrgId) {
+        // 🔒 تعديل ذري بالكامل داخل Transaction واحدة عبر Postgres RPC لمنع ضياع القيد
+        const { error: rpcError } = await supabase.rpc('update_journal_entry_atomic', {
+          p_entry_id: editingId,
+          p_org_id: userOrgId,
+          p_date: result.data.date,
+          p_reference: result.data.reference,
+          p_description: targetDescription,
+          p_status: targetStatus,
+          p_lines: lines.map(l => ({
+            account_id: l.account_id,
+            debit: Number(l.debit || 0),
+            credit: Number(l.credit || 0),
+            cost_center_id: l.cost_center_id || null,
+          })),
+        });
+        if (rpcError) throw rpcError;
+        await refreshData?.();
+
+        if (requiresApproval) {
+          toast.warning(`تم تعديل القيد وحفظه كمسودة للاعتماد بموجب مسار "${workflowName}" ⏳`);
+        } else {
+          toast.success('تم تعديل القيد بنجاح.');
+        }
+        return navigate('/general-journal');
+      }
+
+      if (requiresApproval) {
+        await addEntry({
+          date: result.data.date,
+          reference: result.data.reference,
+          description: targetDescription,
+          lines: lines.map(l => ({
+            accountId: l.account_id,
+            debit: Number(l.debit || 0),
+            credit: Number(l.credit || 0),
+            costCenterId: l.cost_center_id
+          })),
+          status: 'draft',
+          attachments
+        });
+
+        toast.warning(`تم حفظ القيد كمسودة وتوجيهه للاعتماد بموجب مسار "${workflowName}" ⏳`);
+        return navigate('/general-journal');
       }
 
       // استخدام البيانات التي تم التحقق منها

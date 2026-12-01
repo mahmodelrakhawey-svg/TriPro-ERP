@@ -1356,6 +1356,15 @@
     "p_unit_cost",
     "p_warehouse_id"
   ],
+  "update_journal_entry_atomic": [
+    "p_date",
+    "p_description",
+    "p_entry_id",
+    "p_lines",
+    "p_org_id",
+    "p_reference",
+    "p_status"
+  ],
   "update_program_enrolled_count": [],
   "update_single_supplier_balance": [
     "p_org_id",
