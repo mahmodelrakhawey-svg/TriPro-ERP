@@ -41,14 +41,14 @@ export default defineConfig(({ mode }) => {
         concurrent: false,
       },
 
-      // ✅ حقن متغيرات البيئة
+      // ✅ حقن متغيرات البيئة (يدعم process.env في GitHub Actions و .env.integration محلياً)
       env: {
         ...env,
-        INT_SUPABASE_URL: env.INT_SUPABASE_URL ?? '',
-        INT_SUPABASE_ANON_KEY: env.INT_SUPABASE_ANON_KEY ?? '',
-        INT_SUPABASE_SERVICE_KEY: env.INT_SUPABASE_SERVICE_KEY ?? '',
-        INT_TEST_ADMIN_EMAIL: env.INT_TEST_ADMIN_EMAIL ?? '',
-        INT_TEST_ADMIN_PASSWORD: env.INT_TEST_ADMIN_PASSWORD ?? '',
+        INT_SUPABASE_URL: process.env.INT_SUPABASE_URL || env.INT_SUPABASE_URL || '',
+        INT_SUPABASE_ANON_KEY: process.env.INT_SUPABASE_ANON_KEY || env.INT_SUPABASE_ANON_KEY || '',
+        INT_SUPABASE_SERVICE_KEY: process.env.INT_SUPABASE_SERVICE_KEY || env.INT_SUPABASE_SERVICE_KEY || '',
+        INT_TEST_ADMIN_EMAIL: process.env.INT_TEST_ADMIN_EMAIL || env.INT_TEST_ADMIN_EMAIL || '',
+        INT_TEST_ADMIN_PASSWORD: process.env.INT_TEST_ADMIN_PASSWORD || env.INT_TEST_ADMIN_PASSWORD || '',
       },
 
       // ✅ تقرير مفصل
