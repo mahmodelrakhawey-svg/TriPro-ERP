@@ -115,3 +115,36 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  staging-integration-tests:
+    name: Live Staging Integration & RLS Tests
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    env:
+      INT_SUPABASE_URL: ${{ secrets.INT_SUPABASE_URL }}
+      INT_SUPABASE_ANON_KEY: ${{ secrets.INT_SUPABASE_ANON_KEY }}
+      INT_SUPABASE_SERVICE_KEY: ${{ secrets.INT_SUPABASE_SERVICE_KEY }}
+      INT_TEST_ADMIN_EMAIL: ${{ secrets.INT_TEST_ADMIN_EMAIL }}
+      INT_TEST_ADMIN_PASSWORD: ${{ secrets.INT_TEST_ADMIN_PASSWORD }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18.x'
+
+      - name: Install Dependencies
+        if: ${{ env.INT_SUPABASE_SERVICE_KEY != '' && env.INT_SUPABASE_URL != '' }}
+        run: npm ci
+
+      - name: Run Live Staging Integration Tests
+        if: ${{ env.INT_SUPABASE_SERVICE_KEY != '' && env.INT_SUPABASE_URL != '' }}
+        run: npx vitest run --config vitest.integration.config.ts
+
+      - name: Skip Notice (Staging Secrets Not Configured)
+        if: ${{ env.INT_SUPABASE_SERVICE_KEY == '' || env.INT_SUPABASE_URL == '' }}
+        run: echo "⏭️ Skipping live integration tests — INT_SUPABASE_* Staging secrets not configured in GitHub Actions."
+
+
