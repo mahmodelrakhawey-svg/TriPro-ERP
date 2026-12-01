@@ -455,16 +455,13 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
   }, [fetchTransfers, fetchProducts]);
 
   const cancelStockTransfer = useCallback(async (id: string): Promise<void> => {
-    const effectiveOrg = targetOrgId || currentUser?.organization_id;
-    let query = supabase.from('stock_transfers').update({ status: 'cancelled' }).eq('id', id);
-    if (effectiveOrg && effectiveOrg !== 'org-default-offline') {
-      query = query.eq('organization_id', effectiveOrg);
-    }
-    const { error } = await query;
+    const { error } = await supabase.rpc('cancel_stock_transfer', { p_transfer_id: id });
     if (error) throw error;
     showToast?.('تم إلغاء طلب التحويل', 'info');
     await fetchTransfers(true);
-  }, [targetOrgId, currentUser, showToast, fetchTransfers]);
+    invalidateProducts(targetOrgId);
+    await fetchProducts(true);
+  }, [targetOrgId, showToast, fetchTransfers, fetchProducts]);
 
   const addWarehouse = useCallback(async (warehouse: Partial<Warehouse>): Promise<void> => {
     const effectiveOrg = targetOrgId || currentUser?.organization_id;

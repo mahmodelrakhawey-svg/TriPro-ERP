@@ -93,4 +93,12 @@ describe('🔒 [Integration] HR, Finance RLS & Cross-Tenant Protection — قا�
 
     expect(error).not.toBeNull();
   });
+
+  runIf('5. يرفض cancel_stock_transfer أي تحويل غير موجود أو تابع لمنظمة أخرى', async () => {
+    const fakeTransferId = '00000000-0000-0000-0000-000000000777';
+    const { error } = await adminClient.client.rpc('cancel_stock_transfer', {
+      p_transfer_id: fakeTransferId,
+    });
+    expect(error).not.toBeNull();
+  });
 });
