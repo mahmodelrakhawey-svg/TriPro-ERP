@@ -214,7 +214,7 @@ export const HrProvider: React.FC<HrProviderProps> = ({
     }
     showToast?.('تمت إضافة الموظف بنجاح ✅', 'success');
     logActivity?.('إضافة موظف', `موظف: ${data.full_name || ''}`);
-    await fetchEmployees();
+    await fetchEmployees(true);
   }, [targetOrgId, sanitizeEmployeePayload, logActivity, showToast, fetchEmployees]);
 
   const updateEmployee = useCallback(async (id: string, data: Partial<Employee>): Promise<void> => {
@@ -232,7 +232,7 @@ export const HrProvider: React.FC<HrProviderProps> = ({
     }
     showToast?.('تم تعديل بيانات الموظف بنجاح ✅', 'success');
     logActivity?.('تعديل موظف', `موظف: ${id}`);
-    await fetchEmployees();
+    await fetchEmployees(true);
   }, [targetOrgId, sanitizeEmployeePayload, logActivity, showToast, fetchEmployees]);
 
   const deleteEmployee = useCallback(async (id: string, reason?: string): Promise<void> => {
@@ -255,7 +255,7 @@ export const HrProvider: React.FC<HrProviderProps> = ({
     }
     showToast?.('تم إنهاء خدمة الموظف بنجاح', 'info');
     logActivity?.('إنهاء خدمة موظف', `السبب: ${reason || 'غير محدد'}`);
-    await fetchEmployees();
+    await fetchEmployees(true);
   }, [targetOrgId, logActivity, showToast, fetchEmployees]);
 
   const runPayroll = useCallback(async (month: number, year: number, date: string, treasuryId: string, data: any[], orgIdParam?: string): Promise<void> => {
@@ -277,7 +277,7 @@ export const HrProvider: React.FC<HrProviderProps> = ({
 
     showToast?.('تم صرف الرواتب وترحيل القيود المحاسبية بنجاح ✅', 'success');
     logActivity?.('تنفيذ مسير الرواتب', `شهر: ${month}/${year}`);
-    await fetchEmployees();
+    await fetchEmployees(true);
   }, [targetOrgId, logActivity, showToast, fetchEmployees]);
 
   const runPayrollAccrual = useCallback(async (month: number, year: number, date: string, data: any[], orgIdParam?: string): Promise<any> => {
@@ -298,7 +298,7 @@ export const HrProvider: React.FC<HrProviderProps> = ({
 
     showToast?.('تم إنشاء وترحيل قيد استحقاق الرواتب بنجاح ✅', 'success');
     logActivity?.('استحقاق الرواتب', `شهر: ${month}/${year}`);
-    await fetchEmployees();
+    await fetchEmployees(true);
     return resData;
   }, [targetOrgId, logActivity, showToast, fetchEmployees]);
 
@@ -321,7 +321,7 @@ export const HrProvider: React.FC<HrProviderProps> = ({
 
     showToast?.('تم صرف الرواتب المستحقة وتسوية القيود بنجاح ✅', 'success');
     logActivity?.('سداد رواتب مستحقة', `سداد مسير رقم: ${params.payrollId || ''}`);
-    await fetchEmployees();
+    await fetchEmployees(true);
     return resData;
   }, [targetOrgId, logActivity, showToast, fetchEmployees]);
 
@@ -362,7 +362,11 @@ export const HrProvider: React.FC<HrProviderProps> = ({
             await supabase.from('journal_lines').delete().in('journal_entry_id', jeIds);
             await supabase.from('journal_entries').delete().in('id', jeIds);
           }
-          await supabase.from('payrolls').delete().eq('id', payrollId);
+          let delPayrollQ = supabase.from('payrolls').delete().eq('id', payrollId);
+          if (effectiveOrg && effectiveOrg !== 'org-default-offline') {
+            delPayrollQ = delPayrollQ.eq('organization_id', effectiveOrg);
+          }
+          await delPayrollQ;
         }
 
         if (effectiveOrg && effectiveOrg !== 'org-default-offline') {
@@ -383,7 +387,7 @@ export const HrProvider: React.FC<HrProviderProps> = ({
       throw new Error(errMsg || 'فشل إلغاء قيد الاستحقاق');
     }
 
-    await fetchEmployees();
+    await fetchEmployees(true);
   }, [targetOrgId, logActivity, showToast, fetchEmployees]);
 
   const value = useMemo<HrDomainState>(() => ({

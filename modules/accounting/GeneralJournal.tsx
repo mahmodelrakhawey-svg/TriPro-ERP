@@ -732,7 +732,9 @@ const GeneralJournal: React.FC = () => {
       // 1. إذا كان القيد مسودة، حذفه مباشرة
       if (!isPosted) {
         await supabase.from('journal_lines').delete().eq('journal_entry_id', entryId);
-        const { error: delErr } = await supabase.from('journal_entries').delete().eq('id', entryId);
+        let delDraftQ = supabase.from('journal_entries').delete().eq('id', entryId);
+        if (orgId) delDraftQ = delDraftQ.eq('organization_id', orgId);
+        const { error: delErr } = await delDraftQ;
         if (delErr) throw delErr;
         toast.success('تم حذف القيد المسودة بنجاح.');
         await clearCache();
@@ -867,9 +869,9 @@ const GeneralJournal: React.FC = () => {
 
       const orphanedIds = orphanedEntries.map(e => e.id);
 
-      await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).in('id', orphanedIds);
+      await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).in('id', orphanedIds).eq('organization_id', orgId);
       await supabase.from('journal_lines').delete().in('journal_entry_id', orphanedIds);
-      await supabase.from('journal_entries').delete().in('id', orphanedIds);
+      await supabase.from('journal_entries').delete().in('id', orphanedIds).eq('organization_id', orgId);
 
       try {
         await supabase.rpc('recalculate_all_system_balances', { p_org_id: orgId });
@@ -888,7 +890,7 @@ const GeneralJournal: React.FC = () => {
   };
 
   const handleCleanDuplicateChequeEntries = async () => {
-    const orgId = (currentUser as any)?.organization_id || (currentUser as any)?.user_metadata?.org_id;
+    const orgId = currentSelectedOrgId || (currentUser as any)?.organization_id || (currentUser as any)?.user_metadata?.org_id;
     if (!orgId) return;
 
     if (!window.confirm('هل تريد فحص وتنظيف جميع قيود الشيكات المكررة والإبقاء على قيد واحد فقط لكل شيك؟\n\nسيتم تصحيح أرصدة البنوك وأوراق القبض/الدفع تلقائياً.')) {
@@ -935,7 +937,7 @@ const GeneralJournal: React.FC = () => {
       }
 
       await supabase.from('journal_lines').delete().in('journal_entry_id', duplicateIdsToDelete);
-      const { error: delErr } = await supabase.from('journal_entries').delete().in('id', duplicateIdsToDelete);
+      const { error: delErr } = await supabase.from('journal_entries').delete().in('id', duplicateIdsToDelete).eq('organization_id', orgId);
       if (delErr) throw delErr;
 
       try {
@@ -966,9 +968,13 @@ const GeneralJournal: React.FC = () => {
       });
 
       if (rpcError) {
-        await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).eq('id', entryId);
+        let updQ = supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).eq('id', entryId);
+        if (orgId) updQ = updQ.eq('organization_id', orgId);
+        await updQ;
         await supabase.from('journal_lines').delete().eq('journal_entry_id', entryId);
-        const { error: delErr } = await supabase.from('journal_entries').delete().eq('id', entryId);
+        let delQ = supabase.from('journal_entries').delete().eq('id', entryId);
+        if (orgId) delQ = delQ.eq('organization_id', orgId);
+        const { error: delErr } = await delQ;
         if (delErr) throw delErr;
       }
 
@@ -1042,9 +1048,13 @@ const GeneralJournal: React.FC = () => {
         });
 
         if (rpcError) {
-          await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).eq('id', entry.id);
+          let updOrphQ = supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).eq('id', entry.id);
+          if (orgId) updOrphQ = updOrphQ.eq('organization_id', orgId);
+          await updOrphQ;
           await supabase.from('journal_lines').delete().eq('journal_entry_id', entry.id);
-          await supabase.from('journal_entries').delete().eq('id', entry.id);
+          let delOrphQ = supabase.from('journal_entries').delete().eq('id', entry.id);
+          if (orgId) delOrphQ = delOrphQ.eq('organization_id', orgId);
+          await delOrphQ;
         }
       }
 

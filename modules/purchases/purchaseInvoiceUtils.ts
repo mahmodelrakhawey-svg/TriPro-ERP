@@ -122,7 +122,7 @@ export function calculatePurchaseInvoiceTotals(
       : 0;
     const itemApportionedInvoiceDiscount = invoiceDiscountAmount * share;
     const itemTaxableBase = Math.max(0, item.netBeforeInvoiceDiscount - itemApportionedInvoiceDiscount);
-    const itemTax = itemTaxableBase * (item.effectiveTaxRate / 100);
+    const itemTax = round2(itemTaxableBase * (item.effectiveTaxRate / 100));
     const lineTotal = item.netBeforeInvoiceDiscount + itemTax;
 
     totalTax += itemTax;
@@ -132,7 +132,7 @@ export function calculatePurchaseInvoiceTotals(
       itemDiscount: round2(item.itemDiscount),
       netBeforeInvoiceDiscount: round2(item.netBeforeInvoiceDiscount),
       effectiveTaxRate: item.effectiveTaxRate,
-      itemTax: round2(itemTax),
+      itemTax,
       lineTotal: round2(lineTotal)
     };
   });

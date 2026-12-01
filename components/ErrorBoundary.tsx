@@ -8,6 +8,7 @@ interface Props {
   fallbackTitle?: string;
   moduleName?: string;
   onReset?: () => void;
+  resetKey?: string | number;
 }
 
 interface State {
@@ -39,6 +40,18 @@ export class ErrorBoundary extends Component<Props, State> {
       fallbackTitle: this.props.fallbackTitle,
       componentStack: errorInfo.componentStack || undefined
     });
+  }
+
+  public componentDidUpdate(prevProps: Props) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({
+        hasError: false,
+        error: null,
+        errorInfo: null,
+        showDetails: false,
+        copied: false
+      });
+    }
   }
 
   private handleReset = () => {

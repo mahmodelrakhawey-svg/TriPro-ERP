@@ -531,7 +531,7 @@ const MainLayout = () => {
                 {/* إضافة هوامش للطباعة وللشريط السفلي في الموبايل لتجنب تغطية المحتوى */}
                 <main className="flex-1 p-3 sm:p-5 lg:p-8 pb-24 sm:pb-6 lg:pb-8 overflow-y-scroll bg-slate-50 print:bg-white print:p-0 print:overflow-visible print:h-auto print:mt-24 print:mb-12">
                     <div className="max-w-7xl mx-auto print:max-w-none print:w-full print:px-4">
-                        <ErrorBoundary fallbackTitle="حدث خطأ غير متوقع أثناء تحميل الصفحة">
+                        <ErrorBoundary fallbackTitle="حدث خطأ غير متوقع أثناء تحميل الصفحة" resetKey={location.pathname}>
                         <Suspense fallback={<LazyLoadingFallback />}>
                         <Routes>
                 {/* المسارات الأساسية */}
@@ -1035,6 +1035,7 @@ const AppContent = () => {
   return (
     <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       {/* The single source of truth for authentication is now `currentUser` from the context */}
+      <ErrorBoundary fallbackTitle="حدث خطأ غير متوقع في النظام">
       <Suspense fallback={<LazyLoadingFallback />}>
         <Routes>
           {/* 1. المسارات العامة (متاحة للجميع دون تسجيل دخول) */}
@@ -1049,6 +1050,7 @@ const AppContent = () => {
           <Route path="/*" element={<ProtectedRoute><MainLayout /></ProtectedRoute>} />
         </Routes>
       </Suspense>
+      </ErrorBoundary>
     </HashRouter>
   );
 };

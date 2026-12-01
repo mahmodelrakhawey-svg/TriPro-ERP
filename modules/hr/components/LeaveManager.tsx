@@ -165,6 +165,10 @@ export default function LeaveManager() {
   // Submit Leave Request
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (currentUser?.role === 'demo') {
+      showToast('لا يمكن تقديم طلبات إجازة في النسخة التجريبية', 'warning');
+      return;
+    }
     if (!formEmpId) {
       showToast('يرجى اختيار الموظف', 'warning');
       return;
@@ -198,6 +202,10 @@ export default function LeaveManager() {
   // Decision on Request (Approve / Reject)
   const handleSaveDecision = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (currentUser?.role === 'demo') {
+      showToast('لا يمكن اعتماد أو رفض الإجازات في النسخة التجريبية', 'warning');
+      return;
+    }
     if (!activeRequest) return;
 
     try {
@@ -236,7 +244,7 @@ export default function LeaveManager() {
 
           // If current leave is active today, update employee status to on_leave
           if (activeRequest.start_date <= todayStr && todayStr <= activeRequest.end_date) {
-            await supabase.from('employees').update({ status: 'on_leave' }).eq('id', activeRequest.employee_id);
+            await supabase.from('employees').update({ status: 'on_leave' }).eq('id', activeRequest.employee_id).eq('organization_id', orgId);
           }
 
           // Loop each day in the approved range and sync attendance logs

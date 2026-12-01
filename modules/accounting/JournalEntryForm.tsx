@@ -1,5 +1,5 @@
 import { logger } from '../../utils/logger';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Plus, Trash2, Save, Wand2, Loader2, BookPlus, Building, Info, Upload, X, Copy, Search, AlertTriangle } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { analyzeTransactionText } from '../../services/geminiService';
@@ -26,6 +26,7 @@ const JournalEntryForm = () => {
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<any>({});
   const toast = useToastNotification();
@@ -222,18 +223,22 @@ const JournalEntryForm = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || isSubmitting) return;
+    submitLockRef.current = true;
     setIsSubmitting(true);
     setErrors({});
 
     if (editingId) {
         if (!can('accounting', 'update')) {
             toast.error('ليس لديك صلاحية تعديل القيود');
+            submitLockRef.current = false;
             setIsSubmitting(false);
             return;
         }
     } else {
         if (!can('accounting', 'create')) {
             toast.error('ليس لديك صلاحية إنشاء قيود');
+            submitLockRef.current = false;
             setIsSubmitting(false);
             return;
         }
@@ -265,21 +270,25 @@ const JournalEntryForm = () => {
         });
         setErrors(formattedErrors);
         toast.error('يرجى تصحيح الأخطاء في النموذج.');
+        submitLockRef.current = false;
         setIsSubmitting(false);
         return;
       }
 
       // 3. البيانات صالحة، استمر في الحفظ
+      const fallbackOrgId = (currentUser as any)?.organization_id || (currentUser as any)?.user_metadata?.org_id;
+      const userOrgId = getActiveOrgIdSync(fallbackOrgId) || await resolveActiveOrgId(fallbackOrgId);
       const finalReference = reference.trim() || `MAN-${Date.now().toString().slice(-6)}`;
 
-      if (editingId) {
-        const { error: deleteError } = await supabase.from('journal_entries').delete().eq('id', editingId);
+      if (editingId && currentUser?.role !== 'demo') {
+        let delJeQuery = supabase.from('journal_entries').delete().eq('id', editingId);
+        if (userOrgId) delJeQuery = delJeQuery.eq('organization_id', userOrgId);
+        const { error: deleteError } = await delJeQuery;
         if (deleteError) throw deleteError;
       }
 
       // 🛡️ فحص مسار وسلسلة الاعتمادات لقيود اليومية اليدوية
       const totalAmount = lines.reduce((sum, l) => sum + Number(l.debit || 0), 0);
-      const userOrgId = (currentUser as any)?.organization_id || (currentUser as any)?.user_metadata?.org_id;
 
       try {
         const approval = await ApprovalWorkflowService.checkAndSubmit({
@@ -307,6 +316,7 @@ const JournalEntryForm = () => {
           });
 
           toast.warning(`تم حفظ القيد كمسودة وتوجيهه للاعتماد بموجب مسار "${approval.workflow_name}" ⏳`);
+          submitLockRef.current = false;
           setIsSubmitting(false);
           return navigate('/general-journal');
         }
@@ -346,6 +356,7 @@ const JournalEntryForm = () => {
     } catch (error) {
         toast.error(error.message || "حدث خطأ أثناء حفظ القيد");
     } finally {
+        submitLockRef.current = false;
         setIsSubmitting(false);
     }
   };

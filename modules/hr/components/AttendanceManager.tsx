@@ -245,6 +245,10 @@ export default function AttendanceManager() {
   // Save Log (Create or Update)
   const handleSaveLog = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (currentUser?.role === 'demo') {
+      showToast('لا يمكن تعديل سجلات الحضور في النسخة التجريبية', 'warning');
+      return;
+    }
     if (!formEmpId) {
       showToast('يرجى اختيار الموظف', 'warning');
       return;
@@ -662,9 +666,15 @@ export default function AttendanceManager() {
 
   // Delete Log
   const handleDelete = async (id: string) => {
+    if (currentUser?.role === 'demo') {
+      showToast('لا يمكن حذف سجلات الحضور في النسخة التجريبية', 'warning');
+      return;
+    }
     if (!window.confirm('هل أنت متأكد من حذف هذا السجل؟')) return;
     try {
-      const { error } = await supabase.from('hr_attendance_logs').delete().eq('id', id);
+      let delQuery = supabase.from('hr_attendance_logs').delete().eq('id', id);
+      if (orgId) delQuery = delQuery.eq('organization_id', orgId);
+      const { error } = await delQuery;
       if (error) throw error;
       showToast('تم حذف السجل بنجاح 🗑️', 'success');
       fetchData();
