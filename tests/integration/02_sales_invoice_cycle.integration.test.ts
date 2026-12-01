@@ -116,9 +116,8 @@ describe('🧾 [Integration] Sales Invoice Full Cycle — قاعدة بيانا�
         customer_id: testCustomerId,
         warehouse_id: testWarehouseId,
         invoice_number: invoiceNumber,
-        date: invoiceDate,
+        invoice_date: invoiceDate,
         status: 'draft',
-        payment_method: 'cash',
         subtotal: 320.00,
         discount_amount: 0,
         tax_amount: 44.80,   // 14% من 320
@@ -166,11 +165,8 @@ describe('🧾 [Integration] Sales Invoice Full Cycle — قاعدة بيانا�
         product_id: testProductId!,
         quantity: 1,
         unit_price: unitPrice,
-        discount_percent: 0,
-        discount_amount: 0,
         tax_rate: 14,
-        tax_amount: Math.round(unitPrice * 0.14 * 100) / 100,
-        total_amount: Math.round(unitPrice * 1.14 * 100) / 100,
+        total: Math.round(unitPrice * 1.14 * 100) / 100,
         organization_id: adminClient.orgId!,
       })
       .select()
@@ -185,7 +181,7 @@ describe('🧾 [Integration] Sales Invoice Full Cycle — قاعدة بيانا�
     expect(data!.invoice_id).toBe(testInvoiceId);
 
     cleanup.push('invoice_items', data!.id);
-    console.log(`   ✅ بند فاتورة أُضيف: الكمية 1 × ${unitPrice} = ${data!.total_amount}`);
+    console.log(`   ✅ بند فاتورة أُضيف: الكمية 1 × ${unitPrice} = ${data!.total}`);
   });
 
   // ─────────────────────────────────────────────────────

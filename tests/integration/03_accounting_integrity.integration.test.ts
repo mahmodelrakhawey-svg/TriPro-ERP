@@ -97,16 +97,19 @@ describe('📊 [Integration] Accounting Integrity — قاعدة بيانات ح
       return;
     }
 
-    // نجمع كل journal_entry_ids ونتحقق من وجودها
-    const entryIds = [...new Set(lines.map(l => l.journal_entry_id))];
-    const { data: entries, error: entryError } = await adminClient.client
-      .from('journal_entries')
-      .select('id')
-      .in('id', entryIds.slice(0, 100)); // نفحص أول 100
+    // نجمع كل journal_entry_ids ونتحقق من وجودها على دفعات لتجنب اقتطاع القائمة
+    const entryIds = [...new Set(lines.map(l => l.journal_entry_id).filter(Boolean))];
+    const existingIds = new Set<string>();
+    for (let i = 0; i < entryIds.length; i += 100) {
+      const chunk = entryIds.slice(i, i + 100);
+      const { data: entries, error: entryError } = await adminClient.client
+        .from('journal_entries')
+        .select('id')
+        .in('id', chunk);
+      expect(entryError).toBeNull();
+      for (const e of entries ?? []) existingIds.add(e.id);
+    }
 
-    expect(entryError).toBeNull();
-
-    const existingIds = new Set((entries ?? []).map(e => e.id));
     const orphanedLines = lines.filter(l => !existingIds.has(l.journal_entry_id));
 
     if (orphanedLines.length > 0) {
