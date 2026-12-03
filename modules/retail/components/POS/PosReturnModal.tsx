@@ -381,18 +381,40 @@ export default function PosReturnModal({
         }
       }
 
-      // Restock inventory for returned items
+      // Restock inventory for returned items (overall + branch warehouse_stock)
       for (const it of activeReturns) {
+        let rpcRestocked = false;
         try {
-          await supabase.rpc('adjust_product_stock', {
+          const { error: stockRpcErr } = await supabase.rpc('adjust_product_stock', {
             p_product_id: it.product_id,
             p_quantity: it.return_qty
           });
-        } catch (e) {
-          // Fallback direct stock increment if RPC does not exist
-          const { data: curProd } = await supabase.from('products').select('stock').eq('id', it.product_id).single();
+          rpcRestocked = !stockRpcErr;
+        } catch {
+          rpcRestocked = false;
+        }
+
+        if (!rpcRestocked) {
+          const { data: curProd } = await supabase
+            .from('products')
+            .select('stock, warehouse_stock')
+            .eq('id', it.product_id)
+            .maybeSingle();
           if (curProd) {
-            await supabase.from('products').update({ stock: (Number(curProd.stock) || 0) + it.return_qty }).eq('id', it.product_id);
+            const currentStock = Number(curProd.stock || 0);
+            const currentWhStock = (curProd.warehouse_stock && typeof curProd.warehouse_stock === 'object')
+              ? { ...(curProd.warehouse_stock as Record<string, number>) }
+              : {};
+            if (effectiveWarehouseId) {
+              currentWhStock[effectiveWarehouseId] = Number(currentWhStock[effectiveWarehouseId] || 0) + it.return_qty;
+            }
+            await supabase
+              .from('products')
+              .update({
+                stock: currentStock + it.return_qty,
+                ...(effectiveWarehouseId ? { warehouse_stock: currentWhStock } : {}),
+              })
+              .eq('id', it.product_id);
           }
         }
       }

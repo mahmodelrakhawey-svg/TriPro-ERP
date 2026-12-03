@@ -8,6 +8,7 @@ import {
 import { useToast } from '../../../../context/ToastContext';
 import { supabase } from '../../../../supabaseClient';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
+import { printHtmlDocument } from '../../../../utils/printHtml';
 
 export type CashDropPayoutType = 
   | 'EXPENSE' 
@@ -189,9 +190,7 @@ export default function CashDropModal({
     desc: string
   ) => {
     try {
-      const printWin = window.open('', '_blank', 'width=380,height=520');
-      if (!printWin) return;
-      printWin.document.write(`
+      const html = `
         <!DOCTYPE html>
         <html dir="rtl">
         <head>
@@ -209,7 +208,7 @@ export default function CashDropModal({
             .signature { display: flex; justify-content: space-between; margin-top: 25px; padding: 0 10px; font-size: 11px; font-weight: bold; }
           </style>
         </head>
-        <body onload="window.print(); window.close();">
+        <body>
           <div class="header">
             <h3>${escapeHtml(orgName || 'حلواني لينزا • TriPro POS')}</h3>
             <div class="badge">${escapeHtml(actionTitle)}</div>
@@ -231,8 +230,10 @@ export default function CashDropModal({
           </div>
         </body>
         </html>
-      `);
-      printWin.document.close();
+      `;
+      if (!printHtmlDocument(html, { windowFeatures: 'width=380,height=520', delayMs: 250 })) {
+        showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
+      }
     } catch (e) {
       logger.warn('Failed to open print voucher window:', e);
     }

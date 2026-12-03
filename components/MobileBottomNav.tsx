@@ -11,6 +11,8 @@ import {
   X
 } from 'lucide-react';
 import { useNotifications } from '../utils/useNotifications';
+import { useAuth } from '../context/AuthContext';
+import { POS_FRONTLINE_ROLES } from '../utils/permissionEngine';
 
 interface MobileBottomNavProps {
   onToggleMobileSidebar: () => void;
@@ -23,8 +25,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 }) => {
   const location = useLocation();
   const navigate = useNavigate();
+  const { currentUser } = useAuth();
   const { unreadCount } = useNotifications();
   const [showStatementSheet, setShowStatementSheet] = useState(false);
+
+  if (currentUser?.role && POS_FRONTLINE_ROLES.has(String(currentUser.role).toLowerCase().trim())) {
+    return null;
+  }
 
   const isActive = (path: string) => {
     if (path === '/' || path === '/dashboard') {

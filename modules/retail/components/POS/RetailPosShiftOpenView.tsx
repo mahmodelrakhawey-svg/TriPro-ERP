@@ -26,19 +26,22 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
   onOpenShift
 }) => {
   const { logout } = useAuth();
+  const [confirmingLogout, setConfirmingLogout] = React.useState(false);
 
   const handleLogout = async () => {
-    if (window.confirm('هل تريد بالتأكيد تسجيل الخروج لتسجيل الدخول بمستخدم آخر؟')) {
-      try {
-        await logout();
-      } catch {
-        window.location.hash = '/login';
-        window.location.reload();
-      }
+    if (!confirmingLogout) {
+      setConfirmingLogout(true);
+      return;
+    }
+    try {
+      await logout();
+    } catch {
+      window.location.hash = '/login';
+      window.location.reload();
     }
   };
   return (
-    <div className="flex-1 flex items-center justify-center p-6 bg-slate-900/50">
+    <div className="flex-1 flex items-center justify-center p-6 bg-slate-900/50 print:hidden">
       <div className="bg-slate-950 border border-slate-800 w-full max-w-md rounded-2xl p-8 shadow-2xl space-y-6">
         <div className="w-16 h-16 bg-indigo-950 text-indigo-400 border border-indigo-900/50 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
           <Coins size={32} />
@@ -58,7 +61,7 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
             <div>
               <label className="block text-xs font-black text-slate-400 mb-2">اختر جهاز الكاشير (الممر)</label>
               <select 
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-slate-100 font-bold focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none"
+                className="w-full bg-white text-slate-900 border border-slate-300 rounded-xl px-4 py-3 font-bold focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 outline-none"
                 value={selectedTerminal?.id || ''}
                 onChange={(e) => {
                   const selected = terminals.find(t => t.id === e.target.value);
@@ -92,14 +95,27 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
               فتح الدرج وبدء البيع
             </button>
 
-            <div className="pt-2 border-t border-slate-800/80 text-center">
+            <div className="pt-2 border-t border-slate-800/80 text-center flex items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={handleLogout}
-                className="w-full text-xs text-slate-400 hover:text-rose-400 font-bold py-2 transition-colors flex items-center justify-center gap-1.5"
+                className={`flex-1 text-xs font-bold py-2 rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+                  confirmingLogout
+                    ? 'bg-rose-600 text-white hover:bg-rose-500'
+                    : 'text-slate-400 hover:text-rose-400'
+                }`}
               >
-                <LogOut size={14} /> تسجيل الخروج والدخول بيوزر آخر
+                <LogOut size={14} /> {confirmingLogout ? 'اضغط مرة أخرى لتأكيد الخروج' : 'تسجيل الخروج والدخول بيوزر آخر'}
               </button>
+              {confirmingLogout && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingLogout(false)}
+                  className="text-xs px-3 py-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 font-bold"
+                >
+                  إلغاء
+                </button>
+              )}
             </div>
           </div>
         )}

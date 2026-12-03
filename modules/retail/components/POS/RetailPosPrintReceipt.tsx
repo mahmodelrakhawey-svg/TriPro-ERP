@@ -22,20 +22,23 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
 }) => {
   if (!receiptOrder) return null;
 
+  const cashierDisplayName = currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير';
+  const branchLabel = selectedTerminal?.name || organization?.address || 'نقطة البيع';
+
   return (
     <div className="hidden print:block">
-      <div ref={printAreaRef} className="print-area p-8 text-black" dir="rtl" style={{ fontFamily: 'monospace', fontSize: '12px' }}>
+      <div ref={printAreaRef} className="print-area p-2 text-black" dir="rtl" style={{ fontFamily: 'monospace', fontSize: '12px' }}>
         <div className="space-y-4">
           <div className="text-center space-y-1">
-            <h2 className="font-black text-lg">{organization?.name || 'هايبر ماركت TriPro'}</h2>
-            <p>فرع التجزئة الرئيسي</p>
-            <p className="text-xs">تلفون: 0100000000</p>
+            <h2 className="font-black text-lg">{organization?.name || 'TriPro POS'}</h2>
+            <p>{branchLabel}</p>
+            {organization?.phone && <p className="text-xs">تلفون: {organization.phone}</p>}
           </div>
           <hr style={{ borderTop: '1px dashed black' }} />
           <div>
             <p className="font-bold text-sm">رقم الفاتورة: {receiptOrder.orderNumber}</p>
             <p>التاريخ: {receiptOrder.date} | الوقت: {receiptOrder.time}</p>
-            <p>الكاشير: {currentUser?.full_name}</p>
+            <p>الكاشير: {cashierDisplayName}</p>
             <p>الجهاز: {selectedTerminal?.name}</p>
           </div>
           <div 

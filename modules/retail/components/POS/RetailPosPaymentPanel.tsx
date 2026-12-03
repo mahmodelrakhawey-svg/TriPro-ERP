@@ -28,6 +28,8 @@ export interface RetailPosPaymentPanelProps {
   onPayment: () => void;
   onHoldOrder: () => void;
   onClearCart: () => void;
+  hasLastReceipt?: boolean;
+  onReprintLastReceipt?: () => void;
 }
 
 export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
@@ -54,10 +56,12 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
   isPrinting,
   onPayment,
   onHoldOrder,
-  onClearCart
+  onClearCart,
+  hasLastReceipt,
+  onReprintLastReceipt
 }) => {
   return (
-    <div className="w-[40%] bg-slate-950/60 p-6 flex flex-col justify-between">
+    <div className="w-[40%] bg-slate-950/60 p-6 flex flex-col justify-between gap-4 overflow-y-auto">
       {/* Customer Loyalty Search */}
       <div className="space-y-4">
         <h3 className="font-black text-sm text-slate-400 flex items-center gap-1.5">
@@ -296,6 +300,16 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
             إفراغ السلة (F2)
           </button>
         </div>
+
+        {hasLastReceipt && onReprintLastReceipt && (
+          <button
+            type="button"
+            onClick={onReprintLastReceipt}
+            className="w-full bg-slate-900 hover:bg-slate-800 text-sky-400 text-xs font-bold py-2.5 rounded-xl border border-slate-800 transition-all flex items-center justify-center gap-2"
+          >
+            <Printer size={14} /> إعادة طباعة آخر فاتورة
+          </button>
+        )}
       </div>
     </div>
   );

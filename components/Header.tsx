@@ -432,10 +432,12 @@ const Header: React.FC<HeaderProps> = ({
                                     <UserCircle size={16} />
                                     <span>ملفي الشخصي</span>
                                 </Link>
-                                <Link to="/settings" onClick={() => setIsUserMenuOpen(false)} className="w-full text-right flex items-center gap-3 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 rounded-lg">
-                                    <Settings size={16} />
-                                    <span>الإعدادات</span>
-                                </Link>
+                                {(authUser?.role === 'super_admin' || authUser?.role === 'admin' || can('settings', 'view') || can('admin', 'manage')) && (
+                                  <Link to="/settings" onClick={() => setIsUserMenuOpen(false)} className="w-full text-right flex items-center gap-3 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 rounded-lg">
+                                      <Settings size={16} />
+                                      <span>الإعدادات</span>
+                                  </Link>
+                                )}
                                 <Link to="/about" onClick={() => setIsUserMenuOpen(false)} className="w-full text-right flex items-center gap-3 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 rounded-lg">
                                     <Info size={16} />
                                     <span>حول البرنامج</span>

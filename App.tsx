@@ -19,6 +19,7 @@ import TopMenuBar from './components/TopMenuBar';
 import WorkspaceTabsBar from './components/WorkspaceTabsBar';
 import MobileBottomNav from './components/MobileBottomNav';
 import { secureStorage } from './utils/securityMiddleware';
+import { resolveDefaultPosPath } from './utils/permissionEngine';
 import Login from './components/Login';
 import Dashboard from './components/Dashboard';
 import NotFound from './components/NotFound';
@@ -480,10 +481,12 @@ const MainLayout = () => {
     if (location.pathname === '/retail-pos') {
         return (
             <Suspense fallback={<LazyLoadingFallback />}>
-                <div className="min-h-screen bg-slate-950 text-slate-100 font-sans" dir="rtl">
-                    <OfflineSyncProvider />
-                    <RetailPosScreen />
-                </div>
+                <ModuleGuard module="retail">
+                    <div className="min-h-screen print:min-h-0 bg-slate-950 print:bg-white text-slate-100 font-sans" dir="rtl">
+                        <OfflineSyncProvider />
+                        <RetailPosScreen />
+                    </div>
+                </ModuleGuard>
             </Suspense>
         );
     }
@@ -491,10 +494,12 @@ const MainLayout = () => {
     if (location.pathname === '/pos') {
         return (
             <Suspense fallback={<LazyLoadingFallback />}>
-                <div className="min-h-screen bg-slate-100 font-sans" dir="rtl">
-                    <OfflineSyncProvider />
-                    <PosScreen />
-                </div>
+                <ModuleGuard module="restaurant">
+                    <div className="min-h-screen print:min-h-0 bg-slate-100 print:bg-white font-sans" dir="rtl">
+                        <OfflineSyncProvider />
+                        <PosScreen />
+                    </div>
+                </ModuleGuard>
             </Suspense>
         );
     }
@@ -539,7 +544,7 @@ const MainLayout = () => {
                 <Route 
                   path="/dashboard" 
                   element={
-                    ((authUser?.dashboard_view_mode === 'workflow_only' || accUser?.dashboard_view_mode === 'workflow_only' || authUser?.dashboard_view_mode === 'analytics_only' || accUser?.dashboard_view_mode === 'analytics_only') || can('dashboard', 'view')) 
+                    can('dashboard', 'view')
                       ? <Dashboard /> 
                       : <Navigate to="/" replace />
                   } 
@@ -547,45 +552,58 @@ const MainLayout = () => {
                 <Route
                   path="/"
                   element={
-                    (authUser?.dashboard_view_mode === 'workflow_only' || accUser?.dashboard_view_mode === 'workflow_only' || authUser?.dashboard_view_mode === 'analytics_only' || accUser?.dashboard_view_mode === 'analytics_only')
-                      ? <Dashboard />
-                      : (currentUser?.role as string) === 'chef' || (currentUser?.role as string) === 'restaurant_cook'
-                      ? <Navigate to="/kds" replace />
-                      : (currentUser?.role as string) === 'restaurant_cashier'
-                      ? <Navigate to="/pos" replace />
-                      : (currentUser?.role as string) === 'retail_cashier'
-                      ? <Navigate to="/retail-pos" replace />
-                      : (currentUser?.role as string) === 'cashier'
-                      ? (
-                          (() => {
-                            try {
-                              const localPref = secureStorage.getItem('tripro_default_pos_mode');
-                              if (localPref === 'restaurant') return <Navigate to="/pos" replace />;
-                              if (localPref === 'retail') return <Navigate to="/retail-pos" replace />;
-                            } catch {}
-
-                            const defaultPosMode = (settings as any)?.defaultPosMode || (settings as any)?.accountMappings?.default_pos_mode;
-                            if (defaultPosMode === 'restaurant') return <Navigate to="/pos" replace />;
-                            if (defaultPosMode === 'retail') return <Navigate to="/retail-pos" replace />;
-
-                            const actType = (organization as any)?.activity_type || (settings as any)?.activity_type;
-                            const modules = (organization as any)?.allowed_modules || [];
-
-                            if (actType === 'restaurant' || (modules.includes('restaurant') && !modules.includes('retail'))) {
-                              return <Navigate to="/pos" replace />;
-                            }
-                            return <Navigate to="/retail-pos" replace />;
-                          })()
-                        )
-                      : (currentUser?.role as string) === 'restaurant_waiter'
-                      ? <Navigate to="/restaurant/waiter" replace />
-                      : (currentUser?.role as string) === 'restaurant_driver'
-                      ? <Navigate to="/restaurant/driver-dispatch" replace />
-                      : (currentUser?.role as string) === 'van_sales'
-                      ? <Navigate to="/mobile" replace />
-                      : can('dashboard', 'view')
-                      ? <Dashboard />
-                      : <Navigate to={can('sales', 'view') ? "/invoices-list" : can('inventory', 'view') ? "/products" : can('accounting', 'view') ? "/general-journal" : "/profile"} replace />
+                    (() => {
+                      const roleStr = String(currentUser?.role || '');
+                      if (roleStr === 'chef' || roleStr === 'restaurant_cook') {
+                        return <Navigate to="/kds" replace />;
+                      }
+                      if (roleStr === 'restaurant_cashier') {
+                        return <Navigate to="/pos" replace />;
+                      }
+                      if (roleStr === 'retail_cashier') {
+                        return <Navigate to="/retail-pos" replace />;
+                      }
+                      let localPref: string | null = null;
+                      try {
+                        localPref = secureStorage.getItem('tripro_default_pos_mode');
+                      } catch {}
+                      const defaultPosRoute = resolveDefaultPosPath({
+                        localPref,
+                        defaultPosMode: (settings as { defaultPosMode?: string; accountMappings?: { default_pos_mode?: string } } | null)?.defaultPosMode
+                          || (settings as { accountMappings?: { default_pos_mode?: string } } | null)?.accountMappings?.default_pos_mode,
+                        activityType: (organization as { activity_type?: string } | null)?.activity_type
+                          || (settings as { activity_type?: string } | null)?.activity_type,
+                        allowedModules: (organization as { allowed_modules?: string[] } | null)?.allowed_modules,
+                      });
+                      if (roleStr === 'cashier' || roleStr === 'bakery_cashier') {
+                        return <Navigate to={defaultPosRoute} replace />;
+                      }
+                      if (roleStr === 'restaurant_waiter') {
+                        return <Navigate to="/restaurant/waiter" replace />;
+                      }
+                      if (roleStr === 'restaurant_driver') {
+                        return <Navigate to="/restaurant/driver-dispatch" replace />;
+                      }
+                      if (roleStr === 'van_sales') {
+                        return <Navigate to="/mobile" replace />;
+                      }
+                      if (can('dashboard', 'view')) {
+                        return <Dashboard />;
+                      }
+                      const fallbackPath =
+                        (can('retail', 'pos') || can('pos', 'open_shift') || can('pos', 'close_shift') || can('pos', 'view'))
+                          ? defaultPosRoute
+                          : can('restaurant', 'pos')
+                          ? '/pos'
+                          : can('sales', 'view')
+                          ? '/invoices-list'
+                          : can('inventory', 'view')
+                          ? '/products'
+                          : can('accounting', 'view')
+                          ? '/general-journal'
+                          : '/profile';
+                      return <Navigate to={fallbackPath} replace />;
+                    })()
                   }
                 />
 
@@ -868,7 +886,7 @@ const MainLayout = () => {
                 <Route path="/health-check" element={<Navigate to="/stress-test" replace />} />
                 <Route path="/about" element={<Navigate to="/user-guide" replace />} />
                 <Route path="/profile" element={<UserProfile />} />
-                <Route path="/settings" element={<Settings />} />
+                <Route path="/settings" element={<ModuleGuard module="settings"><Settings /></ModuleGuard>} />
                 <Route path="/approval-workflows" element={<ApprovalWorkflowsManager />} />
                 <Route path="/pos" element={<ModuleGuard module="restaurant"><PosScreen /></ModuleGuard>} /> 
                 <Route path="/retail/pos" element={<Navigate to="/retail-pos" replace />} />
@@ -958,8 +976,14 @@ const LoginRoute = () => {
 // 🛡️ مكون حماية المسارات (ProtectedRoute)
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { currentUser } = useAuth();
+  const location = useLocation();
   if (!currentUser) {
-    // إذا لم يكن مسجلاً، يظهر صفحة الهبوط (LandingPage) التي تحتوي على خيار الدخول
+    const isDesktopApp = typeof window !== 'undefined' && Boolean((window as { electronAPI?: { isDesktop?: boolean } }).electronAPI?.isDesktop);
+    const isPosRoute = location.pathname === '/retail-pos' || location.pathname === '/pos';
+    if (isDesktopApp || isPosRoute) {
+      return <Login />;
+    }
+    // إذا لم يكن مسجلاً في المتصفح العام، يظهر صفحة الهبوط (LandingPage) التي تحتوي على خيار الدخول
     return <LandingPage />;
   }
   return <>{children}</>;

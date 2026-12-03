@@ -164,6 +164,20 @@ function checkRoleSpecificRules(
     if (module === 'stadium') return true;
   }
 
+  // أدوار كاشير التجزئة والحلواني (وصول أساسي لنقطة البيع والوردية)
+  if (role === 'bakery_cashier' || role === 'retail_cashier') {
+    if ((module === 'retail' || module === 'pos') && ['view', 'pos', 'open_shift', 'close_shift'].includes(action)) {
+      return true;
+    }
+  }
+
+  // أدوار كاشير المطاعم
+  if (role === 'restaurant_cashier') {
+    if ((module === 'restaurant' || module === 'pos') && ['view', 'pos', 'open_shift', 'close_shift'].includes(action)) {
+      return true;
+    }
+  }
+
   // مستخدم العرض التجريبي (Demo User)
   if (role === 'demo') {
     if (action === 'delete') return false;
@@ -172,6 +186,94 @@ function checkRoleSpecificRules(
   }
 
   return null;
+}
+
+/**
+ * الأدوار الميدانية وأدوار نقاط البيع التي يجب عزلها عن لوحة القيادة المالية
+ */
+export const POS_FRONTLINE_ROLES = new Set([
+  'cashier',
+  'retail_cashier',
+  'restaurant_cashier',
+  'bakery_cashier',
+  'restaurant_waiter',
+  'restaurant_cook',
+  'chef',
+  'restaurant_driver',
+  'van_sales',
+]);
+
+const POS_SHIFT_PERMISSIONS = [
+  'pos.open_shift',
+  'pos.close_shift',
+  'pos.view',
+  'pos.*',
+  'retail.pos',
+  'retail.view',
+  'retail.*',
+];
+
+const POS_ONLY_ALLOWED_SCOPES = new Set(['pos', 'retail', 'restaurant', 'kitchen']);
+
+/**
+ * التحقق مما إذا كان المستخدم يملك أياً من صلاحيات فتح/إغلاق أو تشغيل نقاط البيع
+ */
+export function hasPosShiftPermission(userPermissions: Set<string>): boolean {
+  return POS_SHIFT_PERMISSIONS.some((perm) => userPermissions.has(perm));
+}
+
+function isPosRestrictedRole(userRole: string | null): boolean {
+  return Boolean(userRole && POS_FRONTLINE_ROLES.has(userRole.toLowerCase().trim()));
+}
+
+function isPosOnlyPermissionSet(userPermissions: Set<string>): boolean {
+  if (userPermissions.size === 0) return false;
+  let hasPosScope = false;
+  for (const perm of userPermissions) {
+    const [mod] = perm.split('.');
+    if (!mod) continue;
+    if (POS_ONLY_ALLOWED_SCOPES.has(mod)) {
+      hasPosScope = true;
+      continue;
+    }
+    return false;
+  }
+  return hasPosScope;
+}
+
+export interface DefaultPosPathParams {
+  localPref?: string | null;
+  defaultPosMode?: string | null;
+  activityType?: string | null;
+  allowedModules?: string[] | null;
+}
+
+/**
+ * تحديد مسار نقطة البيع الافتراضي (تجزئة/حلواني أو مطعم)
+ */
+export function resolveDefaultPosPath({
+  localPref,
+  defaultPosMode,
+  activityType,
+  allowedModules,
+}: DefaultPosPathParams): '/pos' | '/retail-pos' {
+  if (localPref === 'restaurant') return '/pos';
+  if (localPref === 'retail') return '/retail-pos';
+
+  if (defaultPosMode === 'restaurant') return '/pos';
+  if (defaultPosMode === 'retail') return '/retail-pos';
+
+  const modules = Array.isArray(allowedModules) ? allowedModules : [];
+  const normalizedActivity = String(activityType || '').toLowerCase().trim();
+
+  if (
+    normalizedActivity === 'restaurant' ||
+    (modules.includes('restaurant') && !modules.includes('retail'))
+  ) {
+    return '/pos';
+  }
+
+  return '/retail-pos';
 }
 
 /**
@@ -185,11 +287,20 @@ function checkDashboardGuard(
   if (userRole === 'super_admin' || userRole === 'admin' || userRole === 'demo') return true;
   if (currentUser?.can_view_dashboard === false) return false;
   if (userPermissions.has('dashboard.deny')) return false;
+
+  // الصلاحية الصريحة للوحة القيادة تمنح الدخول ما لم يتم حجبها صراحة
+  if (userPermissions.has('dashboard.view') || userPermissions.has('dashboard.*') || userPermissions.has('*.*')) {
+    return true;
+  }
+
+  // عزل أدوار الكاشير والأدوار الميدانية وأصحاب صلاحيات نقاط البيع فقط عن لوحة القيادة المالية
+  if (isPosRestrictedRole(userRole) || isPosOnlyPermissionSet(userPermissions)) {
+    return false;
+  }
+
   // 🧭 إذا تم تخصيص وضع عرض لوحة القيادة للمستخدم (خريطة العمليات أو التحليلات)
   if (currentUser?.dashboard_view_mode && (currentUser.dashboard_view_mode === 'workflow_only' || currentUser.dashboard_view_mode === 'analytics_only')) return true;
   if (currentUser?.can_view_dashboard === true) return true;
-  if (userPermissions.has('dashboard.view') || userPermissions.has('dashboard.*')) return true;
-  if (userPermissions.has('*.*')) return true;
   return false;
 }
 
@@ -315,14 +426,13 @@ export function evaluatePermission(
   }
 
   // 7. موديول المطاعم ونقاط البيع
-  if (module === 'restaurant' || module === 'retail') {
+  if (module === 'restaurant' || module === 'retail' || module === 'pos') {
     if (
       userPermissions.has('restaurant.pos') ||
       userPermissions.has('restaurant.kitchen') ||
       userPermissions.has('restaurant.manage') ||
       userPermissions.has('sales.view') ||
-      userPermissions.has('retail.*') ||
-      userPermissions.has('retail.pos')
+      hasPosShiftPermission(userPermissions)
     ) {
       return true;
     }

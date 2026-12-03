@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { POS_FRONTLINE_ROLES } from '../utils/permissionEngine';
 import { 
   LucideIcon,
   Search, X, ArrowRight, CornerDownLeft, 
@@ -99,6 +101,10 @@ const COMMAND_LIST: PaletteCommand[] = [
 ];
 
 export const CommandPalette: React.FC = () => {
+  const { currentUser } = useAuth();
+  const isFrontlineRestricted = Boolean(
+    currentUser?.role && POS_FRONTLINE_ROLES.has(String(currentUser.role).toLowerCase().trim())
+  );
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -108,6 +114,7 @@ export const CommandPalette: React.FC = () => {
 
   // الاستماع لاختصار Ctrl+K و Cmd+K عالمياً في أي مكان بالتطبيق
   useEffect(() => {
+    if (isFrontlineRestricted) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -127,7 +134,7 @@ export const CommandPalette: React.FC = () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('tripro:open-command-palette', handleCustomOpen);
     };
-  }, [isOpen]);
+  }, [isOpen, isFrontlineRestricted]);
 
   // التركيز التلقائي على خانة البحث عند الفتح
   useEffect(() => {
@@ -190,7 +197,7 @@ export const CommandPalette: React.FC = () => {
     }
   }, [selectedIndex]);
 
-  if (!isOpen) return null;
+  if (isFrontlineRestricted || !isOpen) return null;
 
   return (
     <div 

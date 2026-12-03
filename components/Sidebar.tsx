@@ -358,7 +358,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
     // نقاط بيع التجزئة (هايبرماركت وسوبرماركت)
     { type: 'section', label: 'نقاط بيع التجزئة (الهايبرماركت)' },
-    { to: '/retail-pos', label: 'نقطة بيع التجزئة (هايبرماركت)', icon: ShoppingCart, color: 'text-rose-400', module: 'retail', permission: 'sales.view' },
+    { to: '/retail-pos', label: 'نقطة بيع التجزئة (هايبرماركت)', icon: ShoppingCart, color: 'text-rose-400', module: 'retail', permission: 'retail.pos' },
     { to: '/pos/shifts-history', label: 'سجل إغلاق الورديات والمطابقة (Z-Report)', icon: Receipt, color: 'text-emerald-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/price-checker', label: 'كاشف الأسعار الذاتي للمتسوقين', icon: Barcode, color: 'text-cyan-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/promotions', label: 'العروض الترويجية والخصومات (BOGO)', icon: Sparkles, color: 'text-amber-400', module: 'retail', permission: 'sales.view' },
@@ -505,7 +505,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     if (item.to === '/multi-currency-statement' && can('reports', 'multi_currency_statement')) return true;
 
     // 🍽️ إحكام عزل شاشات كاشير المطعم ونقاط البيع (Restaurant POS Cashier Lockdown)
-    if (userRole === 'restaurant_cashier' || userRole === 'retail_cashier' || userRole === 'cashier') {
+    if (userRole === 'restaurant_cashier' || userRole === 'retail_cashier' || userRole === 'bakery_cashier' || userRole === 'cashier') {
       const allowedCashierPaths = ['/pos', '/retail-pos'];
       return Boolean(item.to && allowedCashierPaths.includes(item.to));
     }

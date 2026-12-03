@@ -3,6 +3,7 @@ import { Lock, Loader2, CreditCard, Banknote, Smartphone, Zap, CheckCircle2, Ale
 import type { ShiftSummaryData } from '../../../../types';
 import { toastNotify } from '../../../../context/ToastContext';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
+import { printHtmlDocument } from '../../../../utils/printHtml';
 
 export interface ShiftReconciliationPayload {
   card_slip_total: number;
@@ -107,11 +108,6 @@ export const RetailPosShiftCloseModal: React.FC<RetailPosShiftCloseModalProps> =
   };
 
   const handlePrintZReport = () => {
-    const printWindow = window.open('', '_blank', 'width=450,height=650');
-    if (!printWindow) {
-      toastNotify.show('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
-      return;
-    }
     const html = `
       <!DOCTYPE html>
       <html lang="ar" dir="rtl">
@@ -207,12 +203,9 @@ export const RetailPosShiftCloseModal: React.FC<RetailPosShiftCloseModalProps> =
       </body>
       </html>
     `;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-    }, 300);
+    if (!printHtmlDocument(html, { windowFeatures: 'width=450,height=650', delayMs: 300 })) {
+      toastNotify.show('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
+    }
   };
 
   return (

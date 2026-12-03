@@ -121,7 +121,7 @@ export const OfflineSyncProvider = () => {
   }
 
   return (
-    <div className="fixed bottom-4 left-4 z-[200] bg-white rounded-lg shadow-lg p-3 flex flex-col gap-2 border text-sm font-bold animate-in fade-in slide-in-from-bottom-5 max-w-sm">
+    <div className="fixed bottom-4 left-4 z-[200] bg-white rounded-lg shadow-lg p-3 flex flex-col gap-2 border text-sm font-bold animate-in fade-in slide-in-from-bottom-5 max-w-sm print:hidden">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {isOnline ? (

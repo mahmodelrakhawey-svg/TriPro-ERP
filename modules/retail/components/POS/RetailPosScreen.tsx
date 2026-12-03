@@ -20,6 +20,7 @@ import { getLiveShiftFinancials, calculateClosingShiftSummary } from '../../serv
 import { resolveScannedBarcode } from '../../services/posProductResolver';
 import { usePosCart, PosCartItem, isItemOfferActive, getItemEffectivePrice } from '../../hooks/usePosCart';
 import { processPosCheckout } from '../../services/posCheckoutService';
+import { filterTerminalsForUser } from '../../utils/terminalFilter';
 import HeldOrdersModal, { HeldOrder } from './HeldOrdersModal';
 import { 
   Barcode, 
@@ -143,6 +144,19 @@ export default function RetailPosScreen() {
     isOpen: false,
     actionTitle: '',
     onSuccess: () => {}
+  });
+
+  // نافذة تأكيد داخل التطبيق (لتفادي تجمّد تركيز حقل الباركود في Electron مع window.confirm)
+  const [confirmModalState, setConfirmModalState] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  }>({
+    isOpen: false,
+    title: '',
+    message: '',
+    onConfirm: () => {}
   });
 
   // 💵 Cash Drop State (سحب النقدية أثناء الوردية)
@@ -298,22 +312,32 @@ export default function RetailPosScreen() {
   };
 
   // استرجاع فاتورة معلقة (Resume)
-  const handleResumeOrder = (held: HeldOrder) => {
-    if (cart.length > 0) {
-      if (!window.confirm('توجد أصناف بالسلة الحالية! هل تريد استبدالها بالفاتورة المعلقة المسترجعة؟')) {
-        return;
-      }
-    }
+  const applyResumeOrder = (held: HeldOrder) => {
     setCart(held.cart);
     setSelectedCustomer(held.customer);
     setAmountPaid(0);
-    
-    // حذفها من قائمة المعلق
+
     const updated = heldOrders.filter(h => h.id !== held.id);
     setHeldOrders(updated);
     secureStorage.setItem('tripro_retail_held_orders', updated);
     setIsHeldModalOpen(false);
     showToast(`تم استرجاع الفاتورة (${held.id}) بنجاح ✅`, 'success');
+  };
+
+  const handleResumeOrder = (held: HeldOrder) => {
+    if (cart.length > 0) {
+      setConfirmModalState({
+        isOpen: true,
+        title: 'استبدال السلة الحالية',
+        message: 'توجد أصناف بالسلة الحالية! هل تريد استبدالها بالفاتورة المعلقة المسترجعة؟',
+        onConfirm: () => {
+          setConfirmModalState(prev => ({ ...prev, isOpen: false }));
+          applyResumeOrder(held);
+        }
+      });
+      return;
+    }
+    applyResumeOrder(held);
   };
 
   // حذف فاتورة معلقة
@@ -406,7 +430,7 @@ export default function RetailPosScreen() {
       discount: totalDiscount,
       tax,
       total,
-      cashierName: currentUser?.full_name || 'الكاشير',
+      cashierName: currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير',
       storeName: organization?.name || 'TriPro Hypermarket',
       customerName: selectedCustomer?.name,
       status: cart.length > 0 ? 'scanning' : 'idle'
@@ -498,7 +522,8 @@ export default function RetailPosScreen() {
     supervisorModalState.isOpen || 
     isBadgePrintOpen || 
     isHeldModalOpen || 
-    isCashDropOpen;
+    isCashDropOpen ||
+    confirmModalState.isOpen;
 
   // Keep barcode input focused at all times for continuous scanning (only when NO modal is open)
   useEffect(() => {
@@ -579,9 +604,17 @@ export default function RetailPosScreen() {
       // F2: Clear Cart
       if (e.key === 'F2') {
         e.preventDefault();
-        if (cart.length > 0 && window.confirm('هل أنت متأكد من رغبتك في إفراغ سلة التسوق؟')) {
-          setCart([]);
-          setAmountPaid(0);
+        if (cart.length > 0) {
+          setConfirmModalState({
+            isOpen: true,
+            title: 'إفراغ السلة',
+            message: 'هل أنت متأكد من رغبتك في إفراغ سلة التسوق؟',
+            onConfirm: () => {
+              setCart([]);
+              setAmountPaid(0);
+              setConfirmModalState(prev => ({ ...prev, isOpen: false }));
+            }
+          });
         }
       }
       // F6: Hold / Park Order (تعليق الفاتورة)
@@ -675,7 +708,8 @@ export default function RetailPosScreen() {
         };
         termData = [defaultTerm];
       }
-      setTerminals(termData);
+      const filteredTerminals = filterTerminalsForUser(termData, currentUser);
+      setTerminals(filteredTerminals);
 
       // 2. Sync products locally if online, or seed fallback products
       if (navigator.onLine && currentUser.role !== 'demo') {
@@ -739,11 +773,11 @@ export default function RetailPosScreen() {
 
       if (activeShiftDb) {
         setActiveShift(activeShiftDb);
-        const resolvedTerm = activeShiftDb.pos_terminals || (termData && termData.find((t: Record<string, any>) => t.id === activeShiftDb.terminal_id)) || (termData && termData.length > 0 ? termData[0] : null);
+        const resolvedTerm = activeShiftDb.pos_terminals || (filteredTerminals && filteredTerminals.find((t: Record<string, any>) => t.id === activeShiftDb.terminal_id)) || (filteredTerminals && filteredTerminals.length > 0 ? filteredTerminals[0] : null);
         setSelectedTerminal(resolvedTerm);
         secureStorage.setItem(`tripro_shift_${currentUser.id}`, activeShiftDb);
-      } else if (termData && termData.length > 0) {
-        setSelectedTerminal(termData[0]);
+      } else if (filteredTerminals && filteredTerminals.length > 0) {
+        setSelectedTerminal(filteredTerminals[0]);
       }
     } catch (err) {
       logger.error('Error in setup:', err);
@@ -811,7 +845,7 @@ export default function RetailPosScreen() {
       }
 
       // Resolve treasury account linked to terminal or fetch default
-      let treasuryId = selectedTerminal?.cash_account_id;
+      let treasuryId = termToUse?.cash_account_id;
       if (!treasuryId || !isValidUUID(treasuryId)) {
         treasuryId = settings?.accountMappings?.CASH || settings?.account_mappings?.CASH || null;
         if ((!treasuryId || !isValidUUID(treasuryId)) && targetOrg) {
@@ -989,14 +1023,7 @@ export default function RetailPosScreen() {
   };
 
   // Close Shift Final
-  const handleConfirmCloseShift = async (reconciliation?: ShiftReconciliationPayload) => {
-    if (actualCash === 0 && Number(shiftSummary?.expected_cash || 0) > 0) {
-      const confirmZero = window.confirm(
-        `تنبيه هـام: لقد تم إدخال المبلغ الفعلي بالدرج 0.00 ${currencySymbol}، بينما المتوقع هو ${Number(shiftSummary.expected_cash).toFixed(2)} ${currencySymbol}.\n\nسيتم تسجيل هذا النقص كعجز صندوق بالكامل.\n\nهل أنت متأكد من المتابعة والإغلاق؟`
-      );
-      if (!confirmZero) return;
-    }
-
+  const executeCloseShift = async (reconciliation?: ShiftReconciliationPayload) => {
     setIsClosingShift(true);
     try {
       if (!navigator.onLine || currentUser?.role === 'demo' || !isValidUUID(activeShift?.id) || String(activeShift?.id).startsWith('shift-retail-offline-')) {
@@ -1026,17 +1053,29 @@ export default function RetailPosScreen() {
       setIsCloseModalOpen(false);
       await refreshData();
     } catch (err) {
-      secureStorage.removeItem(`tripro_shift_${currentUser.id}`);
-      setActiveShift(null);
-      setCashDrops([]);
-      setCart([]);
-      setIsCloseModalOpen(false);
       logger.error('Error closing shift via RPC:', err);
-      const errMsg = err instanceof Error ? err.message : (err as any)?.message || 'تم الإغلاق محلياً لتعذر المزامنة';
-      showToast('تنبيه أثناء إغلاق الوردية: ' + errMsg, 'warning');
+      const errMsg = err instanceof Error ? err.message : (err as { message?: string })?.message || 'تعذر الاتصال بقاعدة البيانات';
+      showToast('فشل إغلاق الوردية في الخادم (تظل الوردية مفتوحة): ' + errMsg, 'error');
     } finally {
       setIsClosingShift(false);
     }
+  };
+
+  const handleConfirmCloseShift = async (reconciliation?: ShiftReconciliationPayload) => {
+    if (actualCash === 0 && Number(shiftSummary?.expected_cash || 0) > 0) {
+      setConfirmModalState({
+        isOpen: true,
+        title: 'تأكيد إغلاق الدرج بصفر',
+        message: `تنبيه هام: المبلغ الفعلي المدخل 0.00 ${currencySymbol} بينما المتوقع ${Number(shiftSummary.expected_cash).toFixed(2)} ${currencySymbol}. سيتم تسجيل هذا الفارق كعجز بالكامل. هل تريد المتابعة؟`,
+        onConfirm: () => {
+          setConfirmModalState(prev => ({ ...prev, isOpen: false }));
+          executeCloseShift(reconciliation);
+        }
+      });
+      return;
+    }
+
+    await executeCloseShift(reconciliation);
   };
 
   // Handle barcode submission using isolated resolver service
@@ -1197,8 +1236,10 @@ export default function RetailPosScreen() {
     });
   };
 
+  const cashierDisplayName = currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير';
+
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans select-none" dir="rtl">
+    <div className="min-h-screen print:min-h-0 bg-slate-900 print:bg-white text-slate-100 flex flex-col font-sans select-none" dir="rtl">
       
       <RetailPosHeader
         scaleReading={scaleReading}
@@ -1234,7 +1275,7 @@ export default function RetailPosScreen() {
         />
       ) : (
         /* 🛒 Main Cashier Interface */
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex overflow-hidden print:hidden">
           
           {/* Left Column (Scanned Items & Cart) */}
           <RetailPosCartTable
@@ -1287,11 +1328,21 @@ export default function RetailPosScreen() {
             onPayment={() => handlePayment()}
             onHoldOrder={handleHoldOrder}
             onClearCart={() => {
-              if (cart.length > 0 && window.confirm('هل أنت متأكد من رغبتك في إفراغ سلة التسوق؟')) {
-                setCart([]);
-                setAmountPaid(0);
+              if (cart.length > 0) {
+                setConfirmModalState({
+                  isOpen: true,
+                  title: 'إفراغ السلة',
+                  message: 'هل أنت متأكد من رغبتك في إفراغ سلة التسوق؟',
+                  onConfirm: () => {
+                    setCart([]);
+                    setAmountPaid(0);
+                    setConfirmModalState(prev => ({ ...prev, isOpen: false }));
+                  }
+                });
               }
             }}
+            hasLastReceipt={Boolean(receiptOrder)}
+            onReprintLastReceipt={() => window.print()}
           />
 
         </div>
@@ -1334,7 +1385,18 @@ export default function RetailPosScreen() {
 
       {/* Injecting CSS styles for silent/receipt print layout */}
       <style>{`
+        @page {
+          size: 80mm auto;
+          margin: 2mm;
+        }
         @media print {
+          html, body {
+            height: auto !important;
+            min-height: 0 !important;
+            background: #fff !important;
+            margin: 0 !important;
+            padding: 0 !important;
+          }
           body * {
             visibility: hidden;
           }
@@ -1343,10 +1405,10 @@ export default function RetailPosScreen() {
           }
           .print-area {
             position: absolute;
-            left: 0;
+            right: 0;
             top: 0;
             width: 80mm; /* Standard thermal roll width */
-            padding: 5mm;
+            padding: 3mm;
             box-sizing: border-box;
           }
         }
@@ -1466,7 +1528,7 @@ export default function RetailPosScreen() {
           }
         }}
         currentDrawerTotal={shiftFinancials.drawerCash}
-        cashierName={currentUser?.full_name || 'الكاشير'}
+        cashierName={cashierDisplayName}
         orgName={organization?.name || 'TriPro Confectionery & Hypermarket'}
       />
 
@@ -1485,7 +1547,7 @@ export default function RetailPosScreen() {
         }}
         orgId={currentSelectedOrgId || currentUser?.organization_id || organization?.id || ''}
         cashierId={currentUser?.id || ''}
-        cashierName={currentUser?.full_name || 'الكاشير'}
+        cashierName={cashierDisplayName}
       />
 
       {/* 🪪 Supervisor Badge Print Modal */}
@@ -1493,7 +1555,7 @@ export default function RetailPosScreen() {
         isOpen={isBadgePrintOpen}
         onClose={() => setIsBadgePrintOpen(false)}
         orgName={organization?.name || 'TriPro Hypermarket'}
-        supervisorName={currentUser?.full_name || 'مشرف الوردية'}
+        supervisorName={cashierDisplayName}
       />
 
       {/* 🔄 Split Payment Modal (تعدد طرق الدفع) */}
@@ -1516,6 +1578,32 @@ export default function RetailPosScreen() {
         isOpen={isScaleModalOpen}
         onClose={() => setIsScaleModalOpen(false)}
       />
+
+      {/* 🔔 Non-blocking In-App Confirm Dialog */}
+      {confirmModalState.isOpen && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 print:hidden" dir="rtl">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl p-6 max-w-sm w-full shadow-2xl space-y-4">
+            <h3 className="text-base font-black text-white">{confirmModalState.title}</h3>
+            <p className="text-sm text-slate-300 leading-relaxed">{confirmModalState.message}</p>
+            <div className="flex gap-2 justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmModalState(prev => ({ ...prev, isOpen: false }))}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={confirmModalState.onConfirm}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black"
+              >
+                تأكيد
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

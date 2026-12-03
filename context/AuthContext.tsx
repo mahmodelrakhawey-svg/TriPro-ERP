@@ -7,7 +7,7 @@ import { ADMIN_USER_ID, DEMO_USER_ID, DEMO_EMAIL } from '../utils/constants'; //
 import { sanitizeHtml } from '../utils/securityGuards';
 import { LoginSchema, validateData } from '../utils/securityValidation';
 import { secureStorage } from '../utils/securityMiddleware';
-import { evaluatePermission } from '../utils/permissionEngine';
+import { evaluatePermission, POS_FRONTLINE_ROLES } from '../utils/permissionEngine';
 
 interface Profile {
   id: string;
@@ -234,9 +234,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               ? 'admin' 
               : (profile?.role || user.user_metadata?.role || user.user_metadata?.app_role || 'viewer'));
         const hrScope = (profile as any)?.hr_scope || user.user_metadata?.hr_scope || 'all';
-        const canViewDashboard = (profile as any)?.can_view_dashboard !== undefined && (profile as any)?.can_view_dashboard !== null
-          ? Boolean((profile as any)?.can_view_dashboard)
-          : true;
+        const isFrontlineRole = POS_FRONTLINE_ROLES.has(String(roleName || '').toLowerCase().trim());
+        const canViewDashboard = profile?.can_view_dashboard !== undefined && profile?.can_view_dashboard !== null
+          ? Boolean(profile.can_view_dashboard)
+          : !isFrontlineRole;
         const canAccessMobile = (profile as any)?.can_access_mobile !== undefined && (profile as any)?.can_access_mobile !== null
           ? Boolean((profile as any)?.can_access_mobile)
           : (roleName === 'van_sales' || roleName === 'admin' || roleName === 'super_admin');
@@ -310,14 +311,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } else {
             const permsSet = new Set<string>();
 
-            // 1. تحديد معرّف الدور (سواء كان مسجلاً بالبروفايل أو بالبحث عن اسم الدور في جدول roles)
+            // 1. تحديد معرّف الدور المرتبط بالمنظمة والدور الفعلي في البروفايل (لتفادي تعارض تعدد المنظمات أو role_id قديم)
             let effectiveRoleId = profile?.role_id;
-            if (!effectiveRoleId && roleName) {
-              const { data: matchedRole } = await supabase
+            const targetOrgId = profileData.organization_id;
+            if (roleName) {
+              let roleQuery = supabase
                 .from('roles')
                 .select('id')
-                .eq('name', roleName)
-                .maybeSingle();
+                .eq('name', roleName);
+              if (targetOrgId) {
+                roleQuery = roleQuery.eq('organization_id', targetOrgId);
+              }
+              const { data: matchedRole } = await roleQuery.limit(1).maybeSingle();
               if (matchedRole?.id) {
                 effectiveRoleId = matchedRole.id;
               }

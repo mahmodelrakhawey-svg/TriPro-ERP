@@ -56,12 +56,25 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
   onOpenCloseShiftModal
 }) => {
   const { logout } = useAuth();
+  const [confirmingLogout, setConfirmingLogout] = React.useState(false);
+
+  const cashierDisplayName = currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير';
+  const canSwitchToRestaurantPos = [
+    'admin',
+    'manager',
+    'owner',
+    'super_admin',
+    'pos_supervisor',
+    'retail_supervisor',
+    'restaurant_cashier',
+    'cashier',
+  ].includes(String(currentUser?.role || '').toLowerCase());
 
   const handleLogout = async () => {
-    const msg = activeShift
-      ? '⚠️ توجد وردية كاشير مفتوحة حالياً.\nيمكنك إغلاق الوردية أولاً عبر زر "إغلاق"، أو تسجيل الخروج الآن لتسليم الجهاز لمستخدم آخر مع بقاء الوردية.\n\nهل تريد بالتأكيد تسجيل الخروج وتغيير المستخدم؟'
-      : 'هل تريد بالتأكيد تسجيل الخروج وتغيير المستخدم؟';
-    if (!window.confirm(msg)) return;
+    if (!confirmingLogout) {
+      setConfirmingLogout(true);
+      return;
+    }
     try {
       await logout();
     } catch {
@@ -70,7 +83,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
     }
   };
   return (
-    <header className="bg-slate-950/80 backdrop-blur border-b border-slate-800 px-6 py-4 flex justify-between items-center shadow-lg sticky top-0 z-40">
+    <header className="bg-slate-950/80 backdrop-blur border-b border-slate-800 px-6 py-4 flex justify-between items-center shadow-lg sticky top-0 z-40 print:hidden">
       <div className="flex items-center gap-3">
         <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-500/20">
           <ShoppingCart className="text-white" size={22} />
@@ -117,7 +130,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
           <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-sm">
             <span className="flex items-center gap-1.5 font-bold text-slate-300">
               <User size={14} className="text-slate-400" />
-              {currentUser?.full_name || 'الكاشير'}
+              {cashierDisplayName}
             </span>
             <span className="text-indigo-400 font-black">{selectedTerminal?.name}</span>
             <span className="h-4 w-px bg-slate-800" />
@@ -202,18 +215,20 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
               <Lock size={12} /> إغلاق
             </button>
 
-            {/* 🍽️ التبديل السريع لكاشير المطعم والكافيهات */}
-            <button 
-              onClick={() => {
-                try { secureStorage.setItem('tripro_default_pos_mode', 'restaurant'); } catch {}
-                window.location.hash = '#/pos';
-              }}
-              className="text-xs bg-amber-950/80 border border-amber-900/50 hover:bg-amber-900 text-amber-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
-              title="التبديل إلى كاشير المطاعم ونقاط بيع الصالة والسفري"
-            >
-              <Utensils size={12} />
-              <span>كاشير المطعم</span>
-            </button>
+            {/* 🍽️ التبديل السريع لكاشير المطعم والكافيهات (متاح فقط للمشرفين وكاشير المطاعم/العام) */}
+            {canSwitchToRestaurantPos && (
+              <button 
+                onClick={() => {
+                  try { secureStorage.setItem('tripro_default_pos_mode', 'restaurant'); } catch {}
+                  window.location.hash = '#/pos';
+                }}
+                className="text-xs bg-amber-950/80 border border-amber-900/50 hover:bg-amber-900 text-amber-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+                title="التبديل إلى كاشير المطاعم ونقاط بيع الصالة والسفري"
+              >
+                <Utensils size={12} />
+                <span>كاشير المطعم</span>
+              </button>
+            )}
 
             {/* 🏢 العودة للنظام العام للمشرفين والمدراء */}
             {['admin', 'manager', 'owner', 'super_admin', 'accountant', 'cfo'].includes(currentUser?.role || '') && (
@@ -230,19 +245,34 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
         {!activeShift && (
           <span className="text-xs text-slate-300 font-bold flex items-center gap-1 bg-slate-900 border border-slate-800 px-2.5 py-1.5 rounded-xl">
             <User size={13} className="text-slate-400" />
-            {currentUser?.full_name || 'الكاشير'}
+            {cashierDisplayName}
           </span>
         )}
 
         {/* 🚪 زر تسجيل الخروج وتبديل المستخدم */}
-        <button
-          onClick={handleLogout}
-          className="text-xs bg-rose-950/80 border border-rose-900/60 hover:bg-rose-900 text-rose-300 px-3 py-1.5 rounded-xl flex items-center gap-1.5 font-bold transition-all shadow-xs"
-          title="تسجيل الخروج والعودة لشاشة الدخول بيوزر آخر"
-        >
-          <LogOut size={13} />
-          <span>خروج</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={handleLogout}
+            className={`text-xs px-3 py-1.5 rounded-xl flex items-center gap-1.5 font-bold transition-all shadow-xs border ${
+              confirmingLogout
+                ? 'bg-rose-600 border-rose-500 text-white hover:bg-rose-500'
+                : 'bg-rose-950/80 border-rose-900/60 hover:bg-rose-900 text-rose-300'
+            }`}
+            title={activeShift ? 'يوصى بإغلاق الوردية أولاً، أو اضغط للتأكيد لتسليم الجهاز لمستخدم آخر' : 'تسجيل الخروج والعودة لشاشة الدخول بيوزر آخر'}
+          >
+            <LogOut size={13} />
+            <span>{confirmingLogout ? (activeShift ? 'تأكيد الخروج (الوردية مفتوحة)' : 'تأكيد الخروج') : 'خروج'}</span>
+          </button>
+          {confirmingLogout && (
+            <button
+              type="button"
+              onClick={() => setConfirmingLogout(false)}
+              className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded-xl font-bold border border-slate-700"
+            >
+              إلغاء
+            </button>
+          )}
+        </div>
       </div>
     </header>
   );

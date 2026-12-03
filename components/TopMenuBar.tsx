@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAccounting } from '../context/AccountingContext';
 import { useAuth } from '../context/AuthContext';
+import { POS_FRONTLINE_ROLES } from '../utils/permissionEngine';
 import { 
   ChevronDown, Building2, ShoppingCart, Truck, Package, 
   Users, Landmark, BarChart3, HelpCircle, FileText, Plus, 
@@ -32,7 +33,7 @@ interface MenuCategory {
 
 export const TopMenuBar: React.FC = () => {
   const { organization, organizations, currentSelectedOrgId, setCurrentSelectedOrgId, currentUser } = useAccounting();
-  const { can, logout } = useAuth();
+  const { can, logout, currentUser: authUser } = useAuth();
   const navigate = useNavigate();
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const menuContainerRef = useRef<HTMLDivElement>(null);
@@ -252,6 +253,11 @@ export const TopMenuBar: React.FC = () => {
       item.action();
     }
   };
+
+  const effectiveRole = String(authUser?.role || currentUser?.role || '').toLowerCase().trim();
+  if (POS_FRONTLINE_ROLES.has(effectiveRole)) {
+    return null;
+  }
 
   return (
     <div 

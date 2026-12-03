@@ -4,6 +4,7 @@ import { supabase } from '../../../../supabaseClient';
 import { useAccounting } from '../../../../context/AccountingContext';
 import { useToast } from '../../../../context/ToastContext';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
+import { printHtmlDocument } from '../../../../utils/printHtml';
 import {
   Clock,
   Printer,
@@ -398,12 +399,6 @@ export default function CashierShiftsHistory() {
 
   // Print Z-Report for a specific shift
   const printZReport = (shift: ShiftRecord) => {
-    const printWindow = window.open('', '_blank', 'width=450,height=700');
-    if (!printWindow) {
-      showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
-      return;
-    }
-
     const openFloat = shift.opening_balance || 0;
     const grossSales = shift.total_gross_sales || 0;
     const cashSales = shift.total_cash_sales || 0;
@@ -532,12 +527,9 @@ export default function CashierShiftsHistory() {
       </body>
       </html>
     `;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-    }, 300);
+    if (!printHtmlDocument(html, { windowFeatures: 'width=450,height=700', delayMs: 300 })) {
+      showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
+    }
   };
 
   // Open Shift Sales Orders Drill-down
@@ -657,12 +649,6 @@ export default function CashierShiftsHistory() {
 
   // Print Shift Orders Statement (كشف مبيعات الوردية)
   const printShiftOrdersStatement = (shift: ShiftRecord, orders: OrderRecord[]) => {
-    const printWindow = window.open('', '_blank', 'width=800,height=900');
-    if (!printWindow) {
-      showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
-      return;
-    }
-
     const totalOrdersAmount = orders.reduce((sum, o) => sum + o.grand_total, 0);
 
     const html = `
@@ -757,22 +743,13 @@ export default function CashierShiftsHistory() {
       </body>
       </html>
     `;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-    }, 300);
+    if (!printHtmlDocument(html, { windowFeatures: 'width=800,height=900', delayMs: 300 })) {
+      showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
+    }
   };
 
   // Print Shift Drawer Transactions Statement (كشف حركات الدرج والعربونات والمصروفات)
   const printShiftDrawerStatement = (shift: ShiftRecord, trans: ShiftDrawerTransaction[]) => {
-    const printWindow = window.open('', '_blank', 'width=850,height=900');
-    if (!printWindow) {
-      showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
-      return;
-    }
-
     const html = `
       <!DOCTYPE html>
       <html lang="ar" dir="rtl">
@@ -872,12 +849,9 @@ export default function CashierShiftsHistory() {
       </body>
       </html>
     `;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-    }, 300);
+    if (!printHtmlDocument(html, { windowFeatures: 'width=850,height=900', delayMs: 300 })) {
+      showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
+    }
   };
 
   // Export Shifts to Excel

@@ -225,6 +225,26 @@ export const ModuleGuard = ({
     const isAllowed = isSuperAdminPlatform || (isAllowedByOrg && (isPrivileged || hasPermission));
 
     if (!isAllowed) {
+        if (module === 'retail' || module === 'restaurant' || module === 'pos') {
+            return (
+                <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6 text-center" dir="rtl">
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 max-w-md w-full space-y-4 shadow-2xl">
+                        <h2 className="text-xl font-black text-rose-400">تعذّر فتح شاشة نقطة البيع</h2>
+                        <p className="text-sm text-slate-300 leading-relaxed">
+                            {!isAllowedByOrg
+                                ? 'موديول نقاط البيع (retail / pos) غير مفعّل لهذه المنشأة في الإعدادات. يرجى تفعيله من الإدارة ← الإعدادات ← الموديولات.'
+                                : 'لا يملك هذا الحساب صلاحية الوصول لشاشة الكاشير. يرجى مراجعة مدير النظام.'}
+                        </p>
+                        <a
+                            href="#/login"
+                            className="inline-block w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-bold text-sm transition-colors"
+                        >
+                            العودة لتسجيل الدخول
+                        </a>
+                    </div>
+                </div>
+            );
+        }
         return <Navigate to="/" replace />;
     }
 

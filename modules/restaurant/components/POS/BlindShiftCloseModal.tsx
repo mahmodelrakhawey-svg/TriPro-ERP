@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { useAccounting } from '../../../../context/AccountingContext';
 import { useToast } from '../../../../context/ToastContext';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
+import { printHtmlDocument } from '../../../../utils/printHtml';
 import {
   CashierShift,
   CashDenominationBreakdown,
@@ -171,11 +172,6 @@ export const BlindShiftCloseModal: React.FC<BlindShiftCloseModalProps> = ({
   };
 
   const handlePrintZReport = () => {
-    const printWindow = window.open('', '_blank', 'width=450,height=650');
-    if (!printWindow) {
-      showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
-      return;
-    }
     const openFloat = Number(shiftSummary?.opening_balance ?? shift?.opening_float ?? 0);
     const cSales = Number(shiftSummary?.cash_sales ?? 0);
     const kSales = Number(shiftSummary?.card_sales ?? 0);
@@ -294,12 +290,9 @@ export const BlindShiftCloseModal: React.FC<BlindShiftCloseModalProps> = ({
       </body>
       </html>
     `;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-    }, 300);
+    if (!printHtmlDocument(html, { windowFeatures: 'width=450,height=650', delayMs: 300 })) {
+      showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
+    }
   };
 
   const cashierName = shift?.cashier_name || currentUser?.full_name || 'الكاشير';

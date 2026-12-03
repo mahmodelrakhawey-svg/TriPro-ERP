@@ -8,6 +8,7 @@ import { DEMO_USER_ID, DEMO_EMAIL } from '../utils/constants';
 import { createUserManagerUserSchema, resetPasswordSchema } from '../utils/validationSchemas';
 
 import { UserRole } from '../types';
+import { POS_FRONTLINE_ROLES } from '../utils/permissionEngine';
 
 // تعريف أنواع البيانات
 type UserProfile = {
@@ -60,7 +61,7 @@ const UserManager = () => {
   const [resetting, setResetting] = useState(false);
 
   // الأدوار المجلوبة ديناميكياً من قاعدة البيانات
-  const [dynamicRoles, setDynamicRoles] = useState<{ name: string; description: string }[]>([]);
+  const [dynamicRoles, setDynamicRoles] = useState<{ id?: string; name: string; description: string }[]>([]);
 
   const currentUserRole = currentUser?.role || '';
 
@@ -141,7 +142,7 @@ const UserManager = () => {
     try {
       const { data, error } = await supabase
         .from('roles')
-        .select('name, description')
+        .select('id, name, description')
         .eq('organization_id', orgId)
         .neq('name', 'super_admin')
         .order('name');
@@ -168,9 +169,23 @@ const UserManager = () => {
       return;
     }
 
+    const matchedRole = dynamicRoles.find((r) => r.name === newRole);
+    const updatePayload: {
+      role: string;
+      role_id: string | null;
+      can_view_dashboard?: boolean;
+    } = {
+      role: newRole,
+      role_id: matchedRole?.id ?? null,
+    };
+
+    if (POS_FRONTLINE_ROLES.has(String(newRole).toLowerCase().trim())) {
+      updatePayload.can_view_dashboard = false;
+    }
+
     const { error } = await supabase
       .from('profiles')
-      .update({ role: newRole })
+      .update(updatePayload)
       .eq('id', userId);
 
     if (error) showToast('فشل التحديث: ' + error.message, 'error');
@@ -440,15 +455,21 @@ const UserManager = () => {
 
       if (fetchProfileError) logger.error("Error checking for existing profile:", fetchProfileError);
 
+      const matchedCreatedRole = dynamicRoles.find((r) => r.name === newUserData.role);
+      const effectiveCanViewDashboard = POS_FRONTLINE_ROLES.has(String(newUserData.role).toLowerCase().trim())
+        ? false
+        : newUserData.can_view_dashboard;
+
       if (!existingProfile) {
         logger.warn("Profile not found after user signup, attempting manual profile creation.");
         const { error: profileInsertError } = await supabase.from('profiles').insert({
           id: authData.user.id,
           full_name: newUserData.fullName.trim(),
           role: newUserData.role,
+          role_id: matchedCreatedRole?.id ?? null,
           organization_id: targetOrgId,
           hr_scope: newUserData.hr_scope,
-          can_view_dashboard: newUserData.can_view_dashboard,
+          can_view_dashboard: effectiveCanViewDashboard,
           can_access_mobile: newUserData.can_access_mobile,
           dashboard_view_mode: newUserData.dashboard_view_mode,
         });
@@ -466,9 +487,10 @@ const UserManager = () => {
         .update({
           full_name: newUserData.fullName.trim(),
           role: newUserData.role,
+          role_id: matchedCreatedRole?.id ?? null,
           hr_scope: newUserData.hr_scope,
           organization_id: targetOrgId,
-          can_view_dashboard: newUserData.can_view_dashboard,
+          can_view_dashboard: effectiveCanViewDashboard,
           can_access_mobile: newUserData.can_access_mobile,
           dashboard_view_mode: newUserData.dashboard_view_mode,
         })
@@ -1004,7 +1026,15 @@ const UserManager = () => {
                         <label className="block text-sm font-bold text-slate-700 mb-1">الدور / الصلاحية</label>
                         <select 
                             value={newUserData.role}
-                            onChange={(e) => setNewUserData({...newUserData, role: e.target.value as any})}
+                            onChange={(e) => {
+                              const selectedRole = e.target.value as UserRole;
+                              const isFrontline = POS_FRONTLINE_ROLES.has(String(selectedRole).toLowerCase().trim());
+                              setNewUserData({
+                                ...newUserData,
+                                role: selectedRole,
+                                can_view_dashboard: !isFrontline,
+                              });
+                            }}
                             className="w-full border border-slate-300 rounded-lg px-4 py-2.5 focus:outline-none focus:border-indigo-500 bg-white font-medium text-sm"
                         >
                             {(currentUserRole === 'super_admin') && <option value="super_admin">⚡ Super Admin (مدير النظام)</option>}

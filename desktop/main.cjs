@@ -215,15 +215,34 @@ async function createWindow() {
     }
   });
 
-  // 🛡️ صمام أمان Electron: توجيه كافة الروابط الخارجية للمتصفح الافتراضي للنظام ومنع فتحها داخل التطبيق
+  const port = await startLocalDistServer();
+
+  // 🛡️ صمام أمان Electron: السماح بنوافذ الطباعة والنوافذ المحلية الداخلية، وتوجيه الروابط الخارجية فقط للمتصفح الافتراضي
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const isBlankOrPrintPopup = !url || url === 'about:blank' || url.startsWith('blob:');
+    const isLocalAppUrl =
+      url.startsWith(`http://127.0.0.1:${port}`) ||
+      url.startsWith(`http://localhost:${port}`);
+
+    if (isBlankOrPrintPopup || isLocalAppUrl) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          autoHideMenuBar: true,
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            webSecurity: true
+          }
+        }
+      };
+    }
+
     if (url.startsWith('https:') || url.startsWith('http:')) {
       shell.openExternal(url).catch(() => {});
     }
     return { action: 'deny' };
   });
-
-  const port = await startLocalDistServer();
 
   // 🛡️ حماية التنقل الداخلي (Navigation Guard): منع توجيه النافذة الرئيسية لأي نطاق خارجي
   mainWindow.webContents.on('will-navigate', (event, url) => {

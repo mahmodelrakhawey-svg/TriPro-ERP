@@ -182,7 +182,7 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
         p_customer_id: selectedCustomer?.id || null,
         p_warehouse_id: effectiveWarehouseId !== '00000000-0000-0000-0000-000000000000' ? effectiveWarehouseId : null,
         p_delivery_info: null,
-        p_org_id: currentUser.organization_id
+        p_org_id: effectiveOrgId
       });
 
       if (error) throw error;
@@ -214,7 +214,7 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
             const { data: mappings } = await supabase
               .from('company_settings')
               .select('account_mappings')
-              .eq('organization_id', currentUser.organization_id)
+              .eq('organization_id', effectiveOrgId)
               .maybeSingle();
             treasuryId = mappings?.account_mappings?.CASH || null;
           }
