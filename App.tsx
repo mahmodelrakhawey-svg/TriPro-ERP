@@ -19,7 +19,7 @@ import TopMenuBar from './components/TopMenuBar';
 import WorkspaceTabsBar from './components/WorkspaceTabsBar';
 import MobileBottomNav from './components/MobileBottomNav';
 import { secureStorage } from './utils/securityMiddleware';
-import { resolveDefaultPosPath } from './utils/permissionEngine';
+import { resolveDefaultPosPath, resolveDefaultHomePath } from './utils/permissionEngine';
 import Login from './components/Login';
 import Dashboard from './components/Dashboard';
 import NotFound from './components/NotFound';
@@ -553,16 +553,6 @@ const MainLayout = () => {
                   path="/"
                   element={
                     (() => {
-                      const roleStr = String(currentUser?.role || '');
-                      if (roleStr === 'chef' || roleStr === 'restaurant_cook') {
-                        return <Navigate to="/kds" replace />;
-                      }
-                      if (roleStr === 'restaurant_cashier') {
-                        return <Navigate to="/pos" replace />;
-                      }
-                      if (roleStr === 'retail_cashier') {
-                        return <Navigate to="/retail-pos" replace />;
-                      }
                       let localPref: string | null = null;
                       try {
                         localPref = secureStorage.getItem('tripro_default_pos_mode');
@@ -575,34 +565,15 @@ const MainLayout = () => {
                           || (settings as { activity_type?: string } | null)?.activity_type,
                         allowedModules: (organization as { allowed_modules?: string[] } | null)?.allowed_modules,
                       });
-                      if (roleStr === 'cashier' || roleStr === 'bakery_cashier') {
-                        return <Navigate to={defaultPosRoute} replace />;
-                      }
-                      if (roleStr === 'restaurant_waiter') {
-                        return <Navigate to="/restaurant/waiter" replace />;
-                      }
-                      if (roleStr === 'restaurant_driver') {
-                        return <Navigate to="/restaurant/driver-dispatch" replace />;
-                      }
-                      if (roleStr === 'van_sales') {
-                        return <Navigate to="/mobile" replace />;
-                      }
-                      if (can('dashboard', 'view')) {
+                      const targetPath = resolveDefaultHomePath({
+                        role: currentUser?.role,
+                        can,
+                        defaultPosRoute,
+                      });
+                      if (targetPath === '/dashboard') {
                         return <Dashboard />;
                       }
-                      const fallbackPath =
-                        (can('retail', 'pos') || can('pos', 'open_shift') || can('pos', 'close_shift') || can('pos', 'view'))
-                          ? defaultPosRoute
-                          : can('restaurant', 'pos')
-                          ? '/pos'
-                          : can('sales', 'view')
-                          ? '/invoices-list'
-                          : can('inventory', 'view')
-                          ? '/products'
-                          : can('accounting', 'view')
-                          ? '/general-journal'
-                          : '/profile';
-                      return <Navigate to={fallbackPath} replace />;
+                      return <Navigate to={targetPath} replace />;
                     })()
                   }
                 />

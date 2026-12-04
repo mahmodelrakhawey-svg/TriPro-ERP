@@ -276,6 +276,50 @@ export function resolveDefaultPosPath({
   return '/retail-pos';
 }
 
+export interface DefaultHomePathParams {
+  role?: string | null;
+  can: (module: string, action: string) => boolean;
+  defaultPosRoute: '/pos' | '/retail-pos';
+}
+
+/**
+ * تحديد المسار الافتراضي عند دخول المستخدم إلى الصفحة الرئيسية (/)
+ * يعطي الأولوية للأدوار الميدانية وأدوار الكاشير، ثم لوحة القيادة، ثم شاشات الإدارة (المبيعات/المخزون/الحسابات/الرواتب)
+ * قبل الرجوع إلى شاشة نقطة البيع لأصحاب صلاحيات الورديات فقط.
+ */
+export function resolveDefaultHomePath({
+  role,
+  can,
+  defaultPosRoute,
+}: DefaultHomePathParams): string {
+  const roleStr = String(role || '').toLowerCase().trim();
+  if (roleStr === 'chef' || roleStr === 'restaurant_cook') return '/kds';
+  if (roleStr === 'restaurant_cashier') return '/pos';
+  if (roleStr === 'retail_cashier') return '/retail-pos';
+  if (roleStr === 'cashier' || roleStr === 'bakery_cashier') return defaultPosRoute;
+  if (roleStr === 'restaurant_waiter') return '/restaurant/waiter';
+  if (roleStr === 'restaurant_driver') return '/restaurant/driver-dispatch';
+  if (roleStr === 'van_sales') return '/mobile';
+
+  if (can('dashboard', 'view')) return '/dashboard';
+  if (can('sales', 'view')) return '/invoices-list';
+  if (can('inventory', 'view')) return '/products';
+  if (can('accounting', 'view')) return '/general-journal';
+  if (can('hr', 'view')) return '/payroll-run';
+
+  if (
+    can('retail', 'pos') ||
+    can('pos', 'open_shift') ||
+    can('pos', 'close_shift') ||
+    can('pos', 'view')
+  ) {
+    return defaultPosRoute;
+  }
+  if (can('restaurant', 'pos')) return '/pos';
+
+  return '/profile';
+}
+
 /**
  * فحص حارس لوحة القيادة
  */

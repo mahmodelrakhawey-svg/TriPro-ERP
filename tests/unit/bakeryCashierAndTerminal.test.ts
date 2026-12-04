@@ -3,6 +3,7 @@ import {
   evaluatePermission,
   hasPosShiftPermission,
   resolveDefaultPosPath,
+  resolveDefaultHomePath,
   POS_FRONTLINE_ROLES,
 } from '../../utils/permissionEngine';
 import { filterTerminalsForUser } from '../../modules/retail/utils/terminalFilter';
@@ -77,6 +78,51 @@ describe('Bakery & POS Cashier Access Isolation', () => {
         activityType: 'confectionery',
       })
     ).toBe('/pos');
+  });
+
+  it('routes non-cashier sales/payroll users to ERP pages instead of cashier POS when dashboard is disabled', () => {
+    const salesAndHrUser = makeUser({
+      id: 'u-mohamed',
+      name: 'محمد محسن',
+      role: 'user' as User['role'],
+      can_view_dashboard: false,
+    });
+    const salesHrPerms = new Set(['sales.view', 'hr.view']);
+    const canSalesHr = (mod: string, act: string) =>
+      evaluatePermission(mod, act, 'user', salesHrPerms, salesAndHrUser);
+
+    expect(
+      resolveDefaultHomePath({
+        role: salesAndHrUser.role,
+        can: canSalesHr,
+        defaultPosRoute: '/retail-pos',
+      })
+    ).toBe('/invoices-list');
+
+    const hrOnlyPerms = new Set(['hr.view']);
+    const canHrOnly = (mod: string, act: string) =>
+      evaluatePermission(mod, act, 'user', hrOnlyPerms, salesAndHrUser);
+
+    expect(
+      resolveDefaultHomePath({
+        role: salesAndHrUser.role,
+        can: canHrOnly,
+        defaultPosRoute: '/retail-pos',
+      })
+    ).toBe('/payroll-run');
+
+    // Custom POS-only user without backoffice permissions still lands on POS
+    const posOnlyPerms = new Set(['pos.open_shift', 'pos.close_shift']);
+    const canPosOnly = (mod: string, act: string) =>
+      evaluatePermission(mod, act, 'custom_shift_cashier', posOnlyPerms, makeUser({ role: 'custom_shift_cashier' as User['role'] }));
+
+    expect(
+      resolveDefaultHomePath({
+        role: 'custom_shift_cashier',
+        can: canPosOnly,
+        defaultPosRoute: '/retail-pos',
+      })
+    ).toBe('/retail-pos');
   });
 });
 
