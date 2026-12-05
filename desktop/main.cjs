@@ -4,7 +4,7 @@
  * ==============================================================================
  */
 
-const { app, BrowserWindow, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, session, shell, ipcMain } = require('electron');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
@@ -297,6 +297,50 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     const allowedPermissions = ['notifications', 'media', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen'];
     callback(allowedPermissions.includes(permission));
+  });
+
+  // 🖨️ جلب قائمة الطابعات المعرّفة في نظام التشغيل
+  ipcMain.handle('get-printers', async (event) => {
+    try {
+      const printers = await event.sender.getPrintersAsync();
+      return { success: true, printers };
+    } catch (err) {
+      return { success: false, printers: [], error: err?.message || 'Failed to get printers' };
+    }
+  });
+
+  // 🖨️ الطباعة الصامتة المباشرة بدون نافذة اختيار الطابعة (للكاشير POS)
+  ipcMain.handle('silent-print', async (event, options = {}) => {
+    try {
+      const sender = event.sender;
+      if (!sender || sender.isDestroyed()) {
+        return { success: false, error: 'Window is not available' };
+      }
+
+      const printers = await sender.getPrintersAsync();
+      if (!printers || printers.length === 0) {
+        return { success: false, error: 'No printers installed' };
+      }
+
+      const printOptions = {
+        silent: true,
+        printBackground: true,
+        margins: { marginType: 'none' },
+        ...(options && typeof options === 'object' ? options : {})
+      };
+
+      return await new Promise((resolve) => {
+        sender.print(printOptions, (success, failureReason) => {
+          if (success) {
+            resolve({ success: true });
+          } else {
+            resolve({ success: false, error: failureReason || 'Silent print failed' });
+          }
+        });
+      });
+    } catch (err) {
+      return { success: false, error: err?.message || 'Silent print exception' };
+    }
   });
 
   createWindow();

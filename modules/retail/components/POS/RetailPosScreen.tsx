@@ -1136,6 +1136,21 @@ export default function RetailPosScreen() {
     runSearch();
   }, [searchQuery]);
 
+  // 🖨️ طباعة الفاتورة مباشرة (طباعة صامتة في تطبيق سطح المكتب Electron أو طباعة المتصفح كبديل)
+  const triggerReceiptPrint = useCallback(async () => {
+    const electronAPI = (window as any).electronAPI;
+    if (electronAPI?.isDesktop && typeof electronAPI.silentPrint === 'function') {
+      try {
+        const result = await electronAPI.silentPrint();
+        if (result?.success) return;
+        logger.warn('Silent print failed, falling back to print dialog:', result?.error);
+      } catch (err) {
+        logger.warn('Silent print error, falling back to print dialog:', err);
+      }
+    }
+    window.print();
+  }, []);
+
   // Process Checkout
   const handlePayment = async (splitData?: SplitPaymentDetails) => {
     // 🛡️ صمام أمان التزامن السريع لمنع تكرار عمليات الدفع بالنقر المزدوج (Double-Submit Guard)
@@ -1212,7 +1227,7 @@ export default function RetailPosScreen() {
 
       // Auto trigger print after render
       setTimeout(() => {
-        window.print();
+        void triggerReceiptPrint();
       }, 500);
 
     } catch (err) {
@@ -1342,7 +1357,7 @@ export default function RetailPosScreen() {
               }
             }}
             hasLastReceipt={Boolean(receiptOrder)}
-            onReprintLastReceipt={() => window.print()}
+            onReprintLastReceipt={() => { void triggerReceiptPrint(); }}
           />
 
         </div>
