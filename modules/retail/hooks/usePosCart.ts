@@ -13,6 +13,7 @@ export interface PosCartItem {
   uomName?: string;
   customPrice?: number;
   uomId?: string;
+  note?: string;
 }
 
 export type PricingTier = 'retail' | 'wholesale' | 'half';
@@ -133,6 +134,36 @@ export function usePosCart(initialItems: PosCartItem[] = []) {
     }).filter(item => item.quantity > 0));
   };
 
+  // Set Exact Quantity (for Touch Numpad)
+  const setItemQuantity = (productId: string, quantity: number, uomId?: string) => {
+    const safeQty = Math.max(1, Math.round(quantity));
+    setCart(prev => prev.map(item =>
+      (item.product.id === productId && item.uomId === uomId)
+        ? { ...item, quantity: safeQty }
+        : item
+    ));
+  };
+
+  // Set Exact Weight in kg (for Touch Weight Numpad)
+  const setItemWeight = (productId: string, weight: number, uomId?: string) => {
+    const safeWeight = Math.max(0.001, Number(weight.toFixed(3)));
+    setCart(prev => prev.map(item =>
+      (item.product.id === productId && item.uomId === uomId)
+        ? { ...item, weight: safeWeight }
+        : item
+    ));
+  };
+
+  // Update Item Note (e.g. Cake Writing / Box Assortment)
+  const updateItemNote = (productId: string, note: string, uomId?: string) => {
+    const cleanNote = note.trim();
+    setCart(prev => prev.map(item =>
+      (item.product.id === productId && item.uomId === uomId)
+        ? { ...item, note: cleanNote || undefined }
+        : item
+    ));
+  };
+
   // Remove Item from Cart
   const removeFromCart = (productId: string) => {
     setCart(prev => prev.filter(i => i.product.id !== productId));
@@ -150,6 +181,9 @@ export function usePosCart(initialItems: PosCartItem[] = []) {
     setPricingTier,
     addToCart,
     updateQuantity,
+    setItemQuantity,
+    setItemWeight,
+    updateItemNote,
     removeFromCart,
     clearCart,
     getItemEffectivePrice: (product: CachedProduct, customPrice?: number) =>

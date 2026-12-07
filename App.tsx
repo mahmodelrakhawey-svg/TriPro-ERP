@@ -478,13 +478,14 @@ const MainLayout = () => {
 
     // 🛒 وضع الكاشير المستقل بملء الشاشة (Dedicated Fullscreen POS Kiosk Mode)
     // عزل واجهة الكاشير تماماً عن القوائم الإدارية والسايدبار لتكون شاشة كاشير احترافية خالصة
-    if (location.pathname === '/retail-pos') {
+    if (location.pathname === '/retail-pos' || location.pathname === '/bakery-pos') {
+        const isBakeryRoute = location.pathname === '/bakery-pos';
         return (
             <Suspense fallback={<LazyLoadingFallback />}>
                 <ModuleGuard module="retail">
                     <div className="min-h-screen print:min-h-0 bg-slate-950 print:bg-white text-slate-100 font-sans" dir="rtl">
                         <OfflineSyncProvider />
-                        <RetailPosScreen />
+                        <RetailPosScreen defaultLayoutMode={isBakeryRoute ? 'pastry_touch' : undefined} />
                     </div>
                 </ModuleGuard>
             </Suspense>
@@ -862,6 +863,7 @@ const MainLayout = () => {
                 <Route path="/pos" element={<ModuleGuard module="restaurant"><PosScreen /></ModuleGuard>} /> 
                 <Route path="/retail/pos" element={<Navigate to="/retail-pos" replace />} />
                 <Route path="/retail-pos" element={<ModuleGuard module="retail"><RetailPosScreen /></ModuleGuard>} /> 
+                <Route path="/bakery-pos" element={<ModuleGuard module="retail"><RetailPosScreen defaultLayoutMode="pastry_touch" /></ModuleGuard>} />
                 <Route path="/pos/shifts-history" element={<CashierShiftsHistory />} /> 
                 <Route path="/reports/shifts" element={<CashierShiftsHistory />} /> 
                 <Route path="/retail/price-checker" element={<ModuleGuard module="retail"><PriceCheckerKiosk /></ModuleGuard>} /> 
@@ -950,7 +952,7 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const location = useLocation();
   if (!currentUser) {
     const isDesktopApp = typeof window !== 'undefined' && Boolean((window as { electronAPI?: { isDesktop?: boolean } }).electronAPI?.isDesktop);
-    const isPosRoute = location.pathname === '/retail-pos' || location.pathname === '/pos';
+    const isPosRoute = location.pathname === '/retail-pos' || location.pathname === '/bakery-pos' || location.pathname === '/pos';
     if (isDesktopApp || isPosRoute) {
       return <Login />;
     }

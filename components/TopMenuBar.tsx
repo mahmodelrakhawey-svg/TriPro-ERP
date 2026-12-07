@@ -9,7 +9,7 @@ import {
   Settings, LogOut, Smartphone, RotateCcw, ShieldCheck, 
   Layers, HardHat, Utensils, Scissors, Calendar, Clock, 
   Wallet, Banknote, Scale, Database, CreditCard, ChevronRight,
-  Sparkles, ExternalLink, Activity, Receipt, ArrowRightLeft
+  Sparkles, ExternalLink, Activity, Receipt, ArrowRightLeft, Cake
 } from 'lucide-react';
 
 interface MenuItem {
@@ -128,6 +128,7 @@ export const TopMenuBar: React.FC = () => {
         { label: 'سجل عروض الأسعار', to: '/quotations-list', icon: FileText },
         { label: 'أمر بيع وتعميد (Sales Order)', to: '/sales-order-new', icon: Plus },
         { label: 'سجل أوامر البيع', to: '/sales-orders', icon: FileText },
+        { label: 'كاشير الحلواني والمخبوزات (تاتش)', to: '/bakery-pos', icon: Cake, badge: 'Touch' },
         { label: 'كاشير المحلات ونقاط البيع (Retail POS)', to: '/retail-pos', icon: ShoppingCart, badge: 'POS' },
         { label: 'كاشير المطاعم والكافيهات', to: '/pos', icon: Utensils },
         { label: 'سجل إغلاق الورديات والمطابقة (Z-Reports)', to: '/pos/shifts-history', icon: Receipt },

@@ -293,6 +293,7 @@ export const ROUTE_TITLES: Record<string, string> = {
 
   // 🛒 التجزئة والهايبر ماركت (Retail POS)
   '/retail-pos': 'نقطة بيع التجزئة والباركود المباشر (Retail POS)',
+  '/bakery-pos': 'نقطة بيع الحلواني والمخبوزات باللمس (Pastry Touch POS)',
   '/retail/pos': 'نقطة بيع التجزئة والباركود المباشر (Retail POS)',
   '/price-checker': 'كشك استعلام الأسعار للجمهور (Price Checker)',
   '/retail/price-checker': 'كشك استعلام الأسعار للجمهور (Price Checker)',

@@ -62,11 +62,38 @@ import RetailPosPaymentPanel from './RetailPosPaymentPanel';
 import RetailPosShiftCloseModal, { ShiftReconciliationPayload } from './RetailPosShiftCloseModal';
 import RetailPosPrintReceipt from './RetailPosPrintReceipt';
 import RetailPosShortcutsFooter from './RetailPosShortcutsFooter';
+import PastryTouchCatalog from './PastryTouchCatalog';
+import { TouchNumpadModal, TouchKeyboardModal } from './TouchInputModals';
+import { isPosSellableProduct, isWeightProduct } from '../../utils/posProductFilter';
 
 type CartItem = PosCartItem;
 
-export default function RetailPosScreen() {
-  const { currentUser, organization, settings, warehouses, refreshData, currentSelectedOrgId } = useAccounting() as any;
+export interface RetailPosScreenProps {
+  defaultLayoutMode?: 'pastry_touch' | 'classic_barcode';
+}
+
+const PASTRY_WEIGHT_PRESETS = [
+  { label: 'ربع كيلو (0.250)', value: '0.250' },
+  { label: 'نصف كيلو (0.500)', value: '0.500' },
+  { label: 'إلا ربع (0.750)', value: '0.750' },
+  { label: '1 كيلو (1.000)', value: '1.000' },
+  { label: '1.5 كيلو (1.500)', value: '1.500' },
+  { label: '2 كيلو (2.000)', value: '2.000' },
+];
+
+const PASTRY_NOTE_PRESETS = [
+  'يكتب على التورتة:',
+  'شمعة عيد ميلاد',
+  'علبة هدايا',
+  'بدون مكسرات',
+  'تغليف خاص',
+  'مشكل حسب الطلب',
+];
+
+const EMPTY_CATEGORIES: any[] = [];
+
+export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenProps = {}) {
+  const { currentUser, organization, settings, warehouses, menuCategories = EMPTY_CATEGORIES, refreshData, currentSelectedOrgId } = useAccounting() as any;
   const { showToast } = useToast();
 
   const currencySymbol = settings?.currency || 'ج.م';
@@ -117,8 +144,94 @@ export default function RetailPosScreen() {
     setPricingTier,
     addToCart,
     updateQuantity,
+    setItemQuantity,
+    setItemWeight,
+    updateItemNote,
     getItemEffectivePrice: getEffectivePriceHook
   } = usePosCart();
+
+  // 🎂 Pastry Touch Mode & Touch Input Modals State
+  const isBakeryContext = Boolean(
+    /bakery|confectionery|pastry|sweet|حلواني/i.test(String(organization?.activity_type || '')) ||
+    String(currentUser?.role || '').toLowerCase().startsWith('bakery_')
+  );
+
+  const [layoutMode, setLayoutMode] = useState<'pastry_touch' | 'classic_barcode'>(() => {
+    if (defaultLayoutMode) return defaultLayoutMode;
+    try {
+      const saved = secureStorage.getItem<string>('tripro_retail_pos_layout_mode');
+      if (saved === 'pastry_touch' || saved === 'classic_barcode') return saved;
+    } catch {}
+    return isBakeryContext ? 'pastry_touch' : 'classic_barcode';
+  });
+
+  useEffect(() => {
+    if (defaultLayoutMode) {
+      setLayoutMode(defaultLayoutMode);
+      return;
+    }
+    try {
+      const saved = secureStorage.getItem<string>('tripro_retail_pos_layout_mode');
+      if (!saved && isBakeryContext) {
+        setLayoutMode('pastry_touch');
+      }
+    } catch {}
+  }, [defaultLayoutMode, isBakeryContext]);
+
+  const handleToggleLayoutMode = () => {
+    setLayoutMode(prev => {
+      const next = prev === 'pastry_touch' ? 'classic_barcode' : 'pastry_touch';
+      try { secureStorage.setItem('tripro_retail_pos_layout_mode', next); } catch {}
+      return next;
+    });
+  };
+
+  const [catalogProducts, setCatalogProducts] = useState<CachedProduct[]>([]);
+  const loadCatalogProducts = useCallback(async () => {
+    try {
+      const all = await db.products.toArray();
+      setCatalogProducts((all || []).filter(p => isPosSellableProduct(p, menuCategories)));
+    } catch {}
+  }, [menuCategories]);
+
+  useEffect(() => {
+    if (activeShift) {
+      void loadCatalogProducts();
+    }
+  }, [activeShift, loadCatalogProducts]);
+
+  const [touchNumpadState, setTouchNumpadState] = useState<{
+    isOpen: boolean;
+    mode: 'weight_add' | 'weight_edit' | 'qty_edit' | 'cash_paid' | 'barcode';
+    title: string;
+    subtitle?: string;
+    initialValue: string;
+    allowDecimal: boolean;
+    unitLabel?: string;
+    targetProduct?: CachedProduct;
+    targetCartItem?: PosCartItem;
+  }>({
+    isOpen: false,
+    mode: 'cash_paid',
+    title: '',
+    initialValue: '',
+    allowDecimal: true,
+  });
+
+  const [touchKeyboardState, setTouchKeyboardState] = useState<{
+    isOpen: boolean;
+    mode: 'product_search' | 'customer_search' | 'coupon' | 'item_note';
+    title: string;
+    placeholder?: string;
+    initialValue: string;
+    quickPresets?: string[];
+    targetCartItem?: PosCartItem;
+  }>({
+    isOpen: false,
+    mode: 'product_search',
+    title: '',
+    initialValue: '',
+  });
   const [barcodeInput, setBarcodeInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<CachedProduct[]>([]);
@@ -505,6 +618,7 @@ export default function RetailPosScreen() {
     setIsSyncingProducts(true);
     try {
       await offlineService.syncProductsLocally(currentUser.organization_id, true);
+      await loadCatalogProducts();
       showToast('تم تحديث قائمة المنتجات والباركود بنجاح 🔄', 'success');
       playBeep();
     } catch (e) {
@@ -523,7 +637,9 @@ export default function RetailPosScreen() {
     isBadgePrintOpen || 
     isHeldModalOpen || 
     isCashDropOpen ||
-    confirmModalState.isOpen;
+    confirmModalState.isOpen ||
+    touchNumpadState.isOpen ||
+    touchKeyboardState.isOpen;
 
   // Keep barcode input focused at all times for continuous scanning (only when NO modal is open)
   useEffect(() => {
@@ -720,6 +836,7 @@ export default function RetailPosScreen() {
       } else {
         await offlineService.seedFallbackProducts(DEFAULT_OFFLINE_PRODUCTS);
       }
+      await loadCatalogProducts();
 
       let activeShiftDb: Record<string, any> | null = null;
       const cachedShift = secureStorage.getItem<any>(`tripro_shift_${currentUser.id}`);
@@ -1078,20 +1195,23 @@ export default function RetailPosScreen() {
     await executeCloseShift(reconciliation);
   };
 
-  // Handle barcode submission using isolated resolver service
-  const handleBarcodeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const rawCode = barcodeInput.trim();
+  const processBarcodeCode = async (rawCodeInput: string) => {
+    const rawCode = rawCodeInput.trim();
     if (!rawCode) return;
 
     setBarcodeInput('');
     playBeep();
 
     try {
-      const { matchedProduct, matchedUomInfo, weight, multiplier, cleanCode, parsedGS1 } = await resolveScannedBarcode(
+      const { matchedProduct, matchedUomInfo, weight, multiplier, cleanCode, parsedGS1, rejectedReason } = await resolveScannedBarcode(
         rawCode,
         currentUser?.organization_id
       );
+
+      if (rejectedReason === 'NOT_SELLABLE') {
+        showToast('هذا الصنف خامة أو مادة تعبئة غير مخصصة للبيع في شاشة الكاشير', 'warning');
+        return;
+      }
 
       if (matchedProduct) {
         addToCart(
@@ -1113,7 +1233,35 @@ export default function RetailPosScreen() {
     }
   };
 
-  // Search Products locally
+  // Handle barcode submission using isolated resolver service
+  const handleBarcodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await processBarcodeCode(barcodeInput);
+  };
+
+  // Handle selecting a product from Pastry Touch Catalog
+  const handleCatalogProductSelect = (product: CachedProduct) => {
+    if (isWeightProduct(product)) {
+      const initialWeight = scaleReading.connected && scaleReading.weight > 0
+        ? scaleReading.weight.toFixed(3)
+        : '';
+      setTouchNumpadState({
+        isOpen: true,
+        mode: 'weight_add',
+        title: `تحديد وزن: ${product.name}`,
+        subtitle: `${getItemEffectivePrice(product).toFixed(2)} ${currencySymbol} / كجم`,
+        initialValue: initialWeight,
+        allowDecimal: true,
+        unitLabel: 'كجم',
+        targetProduct: product,
+      });
+      return;
+    }
+    playBeep();
+    addToCart(product);
+  };
+
+  // Search Products locally (excluding raw materials and packaging)
   useEffect(() => {
     const runSearch = async () => {
       if (!searchQuery.trim()) {
@@ -1121,20 +1269,22 @@ export default function RetailPosScreen() {
         return;
       }
       const q = searchQuery.toLowerCase();
-      const results = await db.products
-        .filter(p => 
-          p.name.toLowerCase().includes(q) || 
-          (p.sku && p.sku.toLowerCase().includes(q)) ||
-          (p.barcode && p.barcode.toLowerCase().includes(q)) ||
-          (p.barcode2 && p.barcode2.toLowerCase().includes(q)) ||
-          (Array.isArray((p as any).unit_barcodes) && (p as any).unit_barcodes.some((ub: Record<string, any>) => ub.barcode && ub.barcode.toLowerCase().includes(q)))
+      const allCached = await db.products.toArray();
+      const results = (allCached || [])
+        .filter(p =>
+          isPosSellableProduct(p, menuCategories) && (
+            p.name.toLowerCase().includes(q) ||
+            (p.sku && p.sku.toLowerCase().includes(q)) ||
+            (p.barcode && p.barcode.toLowerCase().includes(q)) ||
+            (p.barcode2 && p.barcode2.toLowerCase().includes(q)) ||
+            (Array.isArray((p as any).unit_barcodes) && (p as any).unit_barcodes.some((ub: Record<string, any>) => ub.barcode && ub.barcode.toLowerCase().includes(q)))
+          )
         )
-        .limit(10)
-        .toArray();
+        .slice(0, 10);
       setSearchResults(results);
     };
     runSearch();
-  }, [searchQuery]);
+  }, [searchQuery, menuCategories]);
 
   // 🖨️ طباعة الفاتورة مباشرة (طباعة صامتة في تطبيق سطح المكتب Electron أو طباعة المتصفح كبديل)
   const triggerReceiptPrint = useCallback(async () => {
@@ -1273,6 +1423,8 @@ export default function RetailPosScreen() {
         onSyncProducts={handleSyncProducts}
         isSyncingProducts={isSyncingProducts}
         onOpenCloseShiftModal={handleOpenCloseShiftModal}
+        isPastryTouchMode={layoutMode === 'pastry_touch'}
+        onTogglePastryTouchMode={handleToggleLayoutMode}
       />
 
       {/* 🔐 Shift Activation Modal / Screen */}
@@ -1315,6 +1467,52 @@ export default function RetailPosScreen() {
             vatRate={vatRate}
             tax={tax}
             total={total}
+            catalogNode={layoutMode === 'pastry_touch' ? (
+              <PastryTouchCatalog
+                products={catalogProducts}
+                categories={menuCategories}
+                searchQuery={searchQuery}
+                currencySymbol={currencySymbol}
+                pricingTier={pricingTier}
+                onSelectProduct={handleCatalogProductSelect}
+              />
+            ) : undefined}
+            onOpenTouchBarcodePad={() => setTouchNumpadState({
+              isOpen: true,
+              mode: 'barcode',
+              title: 'إدخال الباركود / كود الصنف باللمس',
+              subtitle: 'اكتب رقم الباركود أو PLU ثم اضغط تأكيد',
+              initialValue: barcodeInput,
+              allowDecimal: false,
+            })}
+            onOpenTouchSearchKeyboard={() => setTouchKeyboardState({
+              isOpen: true,
+              mode: 'product_search',
+              title: 'بحث باللمس عن صنف',
+              placeholder: 'اكتب اسم التورتة أو الجاتوه أو الصنف...',
+              initialValue: searchQuery,
+            })}
+            onEditItemQuantityTouch={(item) => {
+              const isW = item.weight !== undefined;
+              setTouchNumpadState({
+                isOpen: true,
+                mode: isW ? 'weight_edit' : 'qty_edit',
+                title: isW ? `تعديل وزن: ${item.product.name}` : `تعديل كمية: ${item.product.name}`,
+                initialValue: String(isW ? item.weight : item.quantity),
+                allowDecimal: isW,
+                unitLabel: isW ? 'كجم' : (item.uomName || 'حبة'),
+                targetCartItem: item,
+              });
+            }}
+            onEditItemNote={(item) => setTouchKeyboardState({
+              isOpen: true,
+              mode: 'item_note',
+              title: `ملاحظة الصنف: ${item.product.name}`,
+              placeholder: 'مثال: يكتب على التورتة كل عام وأنتم بخير...',
+              initialValue: item.note || '',
+              quickPresets: PASTRY_NOTE_PRESETS,
+              targetCartItem: item,
+            })}
           />
 
           {/* Right Column (Payment & Quick Keys) */}
@@ -1358,6 +1556,29 @@ export default function RetailPosScreen() {
             }}
             hasLastReceipt={Boolean(receiptOrder)}
             onReprintLastReceipt={() => { void triggerReceiptPrint(); }}
+            onOpenTouchCustomerKeyboard={() => setTouchKeyboardState({
+              isOpen: true,
+              mode: 'customer_search',
+              title: 'بحث عن العميل بالاسم أو الهاتف',
+              placeholder: 'اكتب اسم العميل أو رقم الموبايل...',
+              initialValue: customerSearch,
+            })}
+            onOpenTouchCouponKeyboard={() => setTouchKeyboardState({
+              isOpen: true,
+              mode: 'coupon',
+              title: 'إدخال كود الخصم / الكوبون',
+              placeholder: 'أدخل كود الكوبون...',
+              initialValue: couponInput,
+            })}
+            onOpenTouchCashPad={() => setTouchNumpadState({
+              isOpen: true,
+              mode: 'cash_paid',
+              title: 'إدخال المبلغ المستلم من العميل',
+              subtitle: `الإجمالي المطلوب: ${total.toFixed(2)} ${currencySymbol}`,
+              initialValue: amountPaid > 0 ? String(amountPaid) : '',
+              allowDecimal: true,
+              unitLabel: currencySymbol,
+            })}
           />
 
         </div>
@@ -1592,6 +1813,60 @@ export default function RetailPosScreen() {
       <ScaleConnectModal
         isOpen={isScaleModalOpen}
         onClose={() => setIsScaleModalOpen(false)}
+      />
+
+      {/* 🔢 Touch Numpad Modal (Weight / Quantity / Cash / Barcode) */}
+      <TouchNumpadModal
+        isOpen={touchNumpadState.isOpen}
+        title={touchNumpadState.title}
+        subtitle={touchNumpadState.subtitle}
+        initialValue={touchNumpadState.initialValue}
+        allowDecimal={touchNumpadState.allowDecimal}
+        unitLabel={touchNumpadState.unitLabel}
+        presets={touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' ? PASTRY_WEIGHT_PRESETS : undefined}
+        liveScaleReading={touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' ? scaleReading : undefined}
+        onClose={() => setTouchNumpadState(prev => ({ ...prev, isOpen: false }))}
+        onConfirm={(val) => {
+          const num = Number(val);
+          if (touchNumpadState.mode === 'barcode') {
+            setTouchNumpadState(prev => ({ ...prev, isOpen: false }));
+            void processBarcodeCode(val);
+            return;
+          }
+          if (touchNumpadState.mode === 'cash_paid' && !isNaN(num) && num >= 0) {
+            setAmountPaid(num);
+          } else if (touchNumpadState.mode === 'weight_add' && touchNumpadState.targetProduct && !isNaN(num) && num > 0) {
+            playBeep();
+            addToCart(touchNumpadState.targetProduct, num, 1, 'كجم');
+          } else if (touchNumpadState.mode === 'weight_edit' && touchNumpadState.targetCartItem && !isNaN(num) && num > 0) {
+            setItemWeight(touchNumpadState.targetCartItem.product.id, num, touchNumpadState.targetCartItem.uomId);
+          } else if (touchNumpadState.mode === 'qty_edit' && touchNumpadState.targetCartItem && !isNaN(num) && num >= 1) {
+            setItemQuantity(touchNumpadState.targetCartItem.product.id, num, touchNumpadState.targetCartItem.uomId);
+          }
+          setTouchNumpadState(prev => ({ ...prev, isOpen: false }));
+        }}
+      />
+
+      {/* ⌨️ Touch Keyboard Modal (Arabic / English + Notes) */}
+      <TouchKeyboardModal
+        isOpen={touchKeyboardState.isOpen}
+        title={touchKeyboardState.title}
+        placeholder={touchKeyboardState.placeholder}
+        initialValue={touchKeyboardState.initialValue}
+        quickPresets={touchKeyboardState.quickPresets}
+        onClose={() => setTouchKeyboardState(prev => ({ ...prev, isOpen: false }))}
+        onConfirm={(val) => {
+          if (touchKeyboardState.mode === 'product_search') {
+            setSearchQuery(val);
+          } else if (touchKeyboardState.mode === 'customer_search') {
+            setCustomerSearch(val);
+          } else if (touchKeyboardState.mode === 'coupon') {
+            setCouponInput(val.toUpperCase());
+          } else if (touchKeyboardState.mode === 'item_note' && touchKeyboardState.targetCartItem) {
+            updateItemNote(touchKeyboardState.targetCartItem.product.id, val, touchKeyboardState.targetCartItem.uomId);
+          }
+          setTouchKeyboardState(prev => ({ ...prev, isOpen: false }));
+        }}
       />
 
       {/* 🔔 Non-blocking In-App Confirm Dialog */}

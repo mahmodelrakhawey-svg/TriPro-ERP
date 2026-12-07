@@ -98,13 +98,20 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     ? currentUser.organization_id
     : (cachedValidOrg || currentUser?.organization_id || '00000000-0000-0000-0000-000000000000');
 
+  const itemNotesSummary = cart
+    .filter(i => i.note && i.note.trim())
+    .map(i => `${i.product.name}: ${i.note!.trim()}`)
+    .join('، ');
+
+  const baseOrderNotes = splitData
+    ? `مبيعات كاشير تجزئة سريعة [دفع متعدد: كاش ${splitData.cash}, فيزا ${splitData.card}, آجل ${splitData.credit}, ولاء ${splitData.loyalty}]`
+    : 'مبيعات كاشير تجزئة سريعة';
+
   const orderData = {
     sessionId: null,
     userId: currentUser.id,
     orderType: 'TAKEAWAY',
-    notes: splitData
-      ? `مبيعات كاشير تجزئة سريعة [دفع متعدد: كاش ${splitData.cash}, فيزا ${splitData.card}, آجل ${splitData.credit}, ولاء ${splitData.loyalty}]`
-      : 'مبيعات كاشير تجزئة سريعة',
+    notes: itemNotesSummary ? `${baseOrderNotes} | ملاحظات: ${itemNotesSummary}` : baseOrderNotes,
     items: itemsPayload,
     warehouseId: effectiveWarehouseId,
     orgId: effectiveOrgId,
@@ -302,7 +309,8 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
       price: getItemEffectivePrice(i.product, i.customPrice),
       originalPrice: isItemOfferActive(i.product) && i.customPrice === undefined ? Number(i.product.sales_price || 0) : undefined,
       isOffer: isItemOfferActive(i.product) && i.customPrice === undefined,
-      unit: i.weight !== undefined ? 'كجم' : (i.uomName || 'حبة')
+      unit: i.weight !== undefined ? 'كجم' : (i.uomName || 'حبة'),
+      note: i.note
     })),
     subtotal,
     promoDiscount: finalPromoDiscount,

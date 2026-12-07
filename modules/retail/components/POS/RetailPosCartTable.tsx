@@ -7,7 +7,10 @@ import {
   Minus, 
   Plus, 
   Trash2, 
-  Sparkles 
+  Sparkles,
+  Keyboard,
+  Calculator,
+  FileText
 } from 'lucide-react';
 import { PosCartItem, isItemOfferActive, getItemEffectivePrice } from '../../hooks/usePosCart';
 import type { CachedProduct } from '../../../../services/offlineService';
@@ -34,6 +37,11 @@ export interface RetailPosCartTableProps {
   vatRate: number;
   tax: number;
   total: number;
+  catalogNode?: React.ReactNode;
+  onOpenTouchBarcodePad?: () => void;
+  onOpenTouchSearchKeyboard?: () => void;
+  onEditItemQuantityTouch?: (item: PosCartItem) => void;
+  onEditItemNote?: (item: PosCartItem) => void;
 }
 
 export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
@@ -57,7 +65,12 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
   isTaxEnabled,
   vatRate,
   tax,
-  total
+  total,
+  catalogNode,
+  onOpenTouchBarcodePad,
+  onOpenTouchSearchKeyboard,
+  onEditItemQuantityTouch,
+  onEditItemNote
 }) => {
   return (
     <div className="w-[60%] flex flex-col border-l border-slate-800 bg-slate-900">
@@ -74,9 +87,19 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
             value={barcodeInput}
             onChange={e => setBarcodeInput(e.target.value)}
             placeholder="امسح باركود المنتج هنا مباشرة..." 
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl pr-10 pl-4 py-3.5 text-white font-mono text-lg font-bold focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none placeholder:text-slate-600"
+            className={`w-full bg-slate-950 border border-slate-800 rounded-xl pr-10 ${onOpenTouchBarcodePad ? 'pl-12' : 'pl-4'} py-3.5 text-white font-mono text-lg font-bold focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none placeholder:text-slate-600`}
             autoFocus
           />
+          {onOpenTouchBarcodePad && (
+            <button
+              type="button"
+              onClick={onOpenTouchBarcodePad}
+              title="إدخال الباركود أو الكود بلوحة الأرقام (للتاتش)"
+              className="absolute inset-y-1.5 left-1.5 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-400 flex items-center justify-center transition-all"
+            >
+              <Calculator size={16} />
+            </button>
+          )}
         </form>
 
         <div className="w-[40%] relative">
@@ -88,8 +111,18 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder="بحث سريع بالاسم..." 
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl pr-9 pl-4 py-3.5 text-white text-sm focus:border-indigo-500 outline-none"
+            className={`w-full bg-slate-950 border border-slate-800 rounded-xl pr-9 ${onOpenTouchSearchKeyboard ? 'pl-11' : 'pl-4'} py-3.5 text-white text-sm focus:border-indigo-500 outline-none`}
           />
+          {onOpenTouchSearchKeyboard && (
+            <button
+              type="button"
+              onClick={onOpenTouchSearchKeyboard}
+              title="فتح كيبورد الشاشة للبحث"
+              className="absolute inset-y-1.5 left-1.5 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-400 flex items-center justify-center transition-all"
+            >
+              <Keyboard size={16} />
+            </button>
+          )}
           {/* Autocomplete Search Dropdown */}
           {searchResults.length > 0 && (
             <div className="absolute left-0 right-0 mt-2 bg-slate-950 border border-slate-800 rounded-xl shadow-2xl max-h-60 overflow-y-auto z-50">
@@ -160,6 +193,9 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
         </div>
       </div>
 
+      {/* Optional Pastry Touch Catalog */}
+      {catalogNode}
+
       {/* Cart Table */}
       <div className="flex-1 overflow-y-auto p-4 space-y-2">
         {cart.length === 0 ? (
@@ -198,7 +234,24 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-500 font-mono">{item.product.barcode || item.product.sku}</div>
+                        <div className="flex items-center gap-2 mt-0.5">
+                          <span className="text-xs text-slate-500 font-mono">{item.product.barcode || item.product.sku}</span>
+                          {onEditItemNote && (
+                            <button
+                              type="button"
+                              onClick={() => onEditItemNote(item)}
+                              className={`text-[10px] px-1.5 py-0.5 rounded border font-bold flex items-center gap-1 transition-all ${
+                                item.note
+                                  ? 'bg-amber-950/60 border-amber-700/60 text-amber-300'
+                                  : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                              }`}
+                              title="إضافة ملاحظة (مثل الكتابة على التورتة أو التغليف)"
+                            >
+                              <FileText size={10} />
+                              <span>{item.note ? item.note : 'ملاحظة'}</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="p-3 text-center">
                         {isWeight ? (
@@ -214,12 +267,34 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
                       <td className="p-3 text-center">
                         {!isWeight ? (
                           <div className="flex items-center justify-center gap-1">
-                            <button onClick={() => updateQuantity(item.product.id, -1)} className="p-1 bg-slate-800 hover:bg-slate-700 rounded transition-all"><Minus size={12} /></button>
-                            <span className="w-8 font-black font-mono text-center text-white">{item.quantity}</span>
-                            <button onClick={() => updateQuantity(item.product.id, 1)} className="p-1 bg-slate-800 hover:bg-slate-700 rounded transition-all"><Plus size={12} /></button>
+                            <button onClick={() => updateQuantity(item.product.id, -1)} className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-all"><Minus size={12} /></button>
+                            {onEditItemQuantityTouch ? (
+                              <button
+                                type="button"
+                                onClick={() => onEditItemQuantityTouch(item)}
+                                className="min-w-[2.2rem] px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 font-black font-mono text-center text-white"
+                                title="تعديل الكمية باللمس"
+                              >
+                                {item.quantity}
+                              </button>
+                            ) : (
+                              <span className="w-8 font-black font-mono text-center text-white">{item.quantity}</span>
+                            )}
+                            <button onClick={() => updateQuantity(item.product.id, 1)} className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-all"><Plus size={12} /></button>
                           </div>
                         ) : (
-                          <span className="font-black font-mono text-white">{item.weight} كجم</span>
+                          onEditItemQuantityTouch ? (
+                            <button
+                              type="button"
+                              onClick={() => onEditItemQuantityTouch(item)}
+                              className="px-2 py-1 rounded-lg bg-amber-950/50 hover:bg-amber-900/60 border border-amber-700/50 font-black font-mono text-amber-300 text-xs"
+                              title="تعديل الوزن باللمس"
+                            >
+                              {item.weight} كجم
+                            </button>
+                          ) : (
+                            <span className="font-black font-mono text-white">{item.weight} كجم</span>
+                          )
                         )}
                       </td>
                       <td className="p-3 text-left font-bold font-mono">

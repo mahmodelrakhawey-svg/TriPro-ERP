@@ -1,5 +1,5 @@
 import React from 'react';
-import { User, Gift, Ticket, Coins, Printer, Pause, Loader2, CalendarCheck } from 'lucide-react';
+import { User, Gift, Ticket, Coins, Printer, Pause, Loader2, CalendarCheck, Keyboard, Calculator } from 'lucide-react';
 import { PosCartItem } from '../../hooks/usePosCart';
 import { RetailCoupon } from '../../services/couponService';
 
@@ -30,6 +30,9 @@ export interface RetailPosPaymentPanelProps {
   onClearCart: () => void;
   hasLastReceipt?: boolean;
   onReprintLastReceipt?: () => void;
+  onOpenTouchCustomerKeyboard?: () => void;
+  onOpenTouchCouponKeyboard?: () => void;
+  onOpenTouchCashPad?: () => void;
 }
 
 export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
@@ -58,7 +61,10 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
   onHoldOrder,
   onClearCart,
   hasLastReceipt,
-  onReprintLastReceipt
+  onReprintLastReceipt,
+  onOpenTouchCustomerKeyboard,
+  onOpenTouchCouponKeyboard,
+  onOpenTouchCashPad
 }) => {
   return (
     <div className="w-[40%] bg-slate-950/60 p-6 flex flex-col justify-between gap-4 overflow-y-auto">
@@ -100,14 +106,24 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
               )}
             </div>
           ) : (
-            <div className="relative">
+            <div className="relative flex gap-2">
               <input 
                 type="text" 
                 value={customerSearch} 
                 onChange={e => setCustomerSearch(e.target.value)} 
                 placeholder="ابحث عن العميل بالاسم أو رقم الهاتف..." 
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder:text-slate-600 focus:border-indigo-500 outline-none" 
+                className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white placeholder:text-slate-600 focus:border-indigo-500 outline-none" 
               />
+              {onOpenTouchCustomerKeyboard && (
+                <button
+                  type="button"
+                  onClick={onOpenTouchCustomerKeyboard}
+                  title="فتح كيبورد الشاشة للبحث عن العميل"
+                  className="px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-400 flex items-center justify-center transition-all"
+                >
+                  <Keyboard size={15} />
+                </button>
+              )}
               {customerResults.length > 0 && (
                 <div className="absolute left-0 right-0 mt-1 bg-slate-950 border border-slate-850 rounded-xl shadow-2xl z-50 overflow-hidden max-h-40 overflow-y-auto">
                   {customerResults.map(c => (
@@ -152,6 +168,16 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
             placeholder="أدخل كود الكوبون..."
             className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white uppercase font-mono font-bold placeholder:text-slate-600 focus:border-indigo-500 outline-none"
           />
+          {onOpenTouchCouponKeyboard && !appliedCoupon && (
+            <button
+              type="button"
+              onClick={onOpenTouchCouponKeyboard}
+              title="فتح كيبورد الشاشة لإدخال الكوبون"
+              className="px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-400 flex items-center justify-center transition-all"
+            >
+              <Keyboard size={15} />
+            </button>
+          )}
           {appliedCoupon ? (
             <button
               onClick={onRemoveCoupon}
@@ -219,7 +245,19 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
         <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-inner">
           {paymentMethod === 'CASH' ? (
             <div>
-              <label className="block text-xs font-bold text-slate-500 mb-2">المبلغ المستلم من العميل</label>
+              <div className="flex items-center justify-between mb-2">
+                <label className="block text-xs font-bold text-slate-500">المبلغ المستلم من العميل</label>
+                {onOpenTouchCashPad && (
+                  <button
+                    type="button"
+                    onClick={onOpenTouchCashPad}
+                    className="text-[11px] font-black text-amber-300 bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all"
+                  >
+                    <Calculator size={13} />
+                    <span>لوحة أرقام التاتش</span>
+                  </button>
+                )}
+              </div>
               <input 
                 type="number" 
                 value={amountPaid || ''} 

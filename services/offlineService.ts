@@ -48,6 +48,11 @@ export interface CachedProduct {
   wholesale_price?: number;
   half_wholesale_price?: number;
   warehouse_stock?: Record<string, number> | null;
+  product_type?: string | null;
+  item_type?: string | null;
+  mfg_type?: string | null;
+  is_active?: boolean;
+  uom?: string | null;
 }
 
 export interface QueuedMedicalItem {
@@ -633,7 +638,7 @@ export const offlineService = {
 
     try {
       let data: Array<Record<string, unknown>> | null = null;
-      const POS_CORE_COLUMNS = 'id, organization_id, name, barcode, sku, sales_price, cost, category_id, stock, image_url, is_scale_item, plu_number, scale_prefix, barcode2, age_restricted, tax_rate_override, unit_barcodes, offer_price, offer_start_date, offer_end_date, min_sales_price, max_stock_level, wholesale_price, half_wholesale_price, warehouse_stock, is_produced, is_active, track_inventory, uom';
+      const POS_CORE_COLUMNS = 'id, organization_id, name, barcode, sku, sales_price, cost, category_id, stock, image_url, is_scale_item, plu_number, scale_prefix, barcode2, age_restricted, tax_rate_override, unit_barcodes, offer_price, offer_start_date, offer_end_date, min_sales_price, max_stock_level, wholesale_price, half_wholesale_price, warehouse_stock, is_produced, is_active, track_inventory, uom, product_type, item_type, mfg_type';
       
       // 1. مزامنة أعمدة البيع الأساسية المحددة لترشيد حزمة الشبكة Egress
       try {
@@ -690,6 +695,11 @@ export const offlineService = {
           wholesale_price: Number(p.wholesale_price || 0),
           half_wholesale_price: Number(p.half_wholesale_price || 0),
           warehouse_stock: (p.warehouse_stock as Record<string, number> | null) || null,
+          product_type: (p.product_type as string | null) || null,
+          item_type: (p.item_type as string | null) || null,
+          mfg_type: (p.mfg_type as string | null) || null,
+          is_active: p.is_active !== false,
+          uom: (p.uom as string | null) || null,
         }));
         await db.products.bulkAdd(productsToCache);
         secureStorage.setItem(SYNC_CACHE_KEY, Date.now().toString());

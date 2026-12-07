@@ -60,7 +60,12 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
             <tbody>
               {receiptOrder.items.map((item: Record<string, any>, idx: number) => (
                 <tr key={idx} style={{ borderBottom: '1px dashed #eee' }}>
-                  <td className="py-1">{item.name}</td>
+                  <td className="py-1">
+                    <div>{item.name}</div>
+                    {item.note && (
+                      <div style={{ fontSize: '10px', color: '#333' }}>* {item.note}</div>
+                    )}
+                  </td>
                   <td className="py-1 text-center">{item.quantity}</td>
                   <td className="py-1 text-left">{item.price.toFixed(2)}</td>
                   <td className="py-1 text-left">{(item.quantity * item.price).toFixed(2)}</td>

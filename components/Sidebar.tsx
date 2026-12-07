@@ -42,6 +42,7 @@ import {
   Banknote,
   Ruler,
   ChefHat,
+  Cake,
   ScrollText,
   HardHat,
   Compass,
@@ -356,8 +357,9 @@ const Sidebar: React.FC<SidebarProps> = ({
     { to: '/employee-statement', label: 'كشف حساب موظف', icon: BookOpen, color: 'text-pink-400', module: 'hr', permission: 'hr.view' },
     { to: '/employee-reports', label: 'تقارير الموارد البشرية', icon: PieChart, color: 'text-pink-400', module: 'hr', permission: 'hr.view' },
 
-    // نقاط بيع التجزئة (هايبرماركت وسوبرماركت)
-    { type: 'section', label: 'نقاط بيع التجزئة (الهايبرماركت)' },
+    // نقاط بيع التجزئة (هايبرماركت وسوبرماركت والحلواني)
+    { type: 'section', label: 'نقاط بيع التجزئة والحلواني' },
+    { to: '/bakery-pos', label: 'نقطة بيع الحلواني (تاتش)', icon: Cake, color: 'text-amber-400', module: 'retail', permission: 'retail.pos' },
     { to: '/retail-pos', label: 'نقطة بيع التجزئة (هايبرماركت)', icon: ShoppingCart, color: 'text-rose-400', module: 'retail', permission: 'retail.pos' },
     { to: '/pos/shifts-history', label: 'سجل إغلاق الورديات والمطابقة (Z-Report)', icon: Receipt, color: 'text-emerald-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/price-checker', label: 'كاشف الأسعار الذاتي للمتسوقين', icon: Barcode, color: 'text-cyan-400', module: 'retail', permission: 'sales.view' },
@@ -506,7 +508,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
     // 🍽️ إحكام عزل شاشات كاشير المطعم ونقاط البيع (Restaurant POS Cashier Lockdown)
     if (userRole === 'restaurant_cashier' || userRole === 'retail_cashier' || userRole === 'bakery_cashier' || userRole === 'cashier') {
-      const allowedCashierPaths = ['/pos', '/retail-pos'];
+      const allowedCashierPaths = ['/pos', '/retail-pos', '/bakery-pos'];
       return Boolean(item.to && allowedCashierPaths.includes(item.to));
     }
 
@@ -514,6 +516,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     if (userRole === 'pos_supervisor' || userRole === 'retail_supervisor') {
       const allowedSupervisorPaths = [
         '/retail-pos', 
+        '/bakery-pos',
         '/pos', 
         '/retail/price-checker', 
         '/retail/promotions', 

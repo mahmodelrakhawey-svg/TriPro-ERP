@@ -6,6 +6,7 @@ import { db } from '../../../services/offlineService';
 import type { CachedProduct } from '../../../services/offlineService';
 import { supabase } from '../../../supabaseClient';
 import { parseGS1Barcode, type ParsedGS1Data } from '../../../utils/gs1BarcodeParser';
+import { isPosSellableProduct } from '../utils/posProductFilter';
 
 export { parseGS1Barcode, type ParsedGS1Data };
 
@@ -22,6 +23,7 @@ export interface ResolvedScannedProduct {
   multiplier: number;
   cleanCode: string;
   parsedGS1?: ParsedGS1Data;
+  rejectedReason?: 'NOT_SELLABLE';
 }
 
 /**
@@ -216,6 +218,18 @@ export async function resolveScannedBarcode(
   }
 
   const parsed = parseGS1Barcode(code);
+
+  if (matchedProduct && !isPosSellableProduct(matchedProduct)) {
+    return {
+      matchedProduct: undefined,
+      matchedUomInfo: undefined,
+      weight: undefined,
+      multiplier,
+      cleanCode: parsed.isGS1 && parsed.gtin ? parsed.gtin : code,
+      parsedGS1: parsed.isGS1 ? parsed : undefined,
+      rejectedReason: 'NOT_SELLABLE',
+    };
+  }
 
   return {
     matchedProduct,

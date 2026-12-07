@@ -15,7 +15,9 @@ import {
   RefreshCw, 
   Lock,
   Utensils,
-  LogOut
+  LogOut,
+  Cake,
+  LayoutGrid
 } from 'lucide-react';
 
 export interface RetailPosHeaderProps {
@@ -35,6 +37,8 @@ export interface RetailPosHeaderProps {
   onSyncProducts: () => void;
   isSyncingProducts: boolean;
   onOpenCloseShiftModal: () => void;
+  isPastryTouchMode?: boolean;
+  onTogglePastryTouchMode?: () => void;
 }
 
 export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
@@ -53,7 +57,9 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
   heldOrdersCount,
   onSyncProducts,
   isSyncingProducts,
-  onOpenCloseShiftModal
+  onOpenCloseShiftModal,
+  isPastryTouchMode,
+  onTogglePastryTouchMode
 }) => {
   const { logout } = useAuth();
   const [confirmingLogout, setConfirmingLogout] = React.useState(false);
@@ -85,17 +91,46 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
   return (
     <header className="bg-slate-950/80 backdrop-blur border-b border-slate-800 px-6 py-4 flex justify-between items-center shadow-lg sticky top-0 z-40 print:hidden">
       <div className="flex items-center gap-3">
-        <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-500/20">
-          <ShoppingCart className="text-white" size={22} />
+        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-lg ${
+          isPastryTouchMode
+            ? 'bg-amber-500 shadow-amber-500/20'
+            : 'bg-indigo-600 shadow-indigo-500/20'
+        }`}>
+          {isPastryTouchMode ? (
+            <Cake className="text-slate-950" size={22} />
+          ) : (
+            <ShoppingCart className="text-white" size={22} />
+          )}
         </div>
         <div>
-          <h1 className="font-black text-lg tracking-tight text-white">نقطة بيع التجزئة السريعة</h1>
-          <span className="text-xs text-indigo-400 font-bold">TriPro ERP V52.0 (هايبرماركت)</span>
+          <h1 className="font-black text-lg tracking-tight text-white">
+            {isPastryTouchMode ? 'نقطة بيع الحلواني (تاتش)' : 'نقطة بيع التجزئة السريعة'}
+          </h1>
+          <span className={`text-xs font-bold ${isPastryTouchMode ? 'text-amber-400' : 'text-indigo-400'}`}>
+            {isPastryTouchMode ? 'وضع الحلواني واللمس + الميزان والباركود' : 'TriPro ERP V52.0 (هايبرماركت)'}
+          </span>
         </div>
       </div>
 
       {/* Network & Active Shift Indicators */}
       <div className="flex items-center gap-4">
+        {/* 🎂 Toggle Pastry Touch Grid vs Classic Barcode Mode */}
+        {onTogglePastryTouchMode && (
+          <button
+            type="button"
+            onClick={onTogglePastryTouchMode}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black transition-all border ${
+              isPastryTouchMode
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30'
+                : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+            }`}
+            title={isPastryTouchMode ? 'التبديل إلى وضع الباركود الكلاسيكي (هايبرماركت)' : 'التبديل إلى وضع الحلواني واللمس بالأقسام'}
+          >
+            <LayoutGrid size={14} />
+            <span>{isPastryTouchMode ? 'وضع الحلواني (تاتش)' : 'تفعيل وضع التاتش'}</span>
+          </button>
+        )}
+
         {/* ⚖️ Live Scale Connection Badge */}
         <button
           onClick={onOpenScaleModal}
