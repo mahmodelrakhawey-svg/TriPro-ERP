@@ -3,8 +3,9 @@ import { useToast } from '../../../../context/ToastContext';
 import { 
   X, CheckCircle, CreditCard, Banknote, UserCheck, 
   Gift, Percent, AlertCircle, ArrowRight, ShieldCheck,
-  Zap, Smartphone, CalendarCheck
+  Zap, Smartphone, CalendarCheck, Calculator
 } from 'lucide-react';
+import { TouchNumpadModal } from './TouchInputModals';
 
 export interface SplitPaymentDetails {
   cash: number;
@@ -50,6 +51,9 @@ export default function SplitPaymentModal({
   const [credit, setCredit] = useState<number>(0);
   const [loyalty, setLoyalty] = useState<number>(0);
   const [cashReceived, setCashReceived] = useState<number>(0);
+  const [activeTouchField, setActiveTouchField] = useState<
+    'cash' | 'cashReceived' | 'card' | 'instapay' | 'wallet' | 'deposit' | 'credit' | 'loyalty' | null
+  >(null);
 
   // حساب النقاط المتاحة للعميل (مثال: كل نقطة = 1 جنيه)
   const customerPoints = selectedCustomer?.loyalty_points || 0;
@@ -231,31 +235,51 @@ export default function SplitPaymentModal({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <span className="text-[10px] text-slate-400 block mb-0.5">المبلغ المحسوب من الفاتورة</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={cash || ''}
-                  onChange={e => {
-                    const val = parseFloat(e.target.value) || 0;
-                    setCash(val);
-                    if (cashReceived < val) setCashReceived(val);
-                  }}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
-                  placeholder="0.00"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={cash || ''}
+                    onChange={e => {
+                      const val = parseFloat(e.target.value) || 0;
+                      setCash(val);
+                      if (cashReceived < val) setCashReceived(val);
+                    }}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
+                    placeholder="0.00"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setActiveTouchField('cash')}
+                    className="px-2.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 shrink-0"
+                    title="إدخال الكاش باللمس"
+                  >
+                    <Calculator size={15} />
+                  </button>
+                </div>
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 block mb-0.5">المبلغ المستلم من العميل (لحساب الفكة)</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={cashReceived || ''}
-                  onChange={e => setCashReceived(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-emerald-400 font-mono font-bold focus:border-indigo-500 focus:outline-none"
-                  placeholder="0.00"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={cashReceived || ''}
+                    onChange={e => setCashReceived(parseFloat(e.target.value) || 0)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-emerald-400 font-mono font-bold focus:border-indigo-500 focus:outline-none"
+                    placeholder="0.00"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setActiveTouchField('cashReceived')}
+                    className="px-2.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 shrink-0"
+                    title="إدخال المستلم باللمس"
+                  >
+                    <Calculator size={15} />
+                  </button>
+                </div>
               </div>
             </div>
             {cashChange > 0 && (
@@ -281,15 +305,25 @@ export default function SplitPaymentModal({
                 تخصيص المتبقي فيزا
               </button>
             </div>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={card || ''}
-              onChange={e => setCard(parseFloat(e.target.value) || 0)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
-              placeholder="0.00"
-            />
+            <div className="flex gap-1.5">
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={card || ''}
+                onChange={e => setCard(parseFloat(e.target.value) || 0)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
+                placeholder="0.00"
+              />
+              <button
+                type="button"
+                onClick={() => setActiveTouchField('card')}
+                className="px-3 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 shrink-0"
+                title="إدخال الفيزا باللمس"
+              >
+                <Calculator size={16} />
+              </button>
+            </div>
           </div>
 
           {/* 3. InstaPay & Mobile Wallets (2 Columns) */}
@@ -309,15 +343,25 @@ export default function SplitPaymentModal({
                   المتبقي
                 </button>
               </div>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={instapay || ''}
-                onChange={e => setInstapay(parseFloat(e.target.value) || 0)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
-                placeholder="0.00"
-              />
+              <div className="flex gap-1.5">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={instapay || ''}
+                  onChange={e => setInstapay(parseFloat(e.target.value) || 0)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
+                  placeholder="0.00"
+                />
+                <button
+                  type="button"
+                  onClick={() => setActiveTouchField('instapay')}
+                  className="px-2.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 shrink-0"
+                  title="إدخال إنستاباي باللمس"
+                >
+                  <Calculator size={15} />
+                </button>
+              </div>
             </div>
 
             {/* Mobile Wallet */}
@@ -335,15 +379,25 @@ export default function SplitPaymentModal({
                   المتبقي
                 </button>
               </div>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={wallet || ''}
-                onChange={e => setWallet(parseFloat(e.target.value) || 0)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
-                placeholder="0.00"
-              />
+              <div className="flex gap-1.5">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={wallet || ''}
+                  onChange={e => setWallet(parseFloat(e.target.value) || 0)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
+                  placeholder="0.00"
+                />
+                <button
+                  type="button"
+                  onClick={() => setActiveTouchField('wallet')}
+                  className="px-2.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 shrink-0"
+                  title="إدخال المحفظة باللمس"
+                >
+                  <Calculator size={15} />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -362,15 +416,25 @@ export default function SplitPaymentModal({
                 تخصيص المتبقي كعربون
               </button>
             </div>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={deposit || ''}
-              onChange={e => setDeposit(parseFloat(e.target.value) || 0)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
-              placeholder="0.00 (لا يتطلب كاش من الدرج)"
-            />
+            <div className="flex gap-1.5">
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={deposit || ''}
+                onChange={e => setDeposit(parseFloat(e.target.value) || 0)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
+                placeholder="0.00 (لا يتطلب كاش من الدرج)"
+              />
+              <button
+                type="button"
+                onClick={() => setActiveTouchField('deposit')}
+                className="px-3 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 shrink-0"
+                title="إدخال العربون باللمس"
+              >
+                <Calculator size={16} />
+              </button>
+            </div>
           </div>
 
           {/* 5. Customer Credit / الآجل */}
@@ -395,16 +459,28 @@ export default function SplitPaymentModal({
                 </button>
               )}
             </div>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              disabled={!selectedCustomer}
-              value={credit || ''}
-              onChange={e => setCredit(parseFloat(e.target.value) || 0)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none disabled:bg-slate-950 disabled:text-slate-600"
-              placeholder={selectedCustomer ? "0.00" : "اختر عميلاً أولاً لتفعيل الآجل"}
-            />
+            <div className="flex gap-1.5">
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                disabled={!selectedCustomer}
+                value={credit || ''}
+                onChange={e => setCredit(parseFloat(e.target.value) || 0)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none disabled:bg-slate-950 disabled:text-slate-600"
+                placeholder={selectedCustomer ? "0.00" : "اختر عميلاً أولاً لتفعيل الآجل"}
+              />
+              {selectedCustomer && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTouchField('credit')}
+                  className="px-3 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 shrink-0"
+                  title="إدخال الآجل باللمس"
+                >
+                  <Calculator size={16} />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 6. Loyalty Points / نقاط الولاء */}
@@ -423,16 +499,26 @@ export default function SplitPaymentModal({
                   أقصى استبدال متاح
                 </button>
               </div>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                max={maxLoyaltyValue}
-                value={loyalty || ''}
-                onChange={e => setLoyalty(parseFloat(e.target.value) || 0)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-amber-300 font-mono font-bold focus:border-indigo-500 focus:outline-none"
-                placeholder="0.00"
-              />
+              <div className="flex gap-1.5">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max={maxLoyaltyValue}
+                  value={loyalty || ''}
+                  onChange={e => setLoyalty(parseFloat(e.target.value) || 0)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-amber-300 font-mono font-bold focus:border-indigo-500 focus:outline-none"
+                  placeholder="0.00"
+                />
+                <button
+                  type="button"
+                  onClick={() => setActiveTouchField('loyalty')}
+                  className="px-3 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 shrink-0"
+                  title="إدخال نقاط الولاء باللمس"
+                >
+                  <Calculator size={16} />
+                </button>
+              </div>
             </div>
           )}
 
@@ -460,6 +546,66 @@ export default function SplitPaymentModal({
           </div>
         </form>
       </div>
+
+      <TouchNumpadModal
+        isOpen={activeTouchField !== null}
+        title={
+          activeTouchField === 'cash' ? 'مبلغ الكاش المطلوب' :
+          activeTouchField === 'cashReceived' ? 'المبلغ المستلم من العميل' :
+          activeTouchField === 'card' ? 'مبلغ البطاقة البنكية / فيزا' :
+          activeTouchField === 'instapay' ? 'مبلغ إنستاباي (InstaPay)' :
+          activeTouchField === 'wallet' ? 'مبلغ المحفظة الإلكترونية' :
+          activeTouchField === 'deposit' ? 'مبلغ العربون المستهلك' :
+          activeTouchField === 'credit' ? 'مبلغ الآجل على العميل' :
+          'قيمة نقاط الولاء'
+        }
+        initialValue={(() => {
+          const val =
+            activeTouchField === 'cash' ? cash :
+            activeTouchField === 'cashReceived' ? cashReceived :
+            activeTouchField === 'card' ? card :
+            activeTouchField === 'instapay' ? instapay :
+            activeTouchField === 'wallet' ? wallet :
+            activeTouchField === 'deposit' ? deposit :
+            activeTouchField === 'credit' ? credit : loyalty;
+          return val > 0 ? String(val) : '';
+        })()}
+        allowDecimal
+        maxDecimalPlaces={2}
+        minValue={0}
+        unitLabel={currencySymbol}
+        presets={
+          remaining > 0 && activeTouchField !== 'cashReceived'
+            ? [
+                { label: `المتبقي (${remaining.toFixed(2)})`, value: remaining.toFixed(2) },
+                { label: '0 (تصفير)', value: '0' }
+              ]
+            : [{ label: '0 (تصفير)', value: '0' }]
+        }
+        onClose={() => setActiveTouchField(null)}
+        onConfirm={(val) => {
+          const num = Math.max(0, Number(val) || 0);
+          if (activeTouchField === 'cash') {
+            setCash(num);
+            if (cashReceived < num) setCashReceived(num);
+          } else if (activeTouchField === 'cashReceived') {
+            setCashReceived(num);
+          } else if (activeTouchField === 'card') {
+            setCard(num);
+          } else if (activeTouchField === 'instapay') {
+            setInstapay(num);
+          } else if (activeTouchField === 'wallet') {
+            setWallet(num);
+          } else if (activeTouchField === 'deposit') {
+            setDeposit(num);
+          } else if (activeTouchField === 'credit') {
+            setCredit(num);
+          } else if (activeTouchField === 'loyalty') {
+            setLoyalty(Math.min(maxLoyaltyValue, num));
+          }
+          setActiveTouchField(null);
+        }}
+      />
     </div>
   );
 }

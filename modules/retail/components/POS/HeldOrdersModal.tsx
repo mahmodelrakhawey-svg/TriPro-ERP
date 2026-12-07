@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pause, Clock, Play, Trash2 } from 'lucide-react';
-import type { PosCartItem } from '../../hooks/usePosCart';
+import type { PosCartItem, PricingTier } from '../../hooks/usePosCart';
 
 export interface HeldOrder {
   id: string;
@@ -11,6 +11,9 @@ export interface HeldOrder {
   tax: number;
   total: number;
   notes?: string;
+  pricingTier?: PricingTier;
+  appliedCoupon?: any;
+  couponDiscount?: number;
 }
 
 interface HeldOrdersModalProps {
@@ -74,6 +77,20 @@ export default function HeldOrdersModal({
                   <div className="text-xs text-slate-400">
                     {held.cart.length} أصناف: {held.cart.map(c => c.product.name).slice(0, 3).join('، ')} {held.cart.length > 3 ? '...' : ''}
                   </div>
+                  {(held.appliedCoupon || held.cart.some(c => c.note)) && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {held.appliedCoupon && (
+                        <span className="text-[10px] bg-emerald-950/70 border border-emerald-700/50 text-emerald-300 px-2 py-0.5 rounded-full font-bold">
+                          كوبون: {held.appliedCoupon.code || held.appliedCoupon.name}
+                        </span>
+                      )}
+                      {held.cart.some(c => c.note) && (
+                        <span className="text-[10px] bg-amber-950/70 border border-amber-700/50 text-amber-300 px-2 py-0.5 rounded-full font-bold">
+                          ✍️ ملاحظات كتابة/تشكيل
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="text-sm font-black font-mono text-white">
                     الإجمالي: <span className="text-emerald-400">{held.total.toFixed(2)} {currencySymbol}</span>
                   </div>

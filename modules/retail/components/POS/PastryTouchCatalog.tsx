@@ -2,7 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { Cake, Cookie, IceCream, Scale, Sparkles, Tag, Package, Candy } from 'lucide-react';
 import type { CachedProduct } from '../../../../services/offlineService';
 import { getItemEffectivePrice, isItemOfferActive, PricingTier } from '../../hooks/usePosCart';
-import { isPosSellableCategory, isPosSellableProduct, isWeightProduct, type PosCategoryLike } from '../../utils/posProductFilter';
+import {
+  getDisplayUnitLabel,
+  getProductAvailableStock,
+  isPosSellableCategory,
+  isPosSellableProduct,
+  isWeightProduct,
+  type PosCategoryLike
+} from '../../utils/posProductFilter';
 
 export interface PastryTouchCatalogProps {
   products: CachedProduct[];
@@ -10,6 +17,7 @@ export interface PastryTouchCatalogProps {
   searchQuery: string;
   currencySymbol: string;
   pricingTier: PricingTier;
+  warehouseId?: string | null;
   onSelectProduct: (product: CachedProduct) => void;
 }
 
@@ -31,6 +39,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
   searchQuery,
   currencySymbol,
   pricingTier,
+  warehouseId,
   onSelectProduct,
 }) => {
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
@@ -131,7 +140,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
       </div>
 
       {/* Visual Touch Product Grid */}
-      <div className="p-3 max-h-[300px] overflow-y-auto">
+      <div className="p-3 max-h-[220px] sm:max-h-[260px] xl:max-h-[310px] overflow-y-auto">
         {filteredProducts.length === 0 ? (
           <div className="py-8 text-center text-xs font-bold text-slate-500">
             لا توجد أصناف بيع مطابقة في هذا القسم
@@ -142,13 +151,26 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
               const isOffer = isItemOfferActive(product);
               const price = getItemEffectivePrice(product, undefined, pricingTier);
               const weighed = isWeightProduct(product);
+              const unitLabel = getDisplayUnitLabel(product);
+              const hasStockData =
+                product.stock !== undefined ||
+                (warehouseId && product.warehouse_stock && product.warehouse_stock[warehouseId] !== undefined);
+              const availableStock = getProductAvailableStock(product, warehouseId);
+              const isStopped86 = Boolean((product as any).is_86);
+              const isLowStock = hasStockData && availableStock > 0 && availableStock <= 5;
+              const isOutOfStock = hasStockData && availableStock <= 0;
 
               return (
                 <button
                   key={product.id}
                   type="button"
+                  disabled={isStopped86}
                   onClick={() => onSelectProduct(product)}
-                  className="group relative text-right bg-slate-900 hover:bg-slate-800/90 active:scale-[0.98] border border-slate-800 hover:border-amber-500/60 rounded-2xl p-2.5 flex flex-col justify-between gap-2 transition-all shadow-sm min-h-[104px]"
+                  className={`group relative text-right border rounded-2xl p-2.5 flex flex-col justify-between gap-2 transition-all shadow-sm min-h-[108px] ${
+                    isStopped86
+                      ? 'bg-slate-900/40 border-rose-900/50 opacity-55 cursor-not-allowed'
+                      : 'bg-slate-900 hover:bg-slate-800/90 active:scale-[0.98] border-slate-800 hover:border-amber-500/60'
+                  }`}
                 >
                   {/* Top Badges */}
                   <div className="flex items-start justify-between gap-2">
@@ -177,6 +199,23 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
                           عرض
                         </span>
                       )}
+                      {isStopped86 ? (
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-rose-950 text-rose-300 border border-rose-800/60">
+                          نفد اليوم
+                        </span>
+                      ) : hasStockData && (
+                        <span
+                          className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md border ${
+                            isOutOfStock
+                              ? 'bg-rose-950/70 text-rose-300 border-rose-800/60'
+                              : isLowStock
+                              ? 'bg-amber-950/70 text-amber-300 border-amber-800/60'
+                              : 'bg-slate-950 text-slate-400 border-slate-800'
+                          }`}
+                        >
+                          {weighed ? availableStock.toFixed(1) : Math.floor(availableStock)} متاح
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -191,7 +230,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
                       {price.toFixed(2)} <span className="text-[10px] text-slate-400">{currencySymbol}</span>
                     </span>
                     <span className="text-[10px] text-slate-500 font-bold">
-                      {weighed ? 'كجم' : (product.uom || 'قطعة')}
+                      {unitLabel}
                     </span>
                   </div>
                 </button>

@@ -1,6 +1,7 @@
 import { useAuth } from '../../../../context/AuthContext';
-import React from 'react';
-import { Coins, Loader2, LogOut } from 'lucide-react';
+import React, { useState } from 'react';
+import { Coins, Loader2, LogOut, Calculator } from 'lucide-react';
+import { TouchNumpadModal } from './TouchInputModals';
 
 export interface RetailPosShiftOpenViewProps {
   terminals: Record<string, any>[];
@@ -26,7 +27,8 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
   onOpenShift
 }) => {
   const { logout } = useAuth();
-  const [confirmingLogout, setConfirmingLogout] = React.useState(false);
+  const [confirmingLogout, setConfirmingLogout] = useState(false);
+  const [isOpeningNumpadOpen, setIsOpeningNumpadOpen] = useState(false);
 
   const handleLogout = async () => {
     if (!confirmingLogout) {
@@ -77,14 +79,65 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
 
             <div>
               <label className="block text-xs font-black text-slate-400 mb-2">الرصيد الافتتاحي (عهدة البداية)</label>
-              <input 
-                type="number" 
-                value={openingBalance} 
-                onChange={e => setOpeningBalance(Number(e.target.value))} 
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-center text-2xl font-bold text-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none"
-                placeholder={`0.00 ${currencySymbol}`}
-              />
+              <div className="flex gap-2">
+                <input 
+                  type="number" 
+                  value={openingBalance} 
+                  onChange={e => setOpeningBalance(Math.max(0, Number(e.target.value) || 0))} 
+                  className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-center text-2xl font-bold text-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none"
+                  placeholder={`0.00 ${currencySymbol}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setIsOpeningNumpadOpen(true)}
+                  className="px-4 rounded-xl bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 font-black text-xs flex flex-col items-center justify-center gap-0.5 shrink-0 transition-all"
+                  title="إدخال الرصيد عبر لوحة الأرقام التاتش"
+                >
+                  <Calculator size={18} />
+                  <span>تاتش</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5 mt-2">
+                {[0, 500, 1000, 2000].map(preset => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setOpeningBalance(preset)}
+                    className={`py-1.5 rounded-lg text-xs font-black border transition-all ${
+                      openingBalance === preset
+                        ? 'bg-indigo-600/30 border-indigo-500 text-indigo-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {preset} {currencySymbol}
+                  </button>
+                ))}
+              </div>
             </div>
+
+            <TouchNumpadModal
+              isOpen={isOpeningNumpadOpen}
+              title="الرصيد الافتتاحي للدرج"
+              subtitle="أدخل قيمة عهدة بداية الوردية"
+              initialValue={openingBalance > 0 ? String(openingBalance) : ''}
+              allowDecimal
+              maxDecimalPlaces={2}
+              minValue={0}
+              unitLabel={currencySymbol}
+              presets={[
+                { label: '0 (بدون عهدة)', value: '0' },
+                { label: `500 ${currencySymbol}`, value: '500' },
+                { label: `1000 ${currencySymbol}`, value: '1000' }
+              ]}
+              onClose={() => setIsOpeningNumpadOpen(false)}
+              onConfirm={(val) => {
+                const parsed = Number(val);
+                if (Number.isFinite(parsed) && parsed >= 0) {
+                  setOpeningBalance(parsed);
+                }
+                setIsOpeningNumpadOpen(false);
+              }}
+            />
 
             <button 
               disabled={isOpeningShift || !selectedTerminal}

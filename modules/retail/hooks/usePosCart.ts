@@ -7,6 +7,7 @@ import { useState } from 'react';
 import type { CachedProduct } from '../../../services/offlineService';
 
 export interface PosCartItem {
+  lineId?: string;
   product: CachedProduct;
   quantity: number;
   weight?: number; // In case of weight scale product
@@ -15,6 +16,30 @@ export interface PosCartItem {
   uomId?: string;
   note?: string;
 }
+
+const generateCartLineId = (): string =>
+  `line_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+const roundCartWeight = (value: number): number =>
+  Math.max(0.001, Number(value.toFixed(3)));
+
+const matchesCartLine = (
+  item: PosCartItem,
+  productId: string,
+  uomId?: string,
+  lineId?: string
+): boolean => {
+  if (lineId && item.lineId) return item.lineId === lineId;
+  if (uomId !== undefined) return item.product.id === productId && item.uomId === uomId;
+  return item.product.id === productId;
+};
+
+export const normalizeCartLineIds = (items: PosCartItem[]): PosCartItem[] =>
+  items.map((item, idx) => ({
+    ...item,
+    lineId: item.lineId || `${generateCartLineId()}_${idx}`,
+    weight: item.weight !== undefined ? roundCartWeight(item.weight) : undefined
+  }));
 
 export type PricingTier = 'retail' | 'wholesale' | 'half';
 
@@ -66,6 +91,41 @@ export function getItemEffectivePrice(
   return finalPrice;
 }
 
+/**
+ * 🧾 احتساب ضريبة السلة مع دعم استثناءات الضريبة لكل صنف (tax_rate_override) وتوزيع الخصم نسبياً
+ */
+export function calculateCartTax(
+  cart: PosCartItem[],
+  subtotal: number,
+  totalDiscount: number,
+  vatRate: number,
+  isTaxEnabled: boolean,
+  pricingTier: PricingTier = 'retail'
+): number {
+  if (!isTaxEnabled || subtotal <= 0) return 0;
+  const netSubtotal = Math.max(0, subtotal - totalDiscount);
+  if (netSubtotal <= 0) return 0;
+
+  const hasOverrides = cart.some(item => {
+    const rawOverride = Number((item.product as any).tax_rate_override);
+    return Number.isFinite(rawOverride) && rawOverride > 0;
+  });
+
+  if (!hasOverrides) {
+    return netSubtotal * vatRate;
+  }
+
+  const netRatio = netSubtotal / subtotal;
+  return cart.reduce((sum, item) => {
+    const price = getItemEffectivePrice(item.product, item.customPrice, pricingTier);
+    const qty = item.weight !== undefined ? item.weight : item.quantity;
+    const itemNet = price * qty * netRatio;
+    const rawOverride = Number((item.product as any).tax_rate_override);
+    const itemRate = Number.isFinite(rawOverride) && rawOverride > 0 ? rawOverride / 100 : vatRate;
+    return sum + itemNet * itemRate;
+  }, 0);
+}
+
 export function usePosCart(initialItems: PosCartItem[] = []) {
   const [cart, setCart] = useState<PosCartItem[]>(initialItems);
   const [pricingTier, setPricingTier] = useState<PricingTier>('retail');
@@ -77,10 +137,11 @@ export function usePosCart(initialItems: PosCartItem[] = []) {
     multiplier: number = 1,
     uomName?: string,
     customPrice?: number,
-    uomId?: string
+    uomId?: string,
+    options?: { note?: string; separateLine?: boolean; skipAgeConfirm?: boolean }
   ): boolean => {
     // 🔞 تحقق من تقييد العمر قبل إضافة الصنف للسلة
-    if ((product as any).age_restricted) {
+    if ((product as any).age_restricted && !options?.skipAgeConfirm) {
       const confirmed = window.confirm(
         `⚠️ تنبيه: هذا الصنف مقيد بالعمر (+18)\n\n` +
         `الصنف: ${product.name}\n\n` +
@@ -90,32 +151,41 @@ export function usePosCart(initialItems: PosCartItem[] = []) {
       if (!confirmed) return false;
     }
 
+    const cleanNote = options?.note?.trim() || undefined;
+
     setCart(prev => {
-      const existing = prev.find(item => item.product.id === product.id && item.uomId === uomId);
+      const existing = (!options?.separateLine && !cleanNote)
+        ? prev.find(item => item.product.id === product.id && item.uomId === uomId && !item.note)
+        : undefined;
       if (existing) {
         if (weight !== undefined) {
           return prev.map(item =>
-            (item.product.id === product.id && item.uomId === uomId)
-              ? { ...item, quantity: item.quantity + multiplier, weight: (item.weight || 0) + (weight * multiplier) }
-              : item
-          );
-        } else {
-          return prev.map(item =>
-            (item.product.id === product.id && item.uomId === uomId)
-              ? { ...item, quantity: item.quantity + multiplier }
+            (item.lineId ? item.lineId === existing.lineId : item.product.id === product.id && item.uomId === uomId && !item.note)
+              ? {
+                  ...item,
+                  quantity: item.quantity + multiplier,
+                  weight: roundCartWeight((item.weight || 0) + (weight * multiplier))
+                }
               : item
           );
         }
+        return prev.map(item =>
+          (item.lineId ? item.lineId === existing.lineId : item.product.id === product.id && item.uomId === uomId && !item.note)
+            ? { ...item, quantity: item.quantity + multiplier }
+            : item
+        );
       }
       return [
         ...prev,
         {
+          lineId: generateCartLineId(),
           product,
           quantity: multiplier,
-          weight: weight !== undefined ? weight * multiplier : undefined,
+          weight: weight !== undefined ? roundCartWeight(weight * multiplier) : undefined,
           uomName,
           customPrice,
-          uomId
+          uomId,
+          note: cleanNote
         }
       ];
     });
@@ -124,9 +194,9 @@ export function usePosCart(initialItems: PosCartItem[] = []) {
   };
 
   // Update Cart Quantity
-  const updateQuantity = (productId: string, delta: number) => {
+  const updateQuantity = (productId: string, delta: number, uomId?: string, lineId?: string) => {
     setCart(prev => prev.map(item => {
-      if (item.product.id === productId) {
+      if (matchesCartLine(item, productId, uomId, lineId)) {
         const newQty = item.quantity + delta;
         return newQty > 0 ? { ...item, quantity: newQty } : item;
       }
@@ -135,38 +205,61 @@ export function usePosCart(initialItems: PosCartItem[] = []) {
   };
 
   // Set Exact Quantity (for Touch Numpad)
-  const setItemQuantity = (productId: string, quantity: number, uomId?: string) => {
+  const setItemQuantity = (productId: string, quantity: number, uomId?: string, lineId?: string) => {
     const safeQty = Math.max(1, Math.round(quantity));
     setCart(prev => prev.map(item =>
-      (item.product.id === productId && item.uomId === uomId)
+      matchesCartLine(item, productId, uomId, lineId)
         ? { ...item, quantity: safeQty }
         : item
     ));
   };
 
   // Set Exact Weight in kg (for Touch Weight Numpad)
-  const setItemWeight = (productId: string, weight: number, uomId?: string) => {
-    const safeWeight = Math.max(0.001, Number(weight.toFixed(3)));
+  const setItemWeight = (productId: string, weight: number, uomId?: string, lineId?: string) => {
+    const safeWeight = roundCartWeight(weight);
     setCart(prev => prev.map(item =>
-      (item.product.id === productId && item.uomId === uomId)
+      matchesCartLine(item, productId, uomId, lineId)
         ? { ...item, weight: safeWeight }
         : item
     ));
   };
 
   // Update Item Note (e.g. Cake Writing / Box Assortment)
-  const updateItemNote = (productId: string, note: string, uomId?: string) => {
+  const updateItemNote = (productId: string, note: string, uomId?: string, lineId?: string) => {
     const cleanNote = note.trim();
     setCart(prev => prev.map(item =>
-      (item.product.id === productId && item.uomId === uomId)
+      matchesCartLine(item, productId, uomId, lineId)
         ? { ...item, note: cleanNote || undefined }
         : item
     ));
   };
 
+  // Split 1 unit off a multi-quantity line into a separate customizable line
+  const splitCartLine = (lineId: string): string | null => {
+    let createdLineId: string | null = null;
+    setCart(prev => {
+      const targetIndex = prev.findIndex(item => item.lineId === lineId);
+      if (targetIndex === -1) return prev;
+      const target = prev[targetIndex];
+      if (target.weight !== undefined || target.quantity <= 1) return prev;
+
+      createdLineId = generateCartLineId();
+      const updated = [...prev];
+      updated[targetIndex] = { ...target, quantity: target.quantity - 1 };
+      updated.splice(targetIndex + 1, 0, {
+        ...target,
+        lineId: createdLineId,
+        quantity: 1,
+        note: undefined
+      });
+      return updated;
+    });
+    return createdLineId;
+  };
+
   // Remove Item from Cart
-  const removeFromCart = (productId: string) => {
-    setCart(prev => prev.filter(i => i.product.id !== productId));
+  const removeFromCart = (productId: string, uomId?: string, lineId?: string) => {
+    setCart(prev => prev.filter(i => !matchesCartLine(i, productId, uomId, lineId)));
   };
 
   // Clear Cart
@@ -184,6 +277,7 @@ export function usePosCart(initialItems: PosCartItem[] = []) {
     setItemQuantity,
     setItemWeight,
     updateItemNote,
+    splitCartLine,
     removeFromCart,
     clearCart,
     getItemEffectivePrice: (product: CachedProduct, customPrice?: number) =>

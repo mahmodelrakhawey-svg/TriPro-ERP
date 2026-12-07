@@ -40,6 +40,9 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
             <p>التاريخ: {receiptOrder.date} | الوقت: {receiptOrder.time}</p>
             <p>الكاشير: {cashierDisplayName}</p>
             <p>الجهاز: {selectedTerminal?.name}</p>
+            {receiptOrder.customerName && (
+              <p>العميل: {receiptOrder.customerName}{receiptOrder.customerPhone ? ` (${receiptOrder.customerPhone})` : ''}</p>
+            )}
           </div>
           <div 
             className="my-1.5 flex justify-center overflow-hidden" 
@@ -58,19 +61,25 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
               </tr>
             </thead>
             <tbody>
-              {receiptOrder.items.map((item: Record<string, any>, idx: number) => (
-                <tr key={idx} style={{ borderBottom: '1px dashed #eee' }}>
-                  <td className="py-1">
-                    <div>{item.name}</div>
-                    {item.note && (
-                      <div style={{ fontSize: '10px', color: '#333' }}>* {item.note}</div>
-                    )}
-                  </td>
-                  <td className="py-1 text-center">{item.quantity}</td>
-                  <td className="py-1 text-left">{item.price.toFixed(2)}</td>
-                  <td className="py-1 text-left">{(item.quantity * item.price).toFixed(2)}</td>
-                </tr>
-              ))}
+              {receiptOrder.items.map((item: Record<string, any>, idx: number) => {
+                const qtyText =
+                  item.unit === 'كجم'
+                    ? `${Number(item.quantity).toFixed(3)} كجم`
+                    : `${item.quantity}${item.unit ? ` ${item.unit}` : ''}`;
+                return (
+                  <tr key={idx} style={{ borderBottom: '1px dashed #eee' }}>
+                    <td className="py-1">
+                      <div>{item.name}</div>
+                      {item.note && (
+                        <div style={{ fontSize: '10px', color: '#333' }}>* {item.note}</div>
+                      )}
+                    </td>
+                    <td className="py-1 text-center">{qtyText}</td>
+                    <td className="py-1 text-left">{item.price.toFixed(2)}</td>
+                    <td className="py-1 text-left">{(item.quantity * item.price).toFixed(2)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           <hr style={{ borderTop: '1px dashed black' }} />
@@ -134,6 +143,15 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
                 {receiptOrder.splitDetails.card > 0 && (
                   <div className="flex justify-between"><span>- بطاقة فيزا:</span><span>{receiptOrder.splitDetails.card.toFixed(2)} {currencySymbol}</span></div>
                 )}
+                {receiptOrder.splitDetails.instapay > 0 && (
+                  <div className="flex justify-between"><span>- إنستاباي (InstaPay):</span><span>{receiptOrder.splitDetails.instapay.toFixed(2)} {currencySymbol}</span></div>
+                )}
+                {receiptOrder.splitDetails.wallet > 0 && (
+                  <div className="flex justify-between"><span>- محفظة إلكترونية:</span><span>{receiptOrder.splitDetails.wallet.toFixed(2)} {currencySymbol}</span></div>
+                )}
+                {receiptOrder.splitDetails.deposit > 0 && (
+                  <div className="flex justify-between"><span>- عربون محجوز:</span><span>{receiptOrder.splitDetails.deposit.toFixed(2)} {currencySymbol}</span></div>
+                )}
                 {receiptOrder.splitDetails.credit > 0 && (
                   <div className="flex justify-between"><span>- آجل / ذمة:</span><span>{receiptOrder.splitDetails.credit.toFixed(2)} {currencySymbol}</span></div>
                 )}
@@ -160,7 +178,11 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
           <hr style={{ borderTop: '1px dashed black' }} />
           <div className="text-center text-xs space-y-1 pt-4">
             <p>شكراً لزيارتكم</p>
-            <p>الفاتورة خاضعة لضريبة القيمة المضافة</p>
+            {receiptOrder.tax > 0 ? (
+              <p>الفاتورة خاضعة لضريبة القيمة المضافة</p>
+            ) : (
+              <p>فاتورة مبيعات مبسطة</p>
+            )}
           </div>
         </div>
       </div>

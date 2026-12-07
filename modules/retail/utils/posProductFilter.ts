@@ -20,19 +20,70 @@ const NON_SELLABLE_MFG_TYPES = new Set(['raw', 'intermediate', 'packaging']);
 
 const NON_SELLABLE_CATEGORY_KEYWORDS = [
   'خامات الحلويات الأولية',
+  'خامات الحلويات',
+  'خامات أولية',
   'خامات التعبئة والتغليف',
+  'خامات التعبئة',
+  'خامات',
   'مواد خام',
+  'مواد أولية',
+  'مكونات خام',
   'مواد تعبئة',
   'مواد تغليف',
   'تعبئة وتغليف',
+  'علب وتغليف',
+  'علب فارغة',
+  'مستلزمات تعبئة',
+  'مستلزمات إنتاج',
+  'أصناف وسيطة',
+  'نصف مصنع',
   'raw material',
+  'raw_material',
   'packaging',
+  'intermediate',
 ];
 
-const WEIGHT_UOM_KEYWORDS = ['كجم', 'كيلو', 'kg', 'kilogram', 'جم', 'جرام', 'gram'];
+const EXACT_WEIGHT_UOM_KEYWORDS = new Set([
+  'كجم',
+  'كيلو',
+  'كيلوجرام',
+  'كيلو جرام',
+  'kg',
+  'kgs',
+  'kilogram',
+  'kilograms',
+  'جم',
+  'جرام',
+  'غرام',
+  'g',
+  'gm',
+  'gram',
+  'grams',
+]);
+
+const DISPLAY_UNIT_LABELS: Record<string, string> = {
+  piece: 'قطعة',
+  pcs: 'قطعة',
+  pc: 'قطعة',
+  count: 'عدد',
+  unit: 'وحدة',
+  kg: 'كجم',
+  kgs: 'كجم',
+  kilogram: 'كجم',
+  g: 'جرام',
+  gm: 'جرام',
+  gram: 'جرام',
+  l: 'لتر',
+  liter: 'لتر',
+  ml: 'مل',
+  box: 'علبة',
+  crate: 'صندوق',
+  pallet: 'بالتة',
+  m: 'متر',
+};
 
 /**
- * التحقق مما إذا كان الصنف مخصصاً للبيع في شاشة الكاشير (استبعاد الخامات ومواد التعبئة والوسيط)
+ * التحقق مما إذا كان الصنف مخصصاً للبيع في شاشة الكاشير (استبعاد الخامات ومواد التعبئة والوسيط والمحذوف)
  */
 export function isPosSellableProduct(
   product: Record<string, any> | null | undefined,
@@ -40,6 +91,7 @@ export function isPosSellableProduct(
 ): boolean {
   if (!product) return false;
   if (product.is_active === false) return false;
+  if (product.deleted_at) return false;
 
   const pType = String(product.product_type || product.item_type || '').toUpperCase().trim();
   if (pType && NON_SELLABLE_TYPES.has(pType)) {
@@ -88,5 +140,36 @@ export function isWeightProduct(product: Record<string, any> | null | undefined)
   if (product.is_scale_item) return true;
   const uomText = String(product.uom || product.unit || '').toLowerCase().trim();
   if (!uomText) return false;
-  return WEIGHT_UOM_KEYWORDS.some(kw => uomText === kw || uomText.includes(kw));
+  if (EXACT_WEIGHT_UOM_KEYWORDS.has(uomText)) return true;
+  const tokens = uomText.split(/[\s()/\\\-_,]+/).filter(Boolean);
+  return tokens.some(tok => EXACT_WEIGHT_UOM_KEYWORDS.has(tok));
+}
+
+/**
+ * ترجمة وتوحيد اسم وحدة القياس للعرض في بطاقة الكاشير والفاتورة
+ */
+export function getDisplayUnitLabel(product: Record<string, any> | null | undefined): string {
+  if (!product) return 'قطعة';
+  if (isWeightProduct(product)) return 'كجم';
+  const rawUnit = String(product.uom || product.unit || '').trim();
+  if (!rawUnit) return 'قطعة';
+  const mapped = DISPLAY_UNIT_LABELS[rawUnit.toLowerCase()];
+  return mapped || rawUnit;
+}
+
+/**
+ * حساب الرصيد المتاح للصنف في مستودع الفرع المحدد أو الإجمالي العام كبديل
+ */
+export function getProductAvailableStock(
+  product: Record<string, any> | null | undefined,
+  warehouseId?: string | null
+): number {
+  if (!product) return 0;
+  if (warehouseId && product.warehouse_stock && typeof product.warehouse_stock === 'object') {
+    const whMap = product.warehouse_stock as Record<string, unknown>;
+    if (Object.prototype.hasOwnProperty.call(whMap, warehouseId)) {
+      return Number(whMap[warehouseId] ?? 0);
+    }
+  }
+  return Number(product.stock ?? 0);
 }

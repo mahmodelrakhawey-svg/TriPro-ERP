@@ -3,8 +3,9 @@ import React, { useState, useEffect } from 'react';
 import { 
   Banknote, Printer, X, AlertCircle, Building2, Landmark, 
   Receipt, PlusCircle, CalendarCheck, RotateCcw, Smartphone, 
-  Zap, CreditCard, Phone, Calendar, CheckCircle2 
+  Zap, CreditCard, Phone, Calendar, CheckCircle2, Calculator, Keyboard
 } from 'lucide-react';
+import { TouchNumpadModal, TouchKeyboardModal } from './TouchInputModals';
 import { useToast } from '../../../../context/ToastContext';
 import { supabase } from '../../../../supabaseClient';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
@@ -120,6 +121,13 @@ export default function CashDropModal({
   const [expenseAccounts, setExpenseAccounts] = useState<AccountOption[]>([]);
   const [vaultAccounts, setVaultAccounts] = useState<AccountOption[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const [confirmOverdraft, setConfirmOverdraft] = useState(false);
+  const [touchNumpadTarget, setTouchNumpadTarget] = useState<'amount' | 'customerPhone' | null>(null);
+  const [touchKeyboardTarget, setTouchKeyboardTarget] = useState<'receiverName' | 'reason' | null>(null);
+
+  useEffect(() => {
+    setConfirmOverdraft(false);
+  }, [amount, payoutType, isOpen]);
 
   // جلب الحسابات عند فتح النافذة
   useEffect(() => {
@@ -248,9 +256,10 @@ export default function CashDropModal({
       return;
     }
 
-    // فحص رصيد الدرج في حال كانت الحركة سحب نقدي يخرج من الدرج الفعلي
+    // فحص رصيد الدرج في حال كانت الحركة سحب نقدي يخرج من الدرج الفعلي بدون الاعتماد على نوافذ المتصفح
     if (affectsDrawerCash && payoutType !== 'PAID_IN' && payoutType !== 'ADVANCE_DEPOSIT_IN' && numAmount > currentDrawerTotal) {
-      if (!window.confirm(`المبلغ (${numAmount.toFixed(2)} ج.م) أكبر من النقدية المقدرة بالدرج (${currentDrawerTotal.toFixed(2)} ج.م). هل تريد المتابعة بالتأكيد؟`)) {
+      if (!confirmOverdraft) {
+        setConfirmOverdraft(true);
         return;
       }
     }
@@ -466,26 +475,46 @@ export default function CashDropModal({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">اسم العميل صاحب الحجز *</label>
-                <input
-                  type="text"
-                  required
-                  value={receiverName}
-                  onChange={e => setReceiverName(e.target.value)}
-                  placeholder="الاسم ثلاثي"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-teal-500 outline-none"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    required
+                    value={receiverName}
+                    onChange={e => setReceiverName(e.target.value)}
+                    placeholder="الاسم ثلاثي"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-teal-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setTouchKeyboardTarget('receiverName')}
+                    className="px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-700 shrink-0"
+                    title="إدخال الاسم بكيبورد التاتش"
+                  >
+                    <Keyboard size={15} />
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
                   <Phone size={12} className="text-slate-400" /> رقم الهاتف
                 </label>
-                <input
-                  type="tel"
-                  value={customerPhone}
-                  onChange={e => setCustomerPhone(e.target.value)}
-                  placeholder="01xxxxxxxxx"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-teal-500 outline-none text-left"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="tel"
+                    value={customerPhone}
+                    onChange={e => setCustomerPhone(e.target.value)}
+                    placeholder="01xxxxxxxxx"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-teal-500 outline-none text-left"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setTouchNumpadTarget('customerPhone')}
+                    className="px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-700 shrink-0"
+                    title="إدخال الهاتف بلوحة الأرقام"
+                  >
+                    <Calculator size={15} />
+                  </button>
+                </div>
               </div>
               {payoutType === 'ADVANCE_DEPOSIT_IN' && (
                 <div className="col-span-2">
@@ -506,17 +535,28 @@ export default function CashDropModal({
           {/* ── المبلغ ── */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">المبلغ المطلوب (ج.م) *</label>
-            <input
-              type="number"
-              step="0.01"
-              min="1"
-              autoFocus
-              required
-              value={amount}
-              onChange={e => setAmount(e.target.value)}
-              placeholder="0.00"
-              className="w-full px-3 py-2.5 text-lg font-black text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none text-left"
-            />
+            <div className="flex gap-2">
+              <input
+                type="number"
+                step="0.01"
+                min="1"
+                autoFocus
+                required
+                value={amount}
+                onChange={e => setAmount(e.target.value)}
+                placeholder="0.00"
+                className="flex-1 px-3 py-2.5 text-lg font-black text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none text-left"
+              />
+              <button
+                type="button"
+                onClick={() => setTouchNumpadTarget('amount')}
+                className="px-4 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 font-black text-xs flex items-center gap-1.5 shrink-0"
+                title="إدخال المبلغ بلوحة الأرقام التاتش"
+              >
+                <Calculator size={17} />
+                <span>تاتش</span>
+              </button>
+            </div>
           </div>
 
           {/* ── حساب المصروف (EXPENSE فقط) ── */}
@@ -567,14 +607,24 @@ export default function CashDropModal({
           {payoutType === 'CUSTODIAN' && (
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">اسم مستلم العهدة (الموظف / المشرف) *</label>
-              <input
-                type="text"
-                required
-                value={receiverName}
-                onChange={e => setReceiverName(e.target.value)}
-                placeholder="اسم الموظف أو المشرف"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-purple-400 outline-none"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  required
+                  value={receiverName}
+                  onChange={e => setReceiverName(e.target.value)}
+                  placeholder="اسم الموظف أو المشرف"
+                  className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-purple-400 outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setTouchKeyboardTarget('receiverName')}
+                  className="px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 shrink-0"
+                  title="كتابة اسم المستلم باللمس"
+                >
+                  <Keyboard size={16} />
+                </button>
+              </div>
             </div>
           )}
 
@@ -583,18 +633,28 @@ export default function CashDropModal({
             <label className="block text-xs font-bold text-slate-700 mb-1">
               {payoutType === 'REFUND_DEPOSIT_OUT' ? 'سبب إلغاء الحجز *' : 'البيان / تفاصيل الأوردر'}
             </label>
-            <input
-              type="text"
-              required={payoutType === 'REFUND_DEPOSIT_OUT'}
-              value={reason}
-              onChange={e => setReason(e.target.value)}
-              placeholder={
-                payoutType === 'REFUND_DEPOSIT_OUT' ? 'مثال: إلغاء المناسبة بناءً على رغبة العميل' :
-                payoutType === 'ADVANCE_DEPOSIT_IN' ? 'تفاصيل التورتة/الأوردر، النكهة، الكتابة...' :
-                'وصف توضيحي إضافي…'
-              }
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-amber-500 outline-none"
-            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                required={payoutType === 'REFUND_DEPOSIT_OUT'}
+                value={reason}
+                onChange={e => setReason(e.target.value)}
+                placeholder={
+                  payoutType === 'REFUND_DEPOSIT_OUT' ? 'مثال: إلغاء المناسبة بناءً على رغبة العميل' :
+                  payoutType === 'ADVANCE_DEPOSIT_IN' ? 'تفاصيل التورتة/الأوردر، النكهة، الكتابة...' :
+                  'وصف توضيحي إضافي…'
+                }
+                className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-amber-500 outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setTouchKeyboardTarget('reason')}
+                className="px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 shrink-0"
+                title="كتابة البيان بكيبورد التاتش"
+              >
+                <Keyboard size={16} />
+              </button>
+            </div>
           </div>
 
           {/* ── أثر النقدية على الدرج ── */}
@@ -618,6 +678,19 @@ export default function CashDropModal({
             </div>
           )}
 
+          {confirmOverdraft && (
+            <div className="rounded-xl p-3 bg-rose-50 border-2 border-rose-300 text-rose-800 text-xs font-bold flex items-center justify-between gap-2">
+              <span>تأكيد: السحب أكبر من رصيد الدرج المتاح. اضغط &quot;تأكيد السحب والمتابعة&quot; للاستمرار.</span>
+              <button
+                type="button"
+                onClick={() => setConfirmOverdraft(false)}
+                className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 shrink-0"
+              >
+                تراجع
+              </button>
+            </div>
+          )}
+
           {/* ── أزرار الحفظ والإلغاء ── */}
           <div className="flex gap-2 pt-2">
             <button
@@ -629,14 +702,57 @@ export default function CashDropModal({
             </button>
             <button
               type="submit"
-              className="w-1/2 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              className={`w-1/2 py-2.5 rounded-xl text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                confirmOverdraft ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'
+              }`}
             >
               <Printer size={16} />
-              <span>تأكيد وطباعة الإيصال</span>
+              <span>{confirmOverdraft ? 'تأكيد السحب والمتابعة' : 'تأكيد وطباعة الإيصال'}</span>
             </button>
           </div>
         </form>
       </div>
+
+      <TouchNumpadModal
+        isOpen={touchNumpadTarget !== null}
+        title={touchNumpadTarget === 'customerPhone' ? 'إدخال رقم هاتف العميل' : 'إدخال المبلغ'}
+        initialValue={touchNumpadTarget === 'customerPhone' ? customerPhone : amount}
+        allowDecimal={touchNumpadTarget !== 'customerPhone'}
+        maxDecimalPlaces={2}
+        minValue={touchNumpadTarget === 'customerPhone' ? undefined : 1}
+        unitLabel={touchNumpadTarget === 'customerPhone' ? undefined : 'ج.م'}
+        onClose={() => setTouchNumpadTarget(null)}
+        onConfirm={(val) => {
+          if (touchNumpadTarget === 'customerPhone') {
+            setCustomerPhone(val);
+          } else {
+            setAmount(val);
+          }
+          setTouchNumpadTarget(null);
+        }}
+      />
+
+      <TouchKeyboardModal
+        isOpen={touchKeyboardTarget !== null}
+        title={touchKeyboardTarget === 'receiverName' ? (isDepositAction ? 'اسم العميل صاحب الحجز' : 'اسم مستلم العهدة') : 'البيان / تفاصيل الأوردر'}
+        initialValue={touchKeyboardTarget === 'receiverName' ? receiverName : reason}
+        quickPresets={
+          touchKeyboardTarget === 'reason'
+            ? payoutType === 'ADVANCE_DEPOSIT_IN'
+              ? ['تورتة عيد ميلاد شوكولاتة', 'تورتة فواكه دورين', 'علبة حلويات شرقية مشكلة', 'الاستلام عصراً']
+              : ['فكة للدرج', 'توريد لخزينة الإدارة', 'مصروف مستلزمات فرع']
+            : undefined
+        }
+        onClose={() => setTouchKeyboardTarget(null)}
+        onConfirm={(val) => {
+          if (touchKeyboardTarget === 'receiverName') {
+            setReceiverName(val);
+          } else {
+            setReason(val);
+          }
+          setTouchKeyboardTarget(null);
+        }}
+      />
     </div>
   );
 }

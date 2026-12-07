@@ -13,6 +13,53 @@ export const isValidNonNilUUID = (str: unknown): boolean => {
   return typeof str === 'string' && isValidUUID(str) && str.trim() !== '00000000-0000-0000-0000-000000000000';
 };
 
+const POS_PRODUCT_CACHE_VERSION = 'v3-pastry-unit-cost-filter';
+
+function mapRecordToCachedProduct(p: Record<string, any>): CachedProduct {
+  const salesPrice = Number(p.sales_price ?? p.price ?? 0);
+  const wac = Number(p.weighted_average_cost || 0);
+  const directCost = Number(p.cost || 0);
+  const purchasePrice = Number(p.purchase_price || 0);
+  const mfgCost = Number(p.manufacturing_cost || 0);
+  const resolvedCost = wac || directCost || purchasePrice || mfgCost || 0;
+  return {
+    id: String(p.id || ''),
+    name: String(p.name || ''),
+    barcode: (p.barcode as string | null) || null,
+    sku: (p.sku as string | null) || null,
+    sales_price: salesPrice,
+    cost: resolvedCost,
+    purchase_price: purchasePrice || resolvedCost,
+    weighted_average_cost: wac || undefined,
+    manufacturing_cost: mfgCost || undefined,
+    category_id: (p.category_id as string | null) || null,
+    stock: Number(p.stock ?? 0),
+    image_url: (p.image_url as string | null) || null,
+    is_scale_item: Boolean(p.is_scale_item),
+    plu_number: p.plu_number ? Number(p.plu_number) : null,
+    scale_prefix: String(p.scale_prefix || '22'),
+    barcode2: (p.barcode2 as string | null) || null,
+    age_restricted: Boolean(p.age_restricted),
+    tax_rate_override: p.tax_rate_override ? Number(p.tax_rate_override) : null,
+    unit_barcodes: Array.isArray(p.unit_barcodes) ? (p.unit_barcodes as Array<{ uom_id?: string; barcode: string; price?: number; uom_name?: string }>) : [],
+    offer_price: p.offer_price !== null && p.offer_price !== undefined ? Number(p.offer_price) : null,
+    offer_start_date: (p.offer_start_date as string | null) || null,
+    offer_end_date: (p.offer_end_date as string | null) || null,
+    min_sales_price: Number(p.min_sales_price || 0),
+    max_stock_level: Number(p.max_stock_level || 0),
+    wholesale_price: Number(p.wholesale_price || 0),
+    half_wholesale_price: Number(p.half_wholesale_price || 0),
+    warehouse_stock: (p.warehouse_stock as Record<string, number> | null) || null,
+    product_type: (p.product_type as string | null) || null,
+    item_type: (p.item_type as string | null) || null,
+    mfg_type: (p.mfg_type as string | null) || null,
+    is_active: p.is_active !== false,
+    uom: (p.uom as string | null) || null,
+    unit: (p.unit as string | null) || null,
+    deleted_at: (p.deleted_at as string | null) || null,
+  };
+}
+
 export interface QueuedOrder {
   id?: number; // Primary key for IndexedDB
   payload: any; // The data to be sent to Supabase RPC
@@ -30,6 +77,9 @@ export interface CachedProduct {
   sku: string | null;
   sales_price: number;
   cost: number;
+  purchase_price?: number | null;
+  weighted_average_cost?: number | null;
+  manufacturing_cost?: number | null;
   category_id: string | null;
   stock: number;
   image_url?: string | null;
@@ -53,6 +103,8 @@ export interface CachedProduct {
   mfg_type?: string | null;
   is_active?: boolean;
   uom?: string | null;
+  unit?: string | null;
+  deleted_at?: string | null;
 }
 
 export interface QueuedMedicalItem {
@@ -345,7 +397,9 @@ export const offlineService = {
         product_id: i.product_id,
         quantity: Number(i.quantity || 1),
         unit_price: Number(i.unit_price || i.price || 0),
-        uom_id: i.uom_id || null
+        unit_cost: Number(i.unit_cost || 0),
+        uom_id: i.uom_id || null,
+        notes: i.notes || null
       })).filter((i: Record<string, any>) => i.product_id);
 
       if (items.length === 0) {
@@ -356,6 +410,11 @@ export const offlineService = {
       const targetOrg = sanitizedPayload.orgId || sanitizedPayload.organization_id;
 
       // 1. Try complete_pos_sale_atomic first
+      const rawPayments = Array.isArray(sanitizedPayload.payments) && sanitizedPayload.payments.length > 0
+        ? sanitizedPayload.payments
+        : null;
+      const validCashAccountId = isValidNonNilUUID(sanitizedPayload.cash_account_id) ? sanitizedPayload.cash_account_id : null;
+
       try {
         const { data: atomicData, error: atomicErr } = await supabase.rpc('complete_pos_sale_atomic', {
           p_items: items,
@@ -369,8 +428,9 @@ export const offlineService = {
           p_terminal_id: sanitizedPayload.terminal_id || null,
           p_total_discount: Number(sanitizedPayload.totalDiscount || sanitizedPayload.total_discount || 0),
           p_notes: sanitizedPayload.notes || 'مبيعات كاشير أوفلاين تمت مزامنتها تلقائياً',
-          p_cash_account_id: sanitizedPayload.cash_account_id || null,
-          p_tax: Number(sanitizedPayload.tax || sanitizedPayload.total_tax || 0)
+          p_cash_account_id: validCashAccountId,
+          p_tax: Number(sanitizedPayload.tax || sanitizedPayload.total_tax || 0),
+          p_payments: rawPayments
         });
 
         if (!atomicErr && atomicData?.success) {
@@ -405,23 +465,78 @@ export const offlineService = {
         throw ordErr || new Error('فشل إدراج رأس الطلب في قاعدة البيانات');
       }
 
-      const orderItems = items.map((i: Record<string, any>) => ({
-        order_id: ord.id,
-        product_id: i.product_id,
-        quantity: i.quantity,
-        unit_price: i.unit_price,
-        organization_id: targetOrg
-      }));
+      const orderItems: Array<Record<string, any>> = [];
+      let totalFallbackCogs = 0;
+      let resolvedProductInvAcc: string | null = null;
+      let resolvedProductCogsAcc: string | null = null;
+
+      for (const i of items) {
+        let unitCost = Number(i.unit_cost || 0);
+        try {
+          const { data: prodCostRow } = await supabase
+            .from('products')
+            .select('cost, purchase_price, weighted_average_cost, manufacturing_cost, inventory_account_id, cogs_account_id')
+            .eq('id', i.product_id)
+            .maybeSingle();
+          if (prodCostRow) {
+            if (unitCost <= 0) {
+              unitCost =
+                Number(prodCostRow.weighted_average_cost || 0) ||
+                Number(prodCostRow.cost || 0) ||
+                Number(prodCostRow.purchase_price || 0) ||
+                Number(prodCostRow.manufacturing_cost || 0);
+            }
+            if (!resolvedProductInvAcc && prodCostRow.inventory_account_id) {
+              resolvedProductInvAcc = prodCostRow.inventory_account_id;
+            }
+            if (!resolvedProductCogsAcc && prodCostRow.cogs_account_id) {
+              resolvedProductCogsAcc = prodCostRow.cogs_account_id;
+            }
+          }
+        } catch {}
+
+        totalFallbackCogs += Number(i.quantity || 1) * unitCost;
+        orderItems.push({
+          order_id: ord.id,
+          product_id: i.product_id,
+          quantity: i.quantity,
+          unit_price: i.unit_price,
+          unit_cost: unitCost,
+          uom_id: i.uom_id || null,
+          notes: i.notes || null,
+          organization_id: targetOrg
+        });
+      }
       await supabase.from('order_items').insert(orderItems);
 
       try {
-        await supabase.from('payments').insert({
-          order_id: ord.id,
-          amount: totalPaid,
-          payment_method: sanitizedPayload.paymentMethod || sanitizedPayload.payment_method || 'CASH',
-          status: 'COMPLETED',
-          organization_id: targetOrg
-        });
+        if (rawPayments) {
+          const paymentRows = rawPayments
+            .filter((p: Record<string, any>) => Number(p.amount || 0) > 0)
+            .map((p: Record<string, any>) => ({
+              order_id: ord.id,
+              amount: Number(p.amount),
+              payment_method: p.method || sanitizedPayload.paymentMethod || 'CASH',
+              sub_method: p.sub_method || p.method || null,
+              status: 'COMPLETED',
+              organization_id: targetOrg,
+              cash_account_id: validCashAccountId,
+              shift_id: sanitizedPayload.shift_id || null,
+            }));
+          if (paymentRows.length > 0) {
+            await supabase.from('payments').insert(paymentRows);
+          }
+        } else {
+          await supabase.from('payments').insert({
+            order_id: ord.id,
+            amount: totalPaid,
+            payment_method: sanitizedPayload.paymentMethod || sanitizedPayload.payment_method || 'CASH',
+            status: 'COMPLETED',
+            organization_id: targetOrg,
+            cash_account_id: validCashAccountId,
+            shift_id: sanitizedPayload.shift_id || null,
+          });
+        }
       } catch (pErr) {
         logger.warn('Payment insert warning:', pErr);
       }
@@ -547,6 +662,51 @@ export const offlineService = {
               });
             }
 
+            // إضافة سطري تكلفة البضاعة المباعة والمخزون (COGS) عند توفر التكلفة
+            if (totalFallbackCogs > 0) {
+              let cogsAccId = resolvedProductCogsAcc || companySettings?.account_mappings?.COGS;
+              if (!cogsAccId) {
+                const { data: cogsAcc } = await supabase
+                  .from('accounts')
+                  .select('id')
+                  .eq('organization_id', targetOrg)
+                  .not('is_group', 'is', true)
+                  .or('code.eq.511,code.eq.5101,code.eq.501,name.ilike.%تكلفة المبيعات%,name.ilike.%تكلفة البضاعة%')
+                  .limit(1)
+                  .maybeSingle();
+                cogsAccId = cogsAcc?.id;
+              }
+              let invAccId = resolvedProductInvAcc || companySettings?.account_mappings?.INVENTORY_FINISHED_GOODS || companySettings?.account_mappings?.INVENTORY;
+              if (!invAccId) {
+                const { data: invAcc } = await supabase
+                  .from('accounts')
+                  .select('id')
+                  .eq('organization_id', targetOrg)
+                  .not('is_group', 'is', true)
+                  .or('code.eq.10302,code.eq.1213,code.eq.10301,code.eq.103,name.ilike.%مخزون%')
+                  .limit(1)
+                  .maybeSingle();
+                invAccId = invAcc?.id;
+              }
+              if (cogsAccId && invAccId) {
+                const roundedCogs = Number(totalFallbackCogs.toFixed(2));
+                lines.push({
+                  journal_entry_id: je.id,
+                  account_id: cogsAccId,
+                  debit: roundedCogs,
+                  credit: 0,
+                  description: `تكلفة البضاعة المباعة - طلب ${ord.order_number}`
+                });
+                lines.push({
+                  journal_entry_id: je.id,
+                  account_id: invAccId,
+                  debit: 0,
+                  credit: roundedCogs,
+                  description: `صرف مخزون مبيعات - طلب ${ord.order_number}`
+                });
+              }
+            }
+
             await supabase.from('journal_lines').insert(lines);
           }
         }
@@ -619,10 +779,15 @@ export const offlineService = {
     if (!navigator.onLine || !orgId) return;
 
     const SYNC_CACHE_KEY = `tripro_products_last_synced_${orgId}`;
+    const SYNC_VER_KEY = `tripro_products_cache_version_${orgId}`;
     const SYNC_TTL_MS = 4 * 60 * 60 * 1000; // 4 ساعات كاش محلي آمن للأصناف في نقطة البيع
     const lastSyncTimeStr = secureStorage.getItem<string>(SYNC_CACHE_KEY);
+    const cachedVersion = secureStorage.getItem<string>(SYNC_VER_KEY);
     const lastSyncTime = lastSyncTimeStr ? parseInt(lastSyncTimeStr, 10) : 0;
-    const isFresh = lastSyncTime > 0 && (Date.now() - lastSyncTime < SYNC_TTL_MS);
+    const isFresh =
+      cachedVersion === POS_PRODUCT_CACHE_VERSION &&
+      lastSyncTime > 0 &&
+      (Date.now() - lastSyncTime < SYNC_TTL_MS);
 
     if (!force && isFresh) {
       try {
@@ -638,7 +803,7 @@ export const offlineService = {
 
     try {
       let data: Array<Record<string, unknown>> | null = null;
-      const POS_CORE_COLUMNS = 'id, organization_id, name, barcode, sku, sales_price, cost, category_id, stock, image_url, is_scale_item, plu_number, scale_prefix, barcode2, age_restricted, tax_rate_override, unit_barcodes, offer_price, offer_start_date, offer_end_date, min_sales_price, max_stock_level, wholesale_price, half_wholesale_price, warehouse_stock, is_produced, is_active, track_inventory, uom, product_type, item_type, mfg_type';
+      const POS_CORE_COLUMNS = 'id, organization_id, name, barcode, sku, sales_price, cost, purchase_price, weighted_average_cost, manufacturing_cost, category_id, stock, image_url, is_scale_item, plu_number, scale_prefix, barcode2, age_restricted, tax_rate_override, unit_barcodes, offer_price, offer_start_date, offer_end_date, min_sales_price, max_stock_level, wholesale_price, half_wholesale_price, warehouse_stock, is_produced, is_active, track_inventory, uom, unit, product_type, item_type, mfg_type';
       
       // 1. مزامنة أعمدة البيع الأساسية المحددة لترشيد حزمة الشبكة Egress
       try {
@@ -647,6 +812,7 @@ export const offlineService = {
             .from('products')
             .select(POS_CORE_COLUMNS)
             .eq('organization_id', orgId)
+            .is('deleted_at', null)
             .range(from, to)
         );
         if (allData && allData.length > 0) {
@@ -657,12 +823,13 @@ export const offlineService = {
       }
 
       if (!data || data.length === 0) {
-        // Fallback: fetch with safe core columns only
+        // Fallback: fetch with safe core columns while still preserving type/unit/cost filtering fields
         const fallbackData = await fetchCompleteDataset<Record<string, unknown>>(async (from, to) =>
           supabase
             .from('products')
-            .select('id, name, barcode, sku, sales_price, cost, category_id, stock, image_url')
+            .select('id, name, barcode, sku, sales_price, cost, purchase_price, weighted_average_cost, manufacturing_cost, category_id, stock, image_url, is_active, product_type, item_type, mfg_type, is_scale_item, unit, uom')
             .eq('organization_id', orgId)
+            .is('deleted_at', null)
             .range(from, to)
         );
         data = fallbackData || [];
@@ -670,39 +837,10 @@ export const offlineService = {
       
       if (data && data.length > 0) {
         await db.products.clear();
-        const productsToCache: CachedProduct[] = data.map((p: Record<string, unknown>) => ({
-          id: String(p.id || ''),
-          name: String(p.name || ''),
-          barcode: (p.barcode as string | null) || null,
-          sku: (p.sku as string | null) || null,
-          sales_price: Number(p.sales_price || 0),
-          cost: Number(p.cost || 0),
-          category_id: (p.category_id as string | null) || null,
-          stock: Number(p.stock || 0),
-          image_url: (p.image_url as string | null) || null,
-          is_scale_item: Boolean(p.is_scale_item),
-          plu_number: p.plu_number ? Number(p.plu_number) : null,
-          scale_prefix: String(p.scale_prefix || '22'),
-          barcode2: (p.barcode2 as string | null) || null,
-          age_restricted: Boolean(p.age_restricted),
-          tax_rate_override: p.tax_rate_override ? Number(p.tax_rate_override) : null,
-          unit_barcodes: Array.isArray(p.unit_barcodes) ? (p.unit_barcodes as Array<{ uom_id?: string; barcode: string; price?: number; uom_name?: string }>) : [],
-          offer_price: p.offer_price !== null && p.offer_price !== undefined ? Number(p.offer_price) : null,
-          offer_start_date: (p.offer_start_date as string | null) || null,
-          offer_end_date: (p.offer_end_date as string | null) || null,
-          min_sales_price: Number(p.min_sales_price || 0),
-          max_stock_level: Number(p.max_stock_level || 0),
-          wholesale_price: Number(p.wholesale_price || 0),
-          half_wholesale_price: Number(p.half_wholesale_price || 0),
-          warehouse_stock: (p.warehouse_stock as Record<string, number> | null) || null,
-          product_type: (p.product_type as string | null) || null,
-          item_type: (p.item_type as string | null) || null,
-          mfg_type: (p.mfg_type as string | null) || null,
-          is_active: p.is_active !== false,
-          uom: (p.uom as string | null) || null,
-        }));
+        const productsToCache: CachedProduct[] = data.map(mapRecordToCachedProduct);
         await db.products.bulkAdd(productsToCache);
         secureStorage.setItem(SYNC_CACHE_KEY, Date.now().toString());
+        secureStorage.setItem(SYNC_VER_KEY, POS_PRODUCT_CACHE_VERSION);
         logger.log(`Synced ${productsToCache.length} products locally.`);
       }
     } catch (error) {
@@ -1247,34 +1385,13 @@ export const offlineService = {
     try {
       const count = await db.products.count();
       if (count === 0 && productsList && productsList.length > 0) {
-        const toCache: CachedProduct[] = productsList.map(p => ({
-          id: p.id,
-          name: p.name,
-          barcode: p.barcode || null,
-          sku: p.sku || null,
-          sales_price: Number(p.sales_price || 0),
-          cost: Number(p.cost || 0),
-          category_id: p.category_id || null,
-          stock: Number(p.stock || 100),
-          image_url: p.image_url || null,
-          is_scale_item: false,
-          plu_number: null,
-          scale_prefix: '22',
-          barcode2: null,
-          age_restricted: false,
-          tax_rate_override: null,
-          unit_barcodes: [],
-          offer_price: null,
-          offer_start_date: null,
-          offer_end_date: null,
-          min_sales_price: 0,
-          max_stock_level: 1000,
-          wholesale_price: Number(p.sales_price || 0),
-          half_wholesale_price: Number(p.sales_price || 0),
-          warehouse_stock: null,
-        }));
-        await db.products.bulkPut(toCache);
-        logger.log(`Seeded ${toCache.length} fallback products into IndexedDB for offline POS.`);
+        const toCache: CachedProduct[] = productsList
+          .filter(p => !p.deleted_at)
+          .map(mapRecordToCachedProduct);
+        if (toCache.length > 0) {
+          await db.products.bulkPut(toCache);
+          logger.log(`Seeded ${toCache.length} fallback products into IndexedDB for offline POS.`);
+        }
       }
     } catch (e) {
       logger.warn('Failed to seed fallback products:', e);

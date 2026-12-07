@@ -3,7 +3,8 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useAccounting } from '../context/AccountingContext';
 
-import { LogIn, AlertCircle, Loader2, ShieldCheck, PlayCircle } from 'lucide-react';
+import { LogIn, AlertCircle, Loader2, ShieldCheck, PlayCircle, Keyboard } from 'lucide-react';
+import { TouchKeyboardModal } from '../modules/retail/components/POS/TouchInputModals';
 
 const Login = () => {
   const { login } = useAuth();
@@ -12,6 +13,7 @@ const Login = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [touchField, setTouchField] = useState<'email' | 'password' | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,9 +90,19 @@ const Login = () => {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-black uppercase tracking-wider text-slate-700 mb-1.5">
-              اسم المستخدم / البريد الإلكتروني
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-black uppercase tracking-wider text-slate-700">
+                اسم المستخدم / البريد الإلكتروني
+              </label>
+              <button
+                type="button"
+                onClick={() => setTouchField('email')}
+                className="text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-lg flex items-center gap-1"
+                title="إدخال بكيبورد الشاشة التاتش"
+              >
+                <Keyboard size={12} /> تاتش
+              </button>
+            </div>
             <input 
               type="text" 
               value={email}
@@ -103,9 +115,19 @@ const Login = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-black uppercase tracking-wider text-slate-700 mb-1.5">
-              كلمة المرور
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-black uppercase tracking-wider text-slate-700">
+                كلمة المرور
+              </label>
+              <button
+                type="button"
+                onClick={() => setTouchField('password')}
+                className="text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-lg flex items-center gap-1"
+                title="إدخال كلمة المرور بكيبورد الشاشة التاتش"
+              >
+                <Keyboard size={12} /> تاتش
+              </button>
+            </div>
             <input 
               type="password" 
               value={password}
@@ -150,6 +172,24 @@ const Login = () => {
           </p>
         </div>
       </div>
+
+      <TouchKeyboardModal
+        isOpen={touchField !== null}
+        title={touchField === 'password' ? 'إدخال كلمة المرور' : 'اسم المستخدم / البريد الإلكتروني'}
+        placeholder={touchField === 'password' ? 'كلمة المرور...' : 'admin@company.com'}
+        initialValue={touchField === 'password' ? password : email}
+        initialLang="en"
+        maskInput={touchField === 'password'}
+        onClose={() => setTouchField(null)}
+        onConfirm={(val) => {
+          if (touchField === 'password') {
+            setPassword(val);
+          } else {
+            setEmail(val);
+          }
+          setTouchField(null);
+        }}
+      />
     </div>
   );
 };

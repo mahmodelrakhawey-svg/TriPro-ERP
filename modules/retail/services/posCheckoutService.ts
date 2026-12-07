@@ -71,15 +71,35 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
   } = params;
 
   const effectivePaid = splitData
-    ? (splitData.cashReceived + splitData.card + splitData.credit + splitData.loyalty + (splitData.couponDiscount || 0))
+    ? (
+        Number(splitData.cashReceived || 0) +
+        Number(splitData.card || 0) +
+        Number(splitData.instapay || 0) +
+        Number(splitData.wallet || 0) +
+        Number(splitData.deposit || 0) +
+        Number(splitData.credit || 0) +
+        Number(splitData.loyalty || 0) +
+        Number(splitData.couponDiscount || 0)
+      )
     : amountPaid;
 
   const change = splitData
     ? Math.max(0, splitData.cashReceived - splitData.cash)
     : Math.max(0, amountPaid - total);
 
+  const activeSplitChannels: string[] = [];
+  if (splitData) {
+    if (splitData.cash > 0) activeSplitChannels.push('CASH');
+    if (splitData.card > 0) activeSplitChannels.push('CARD');
+    if (splitData.instapay && splitData.instapay > 0) activeSplitChannels.push('INSTAPAY');
+    if (splitData.wallet && splitData.wallet > 0) activeSplitChannels.push('WALLET');
+    if (splitData.deposit && splitData.deposit > 0) activeSplitChannels.push('DEPOSIT_REDEEMED');
+    if (splitData.credit > 0) activeSplitChannels.push('CREDIT');
+    if (splitData.loyalty > 0) activeSplitChannels.push('LOYALTY');
+  }
+
   const effectiveMethod = splitData
-    ? ((splitData.card > 0 && splitData.cash > 0) ? 'SPLIT' : (splitData.card > 0 ? 'CARD' : 'CASH'))
+    ? (activeSplitChannels.length > 1 ? 'SPLIT' : (activeSplitChannels[0] || paymentMethod))
     : paymentMethod;
 
   // Map cart items to order items schema
@@ -87,7 +107,14 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     product_id: item.product.id,
     quantity: item.weight !== undefined ? item.weight : item.quantity,
     unit_price: getItemEffectivePrice(item.product, item.customPrice),
-    uom_id: item.uomId || null
+    unit_cost: Number(
+      (item.product as any).weighted_average_cost ||
+      item.product.cost ||
+      (item.product as any).purchase_price ||
+      0
+    ) || 0,
+    uom_id: item.uomId || null,
+    notes: item.note?.trim() || null
   }));
 
   const effectiveWarehouseId = selectedTerminal?.warehouse_id || settings?.defaultWarehouseId || settings?.default_warehouse_id || (warehouses && warehouses[0]?.id) || '00000000-0000-0000-0000-000000000000';
@@ -98,13 +125,32 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     ? currentUser.organization_id
     : (cachedValidOrg || currentUser?.organization_id || '00000000-0000-0000-0000-000000000000');
 
+  const rawConfiguredTreasury =
+    selectedTerminal?.cash_account_id ||
+    settings?.accountMappings?.CASH ||
+    settings?.account_mappings?.CASH ||
+    null;
+  const baseValidTreasuryId = isValidUUID(rawConfiguredTreasury) ? rawConfiguredTreasury : null;
+
   const itemNotesSummary = cart
     .filter(i => i.note && i.note.trim())
     .map(i => `${i.product.name}: ${i.note!.trim()}`)
     .join('، ');
 
+  const splitNotesParts = splitData
+    ? [
+        splitData.cash > 0 ? `كاش ${splitData.cash}` : null,
+        splitData.card > 0 ? `فيزا ${splitData.card}` : null,
+        splitData.instapay ? `انستاباي ${splitData.instapay}` : null,
+        splitData.wallet ? `محفظة ${splitData.wallet}` : null,
+        splitData.deposit ? `عربون ${splitData.deposit}` : null,
+        splitData.credit > 0 ? `آجل ${splitData.credit}` : null,
+        splitData.loyalty > 0 ? `ولاء ${splitData.loyalty}` : null
+      ].filter(Boolean)
+    : [];
+
   const baseOrderNotes = splitData
-    ? `مبيعات كاشير تجزئة سريعة [دفع متعدد: كاش ${splitData.cash}, فيزا ${splitData.card}, آجل ${splitData.credit}, ولاء ${splitData.loyalty}]`
+    ? `مبيعات كاشير تجزئة سريعة [دفع متعدد: ${splitNotesParts.join(', ') || 'متعدد'}]`
     : 'مبيعات كاشير تجزئة سريعة';
 
   const orderData = {
@@ -145,12 +191,6 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     const validTerminalId = (selectedTerminal?.id && isValidUUID(selectedTerminal.id)) ? selectedTerminal.id : null;
 
     try {
-      let treasuryId = selectedTerminal?.cash_account_id;
-      if (!treasuryId || !isValidUUID(treasuryId)) {
-        treasuryId = settings?.accountMappings?.CASH || settings?.account_mappings?.CASH || null;
-      }
-      const validTreasuryId = isValidUUID(treasuryId) ? treasuryId : null;
-
       const { data: atomicData, error: atomicErr } = await supabase.rpc('complete_pos_sale_atomic', {
         p_items: itemsPayload,
         p_org_id: effectiveOrgId,
@@ -163,7 +203,7 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
         p_terminal_id: validTerminalId,
         p_total_discount: totalDiscount || 0,
         p_notes: orderData.notes,
-        p_cash_account_id: validTreasuryId,
+        p_cash_account_id: baseValidTreasuryId,
         p_tax: tax || 0,
         p_payments: paymentsPayload
       });
@@ -214,19 +254,16 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
           .eq('id', orderId);
 
         // 2. Complete order (process payment & stock)
-        let treasuryId = selectedTerminal?.cash_account_id;
-        if (!treasuryId || !isValidUUID(treasuryId)) {
-          treasuryId = settings?.accountMappings?.CASH || settings?.account_mappings?.CASH || null;
-          if (!treasuryId || !isValidUUID(treasuryId)) {
-            const { data: mappings } = await supabase
-              .from('company_settings')
-              .select('account_mappings')
-              .eq('organization_id', effectiveOrgId)
-              .maybeSingle();
-            treasuryId = mappings?.account_mappings?.CASH || null;
-          }
+        let validTreasuryId = baseValidTreasuryId;
+        if (!validTreasuryId) {
+          const { data: mappings } = await supabase
+            .from('company_settings')
+            .select('account_mappings')
+            .eq('organization_id', effectiveOrgId)
+            .maybeSingle();
+          const fetchedCash = mappings?.account_mappings?.CASH || null;
+          validTreasuryId = isValidUUID(fetchedCash) ? fetchedCash : null;
         }
-        const validTreasuryId = isValidUUID(treasuryId) ? treasuryId : null;
 
         const { error: payErr } = await supabase.rpc('complete_restaurant_order', {
           p_order_id: orderId,
@@ -261,16 +298,55 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
       }
     }
 
+    // Persist line-level cake/pastry notes onto order_items when present
+    if (orderId && cart.some(i => i.note && i.note.trim())) {
+      try {
+        const { data: createdRows } = await supabase
+          .from('order_items')
+          .select('id, product_id, uom_id, notes')
+          .eq('order_id', orderId)
+          .order('created_at', { ascending: true });
+
+        if (createdRows && createdRows.length > 0) {
+          const usedRowIds = new Set<string>();
+          for (const item of cart) {
+            const noteText = item.note?.trim();
+            if (!noteText) continue;
+            const matchingRow = createdRows.find(
+              row =>
+                !usedRowIds.has(row.id) &&
+                row.product_id === item.product.id &&
+                (row.uom_id || null) === (item.uomId || null)
+            );
+            if (matchingRow) {
+              usedRowIds.add(matchingRow.id);
+              await supabase
+                .from('order_items')
+                .update({ notes: noteText })
+                .eq('id', matchingRow.id);
+            }
+          }
+        }
+      } catch (noteSyncErr) {
+        logger.warn('Could not persist line-level notes on order_items:', noteSyncErr);
+      }
+    }
+
     // 3. Record coupon usage if applied
     if (appliedCoupon) {
       await couponService.recordUsage(appliedCoupon.id, effectiveOrgId);
     }
   } else {
-    // Queue order for offline sync
+    // Queue order for offline sync with full split/tax/shift metadata
     const offlinePayload = {
       ...orderData,
       shift_id: activeShift?.id || null,
       terminal_id: selectedTerminal?.id || null,
+      cash_account_id: baseValidTreasuryId,
+      subtotal: Math.max(0, (subtotal || 0) - (totalDiscount || 0)),
+      tax: tax || 0,
+      totalDiscount: totalDiscount || 0,
+      payments: paymentsPayload,
       is_offline: true
     };
     await offlineService.queueOrder(offlinePayload);
@@ -303,13 +379,16 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     orderNumber: actualOrderNumber,
     date: new Date().toLocaleDateString('ar-EG'),
     time: new Date().toLocaleTimeString('ar-EG'),
+    customerName: selectedCustomer?.name,
+    customerPhone: selectedCustomer?.phone,
+    isTaxEnabled: settings?.enable_tax !== false,
     items: cart.map(i => ({
       name: i.product.name,
       quantity: i.weight !== undefined ? i.weight : i.quantity,
       price: getItemEffectivePrice(i.product, i.customPrice),
       originalPrice: isItemOfferActive(i.product) && i.customPrice === undefined ? Number(i.product.sales_price || 0) : undefined,
       isOffer: isItemOfferActive(i.product) && i.customPrice === undefined,
-      unit: i.weight !== undefined ? 'كجم' : (i.uomName || 'حبة'),
+      unit: i.weight !== undefined ? 'كجم' : (i.uomName || i.product.unit || i.product.uom || 'قطعة'),
       note: i.note
     })),
     subtotal,

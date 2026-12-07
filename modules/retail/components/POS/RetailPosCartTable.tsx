@@ -10,9 +10,11 @@ import {
   Sparkles,
   Keyboard,
   Calculator,
-  FileText
+  FileText,
+  Scissors
 } from 'lucide-react';
 import { PosCartItem, isItemOfferActive, getItemEffectivePrice } from '../../hooks/usePosCart';
+import { getDisplayUnitLabel } from '../../utils/posProductFilter';
 import type { CachedProduct } from '../../../../services/offlineService';
 
 export interface RetailPosCartTableProps {
@@ -24,15 +26,19 @@ export interface RetailPosCartTableProps {
   setSearchQuery: (val: string) => void;
   searchResults: any[];
   addToCart: (product: CachedProduct) => void;
+  onSelectSearchResult?: (product: CachedProduct) => void;
   pricingTier: 'retail' | 'wholesale' | 'half';
   setPricingTier: (tier: 'retail' | 'wholesale' | 'half') => void;
   cart: PosCartItem[];
   currencySymbol: string;
-  updateQuantity: (productId: string, delta: number) => void;
+  updateQuantity: (productId: string, delta: number, uomId?: string, lineId?: string) => void;
   onVoidItem: (item: PosCartItem) => void;
+  onSplitCartLine?: (lineId: string) => void;
   appliedPromotions: any[];
   subtotal: number;
   totalPromoDiscount: number;
+  totalDiscount?: number;
+  couponDiscount?: number;
   isTaxEnabled: boolean;
   vatRate: number;
   tax: number;
@@ -53,15 +59,19 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
   setSearchQuery,
   searchResults,
   addToCart,
+  onSelectSearchResult,
   pricingTier,
   setPricingTier,
   cart,
   currencySymbol,
   updateQuantity,
   onVoidItem,
+  onSplitCartLine,
   appliedPromotions,
   subtotal,
   totalPromoDiscount,
+  totalDiscount,
+  couponDiscount = 0,
   isTaxEnabled,
   vatRate,
   tax,
@@ -72,8 +82,10 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
   onEditItemQuantityTouch,
   onEditItemNote
 }) => {
+  const effectiveTotalDiscount = totalDiscount !== undefined ? totalDiscount : totalPromoDiscount;
+
   return (
-    <div className="w-[60%] flex flex-col border-l border-slate-800 bg-slate-900">
+    <div className="w-full lg:w-[60%] flex flex-col border-l border-slate-800 bg-slate-900 min-h-0">
       
       {/* Barcode & Search Input Panel */}
       <div className="p-4 bg-slate-950/40 border-b border-slate-800 flex gap-3">
@@ -128,12 +140,16 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
             <div className="absolute left-0 right-0 mt-2 bg-slate-950 border border-slate-800 rounded-xl shadow-2xl max-h-60 overflow-y-auto z-50">
               {searchResults.map(p => {
                 const isOffer = isItemOfferActive(p);
-                const effectivePrice = getItemEffectivePrice(p);
+                const effectivePrice = getItemEffectivePrice(p, undefined, pricingTier);
                 return (
                   <div 
                     key={p.id} 
                     onClick={() => {
-                      addToCart(p);
+                      if (onSelectSearchResult) {
+                        onSelectSearchResult(p);
+                      } else {
+                        addToCart(p);
+                      }
                       setSearchQuery('');
                     }}
                     className="p-3 border-b border-slate-800/50 hover:bg-slate-900 cursor-pointer flex justify-between items-center transition-all"
@@ -219,12 +235,14 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
               <tbody>
                 {cart.map((item, idx) => {
                   const isOffer = isItemOfferActive(item.product) && item.customPrice === undefined;
-                  const price = getItemEffectivePrice(item.product, item.customPrice);
+                  const price = getItemEffectivePrice(item.product, item.customPrice, pricingTier);
                   const isWeight = item.weight !== undefined;
                   const qty = isWeight ? item.weight! : item.quantity;
                   const rowTotal = price * qty;
+                  const unitLabel = item.uomName || getDisplayUnitLabel(item.product);
+                  const rowKey = item.lineId || `${item.product.id}-${item.uomId || 'base'}-${idx}`;
                   return (
-                    <tr key={idx} className="border-b border-slate-800/40 hover:bg-slate-900/30 text-sm transition-all">
+                    <tr key={rowKey} className="border-b border-slate-800/40 hover:bg-slate-900/30 text-sm transition-all">
                       <td className="p-3">
                         <div className="flex items-center gap-2">
                           <span className="font-black text-white">{item.product.name}</span>
@@ -234,7 +252,7 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-2 mt-0.5">
+                        <div className="flex flex-wrap items-center gap-2 mt-0.5">
                           <span className="text-xs text-slate-500 font-mono">{item.product.barcode || item.product.sku}</span>
                           {onEditItemNote && (
                             <button
@@ -251,23 +269,47 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
                               <span>{item.note ? item.note : 'ملاحظة'}</span>
                             </button>
                           )}
+                          {!isWeight && item.quantity > 1 && onSplitCartLine && item.lineId && (
+                            <button
+                              type="button"
+                              onClick={() => onSplitCartLine(item.lineId!)}
+                              className="text-[10px] px-1.5 py-0.5 rounded border bg-slate-900 border-slate-700 text-sky-300 hover:text-white font-bold flex items-center gap-1 transition-all"
+                              title="فصل قطعة واحدة بسطر مستقل لكتابة ملاحظة أو إهداء خاص لها"
+                            >
+                              <Scissors size={10} />
+                              <span>فصل قطعة</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                       <td className="p-3 text-center">
                         {isWeight ? (
                           <span className="bg-amber-950/80 text-amber-400 border border-amber-900 px-2 py-0.5 rounded text-[10px] font-black flex items-center justify-center gap-1 w-fit mx-auto">
-                            <Scale size={10} /> ميزان ({item.weight} كجم)
+                            <Scale size={10} /> ميزان ({Number(item.weight).toFixed(3)} كجم)
                           </span>
                         ) : (
                           <span className="bg-slate-800 text-slate-300 px-2 py-0.5 rounded text-[10px] font-black">
-                            {item.uomName || 'حبة'}
+                            {unitLabel}
                           </span>
                         )}
                       </td>
                       <td className="p-3 text-center">
                         {!isWeight ? (
                           <div className="flex items-center justify-center gap-1">
-                            <button onClick={() => updateQuantity(item.product.id, -1)} className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-all"><Minus size={12} /></button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (item.quantity <= 1) {
+                                  onVoidItem(item);
+                                } else {
+                                  updateQuantity(item.product.id, -1, item.uomId, item.lineId);
+                                }
+                              }}
+                              className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-all"
+                              title={item.quantity <= 1 ? 'حذف الصنف (بتصريح المشرف)' : 'إنقاص الكمية'}
+                            >
+                              <Minus size={12} />
+                            </button>
                             {onEditItemQuantityTouch ? (
                               <button
                                 type="button"
@@ -280,7 +322,14 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
                             ) : (
                               <span className="w-8 font-black font-mono text-center text-white">{item.quantity}</span>
                             )}
-                            <button onClick={() => updateQuantity(item.product.id, 1)} className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-all"><Plus size={12} /></button>
+                            <button
+                              type="button"
+                              onClick={() => updateQuantity(item.product.id, 1, item.uomId, item.lineId)}
+                              className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-all"
+                              title="زيادة الكمية"
+                            >
+                              <Plus size={12} />
+                            </button>
                           </div>
                         ) : (
                           onEditItemQuantityTouch ? (
@@ -290,10 +339,10 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
                               className="px-2 py-1 rounded-lg bg-amber-950/50 hover:bg-amber-900/60 border border-amber-700/50 font-black font-mono text-amber-300 text-xs"
                               title="تعديل الوزن باللمس"
                             >
-                              {item.weight} كجم
+                              {Number(item.weight).toFixed(3)} كجم
                             </button>
                           ) : (
-                            <span className="font-black font-mono text-white">{item.weight} كجم</span>
+                            <span className="font-black font-mono text-white">{Number(item.weight).toFixed(3)} كجم</span>
                           )
                         )}
                       </td>
@@ -348,8 +397,10 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
             <span className="text-lg font-bold font-mono text-slate-300">{subtotal.toFixed(2)} {currencySymbol}</span>
           </div>
           <div className="bg-slate-900/50 p-3 rounded-xl border border-slate-800/40">
-            <span className="block text-xs text-amber-400 mb-1">العروض والخصم</span>
-            <span className="text-lg font-bold font-mono text-amber-400">-{totalPromoDiscount.toFixed(2)} {currencySymbol}</span>
+            <span className="block text-xs text-amber-400 mb-1">
+              {couponDiscount > 0 ? 'العروض والكوبون' : 'العروض والخصم'}
+            </span>
+            <span className="text-lg font-bold font-mono text-amber-400">-{effectiveTotalDiscount.toFixed(2)} {currencySymbol}</span>
           </div>
           <div className="bg-slate-900/50 p-3 rounded-xl border border-slate-800/40">
             <span className="block text-xs text-slate-500 mb-1">

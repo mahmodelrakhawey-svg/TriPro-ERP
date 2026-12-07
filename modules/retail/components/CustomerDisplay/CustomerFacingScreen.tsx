@@ -8,6 +8,7 @@ interface DisplayCartItem {
   quantity: number;
   price: number;
   weight?: number;
+  note?: string;
   total: number;
   image_url?: string | null;
 }
@@ -20,6 +21,7 @@ interface DisplayState {
   total: number;
   cashierName?: string;
   storeName?: string;
+  isBakeryContext?: boolean;
   customerName?: string;
   customerPoints?: number;
   status: 'idle' | 'scanning' | 'paid';
@@ -114,28 +116,52 @@ export default function CustomerFacingScreen() {
                 <Sparkles size={48} className="text-slate-950" />
               </div>
               <div className="space-y-2 max-w-lg">
-                <h2 className="text-4xl font-black text-white">عروض وتخفيضات اليوم المذهلة</h2>
+                <h2 className="text-4xl font-black text-white">
+                  {displayState.isBakeryContext ? 'حلويات وتورت طازجة يومياً' : 'عروض وتخفيضات اليوم المذهلة'}
+                </h2>
                 <p className="text-slate-400 text-base">
-                  تمتع بأقوى عروض التوفير في أقسام الأجبان، اللحوم الطازجة، والمنظفات بأسعار لا تقبل المنافسة!
+                  {displayState.isBakeryContext
+                    ? 'أشهى التورت والجاتوه والحلويات الشرقية والغربية مُحضرة بأجود المكونات خصيصاً لضيافتكم ومناسباتكم!'
+                    : 'تمتع بأقوى عروض التوفير في أقسام الأجبان، اللحوم الطازجة، والمنظفات بأسعار لا تقبل المنافسة!'}
                 </p>
               </div>
-              <div className="grid grid-cols-3 gap-4 w-full max-w-xl pt-4">
-                <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700 text-center">
-                  <span className="text-2xl block mb-1">🧀</span>
-                  <span className="text-xs font-bold text-amber-300">قسم الأجبان</span>
-                  <span className="text-[11px] text-slate-400 block">خصم حتى 20%</span>
+              {displayState.isBakeryContext ? (
+                <div className="grid grid-cols-3 gap-4 w-full max-w-xl pt-4">
+                  <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700 text-center">
+                    <span className="text-2xl block mb-1">🎂</span>
+                    <span className="text-xs font-bold text-amber-300">تورت المناسبات</span>
+                    <span className="text-[11px] text-slate-400 block">كتابة مخصصة مجاناً</span>
+                  </div>
+                  <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700 text-center">
+                    <span className="text-2xl block mb-1">🧁</span>
+                    <span className="text-xs font-bold text-rose-300">الجاتوه والتشكيل</span>
+                    <span className="text-[11px] text-slate-400 block">طازج كل ساعة</span>
+                  </div>
+                  <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700 text-center">
+                    <span className="text-2xl block mb-1">🍯</span>
+                    <span className="text-xs font-bold text-purple-300">الحلويات الشرقية</span>
+                    <span className="text-[11px] text-slate-400 block">بالسمن البلدي الأصلي</span>
+                  </div>
                 </div>
-                <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700 text-center">
-                  <span className="text-2xl block mb-1">🥩</span>
-                  <span className="text-xs font-bold text-rose-300">اللحوم والدواجن</span>
-                  <span className="text-[11px] text-slate-400 block">طازجة يومياً</span>
+              ) : (
+                <div className="grid grid-cols-3 gap-4 w-full max-w-xl pt-4">
+                  <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700 text-center">
+                    <span className="text-2xl block mb-1">🧀</span>
+                    <span className="text-xs font-bold text-amber-300">قسم الأجبان</span>
+                    <span className="text-[11px] text-slate-400 block">خصم حتى 20%</span>
+                  </div>
+                  <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700 text-center">
+                    <span className="text-2xl block mb-1">🥩</span>
+                    <span className="text-xs font-bold text-rose-300">اللحوم والدواجن</span>
+                    <span className="text-[11px] text-slate-400 block">طازجة يومياً</span>
+                  </div>
+                  <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700 text-center">
+                    <span className="text-2xl block mb-1">🎁</span>
+                    <span className="text-xs font-bold text-purple-300">عروض BOGO</span>
+                    <span className="text-[11px] text-slate-400 block">اشتري 2 + 1 هدية</span>
+                  </div>
                 </div>
-                <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700 text-center">
-                  <span className="text-2xl block mb-1">🎁</span>
-                  <span className="text-xs font-bold text-purple-300">عروض BOGO</span>
-                  <span className="text-[11px] text-slate-400 block">اشتري 2 + 1 هدية</span>
-                </div>
-              </div>
+              )}
             </div>
           ) : (
             /* Active Cart Items List */
@@ -146,7 +172,7 @@ export default function CustomerFacingScreen() {
                   <span>الأصناف في السلة ({displayState.cart.length})</span>
                 </h2>
                 <span className="text-xs font-bold text-emerald-400 bg-emerald-950/60 px-3 py-1 rounded-full border border-emerald-800">
-                  ● جاري مسح الأصناف
+                  ● جاري تسجيل الطلب
                 </span>
               </div>
 
@@ -162,6 +188,11 @@ export default function CustomerFacingScreen() {
                       </div>
                       <div>
                         <h4 className="font-bold text-white text-lg">{item.name}</h4>
+                        {item.note && (
+                          <div className="text-xs text-amber-300 font-bold mt-0.5">
+                            ✍️ {item.note}
+                          </div>
+                        )}
                         <div className="text-xs text-slate-400 flex items-center gap-3 mt-0.5">
                           <span>السعر: {item.price.toFixed(2)} ج.م</span>
                           {item.weight ? (

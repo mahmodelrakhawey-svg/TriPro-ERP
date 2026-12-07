@@ -18,7 +18,7 @@ import { couponService, RetailCoupon } from '../../services/couponService';
 import { generateCode128Svg } from '../../utils/barcodeSvg';
 import { getLiveShiftFinancials, calculateClosingShiftSummary } from '../../services/posShiftService';
 import { resolveScannedBarcode } from '../../services/posProductResolver';
-import { usePosCart, PosCartItem, isItemOfferActive, getItemEffectivePrice } from '../../hooks/usePosCart';
+import { usePosCart, PosCartItem, isItemOfferActive, calculateCartTax, normalizeCartLineIds } from '../../hooks/usePosCart';
 import { processPosCheckout } from '../../services/posCheckoutService';
 import { filterTerminalsForUser } from '../../utils/terminalFilter';
 import HeldOrdersModal, { HeldOrder } from './HeldOrdersModal';
@@ -147,19 +147,24 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     setItemQuantity,
     setItemWeight,
     updateItemNote,
+    splitCartLine,
     getItemEffectivePrice: getEffectivePriceHook
   } = usePosCart();
 
-  // 🎂 Pastry Touch Mode & Touch Input Modals State
+  // 🎂 Pastry Touch Mode & Scoped Tenant/Cashier Storage
   const isBakeryContext = Boolean(
-    /bakery|confectionery|pastry|sweet|حلواني/i.test(String(organization?.activity_type || '')) ||
+    /bakery|confectionery|pastry|sweet|patisserie|حلواني|حلويات|مخبوزات|مخبز/i.test(String(organization?.activity_type || '')) ||
     String(currentUser?.role || '').toLowerCase().startsWith('bakery_')
   );
+
+  const storageScopeId = `${effectiveOrgId || currentUser?.organization_id || 'default'}_${currentUser?.id || 'anon'}`;
+  const layoutStorageKey = `tripro_retail_pos_layout_mode_${storageScopeId}`;
+  const heldOrdersStorageKey = `tripro_retail_held_orders_${storageScopeId}`;
 
   const [layoutMode, setLayoutMode] = useState<'pastry_touch' | 'classic_barcode'>(() => {
     if (defaultLayoutMode) return defaultLayoutMode;
     try {
-      const saved = secureStorage.getItem<string>('tripro_retail_pos_layout_mode');
+      const saved = secureStorage.getItem<string>(layoutStorageKey);
       if (saved === 'pastry_touch' || saved === 'classic_barcode') return saved;
     } catch {}
     return isBakeryContext ? 'pastry_touch' : 'classic_barcode';
@@ -171,17 +176,19 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       return;
     }
     try {
-      const saved = secureStorage.getItem<string>('tripro_retail_pos_layout_mode');
-      if (!saved && isBakeryContext) {
-        setLayoutMode('pastry_touch');
+      const saved = secureStorage.getItem<string>(layoutStorageKey);
+      if (saved === 'pastry_touch' || saved === 'classic_barcode') {
+        setLayoutMode(saved);
+      } else {
+        setLayoutMode(isBakeryContext ? 'pastry_touch' : 'classic_barcode');
       }
     } catch {}
-  }, [defaultLayoutMode, isBakeryContext]);
+  }, [defaultLayoutMode, isBakeryContext, layoutStorageKey]);
 
   const handleToggleLayoutMode = () => {
     setLayoutMode(prev => {
       const next = prev === 'pastry_touch' ? 'classic_barcode' : 'pastry_touch';
-      try { secureStorage.setItem('tripro_retail_pos_layout_mode', next); } catch {}
+      try { secureStorage.setItem(layoutStorageKey, next); } catch {}
       return next;
     });
   };
@@ -387,15 +394,36 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     showToast('تم إلغاء الكوبون', 'info');
   };
 
-  // ⏸️ Held / Parked Invoices State (تعليق واسترجاع الفواتير - F6)
+  const clearCartSessionState = () => {
+    setCart([]);
+    setAmountPaid(0);
+    setSelectedCustomer(null);
+    setCustomerSearch('');
+    setPaymentMethod('CASH');
+    setAppliedCoupon(null);
+    setCouponDiscount(0);
+    setCouponInput('');
+    setSplitPaymentData(null);
+    setPricingTier('retail');
+  };
+
+  // ⏸️ Held / Parked Invoices State (تعليق واسترجاع الفواتير - F6) - معزول لكل فرع ومستخدم
   const [heldOrders, setHeldOrders] = useState<HeldOrder[]>(() => {
     try {
-      return secureStorage.getItem('tripro_retail_held_orders') || [];
+      return secureStorage.getItem(heldOrdersStorageKey) || [];
     } catch {
       return [];
     }
   });
   const [isHeldModalOpen, setIsHeldModalOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      setHeldOrders(secureStorage.getItem(heldOrdersStorageKey) || []);
+    } catch {
+      setHeldOrders([]);
+    }
+  }, [heldOrdersStorageKey]);
 
   // تعليق الفاتورة الحالية (Hold / Park)
   const handleHoldOrder = () => {
@@ -410,29 +438,34 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       cart: [...cart],
       subtotal,
       tax,
-      total
+      total,
+      pricingTier,
+      appliedCoupon,
+      couponDiscount
     };
     const updated = [newHeld, ...heldOrders];
     setHeldOrders(updated);
-    secureStorage.setItem('tripro_retail_held_orders', updated);
+    secureStorage.setItem(heldOrdersStorageKey, updated);
     
-    // إفراغ السلة لخدمة العميل التالي فوراً
-    setCart([]);
-    setAmountPaid(0);
-    setSelectedCustomer(null);
-    setCustomerSearch('');
+    // إفراغ السلة والخصومات لخدمة العميل التالي فوراً
+    clearCartSessionState();
     showToast(`تم تعليق الفاتورة (${newHeld.id}) بنجاح، يمكنك خدمة العميل التالي`, 'info');
   };
 
   // استرجاع فاتورة معلقة (Resume)
   const applyResumeOrder = (held: HeldOrder) => {
-    setCart(held.cart);
+    setCart(normalizeCartLineIds(held.cart));
     setSelectedCustomer(held.customer);
     setAmountPaid(0);
+    setPricingTier(held.pricingTier || 'retail');
+    setAppliedCoupon(held.appliedCoupon || null);
+    setCouponDiscount(held.couponDiscount || 0);
+    setCouponInput(held.appliedCoupon?.code || '');
+    setSplitPaymentData(null);
 
     const updated = heldOrders.filter(h => h.id !== held.id);
     setHeldOrders(updated);
-    secureStorage.setItem('tripro_retail_held_orders', updated);
+    secureStorage.setItem(heldOrdersStorageKey, updated);
     setIsHeldModalOpen(false);
     showToast(`تم استرجاع الفاتورة (${held.id}) بنجاح ✅`, 'success');
   };
@@ -457,7 +490,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   const handleDeleteHeld = (id: string) => {
     const updated = heldOrders.filter(h => h.id !== id);
     setHeldOrders(updated);
-    secureStorage.setItem('tripro_retail_held_orders', updated);
+    secureStorage.setItem(heldOrdersStorageKey, updated);
     showToast('تم حذف الفاتورة المعلقة', 'info');
   };
 
@@ -518,7 +551,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
   const totalDiscount = totalPromoDiscount + couponDiscount;
   const subtotalAfterPromo = Math.max(0, subtotal - totalDiscount);
-  const tax = subtotalAfterPromo * vatRate;
+  const tax = calculateCartTax(cart, subtotal, totalDiscount, vatRate, isTaxEnabled, pricingTier);
   const total = subtotalAfterPromo + tax;
 
   // 📺 Broadcast to Dual-Screen Customer Display (/retail/customer-display)
@@ -527,11 +560,12 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       cart: cart.map(it => {
         const itemPrice = getItemEffectivePrice(it.product, it.customPrice);
         return {
-          id: it.product.id,
+          id: it.lineId || it.product.id,
           name: it.product.name,
           quantity: it.quantity,
           price: itemPrice,
           weight: it.weight,
+          note: it.note,
           total: itemPrice * (it.weight !== undefined ? it.weight : it.quantity),
           image_url: it.product.image_url,
           uomName: it.uomName,
@@ -544,7 +578,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       tax,
       total,
       cashierName: currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير',
-      storeName: organization?.name || 'TriPro Hypermarket',
+      storeName: organization?.name || (isBakeryContext ? 'TriPro Bakery' : 'TriPro Hypermarket'),
+      isBakeryContext,
       customerName: selectedCustomer?.name,
       status: cart.length > 0 ? 'scanning' : 'idle'
     };
@@ -555,26 +590,27 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       channel.postMessage(payload);
       channel.close();
     } catch (e) {}
-  }, [cart, subtotal, totalPromoDiscount, tax, total, currentUser, organization, selectedCustomer]);
+  }, [cart, subtotal, totalDiscount, couponDiscount, tax, total, currentUser, organization, selectedCustomer, isBakeryContext]);
 
   // Customer Search effect (Loyalty)
   useEffect(() => {
     const searchCustomers = async () => {
-      if (!customerSearch.trim()) {
+      const targetOrgId = effectiveOrgId || currentUser?.organization_id;
+      if (!customerSearch.trim() || !targetOrgId) {
         setCustomerResults([]);
         return;
       }
       const { data } = await supabase
         .from('customers')
         .select('id, name, phone, pricing_tier')
-        .eq('organization_id', currentUser?.organization_id)
+        .eq('organization_id', targetOrgId)
         .or(`name.ilike.%${customerSearch}%,phone.ilike.%${customerSearch}%`)
         .limit(5);
       setCustomerResults(data || []);
     };
     const timer = setTimeout(searchCustomers, 300);
     return () => clearTimeout(timer);
-  }, [customerSearch, currentUser]);
+  }, [customerSearch, effectiveOrgId, currentUser]);
 
   // 🏷️ ربط فئة التسعير آلياً بالعميل المختار في نقطة البيع (POS)
   useEffect(() => {
@@ -614,10 +650,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
   const [isSyncingProducts, setIsSyncingProducts] = useState(false);
   const handleSyncProducts = async () => {
-    if (!currentUser) return;
+    const targetOrgId = effectiveOrgId || currentUser?.organization_id;
+    if (!currentUser || !targetOrgId) return;
     setIsSyncingProducts(true);
     try {
-      await offlineService.syncProductsLocally(currentUser.organization_id, true);
+      await offlineService.syncProductsLocally(targetOrgId, true);
       await loadCatalogProducts();
       showToast('تم تحديث قائمة المنتجات والباركود بنجاح 🔄', 'success');
       playBeep();
@@ -690,6 +727,38 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     if (!activeShift) return;
 
     const handleShortcuts = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (touchNumpadState.isOpen) {
+          e.preventDefault();
+          setTouchNumpadState(prev => ({ ...prev, isOpen: false }));
+          return;
+        }
+        if (touchKeyboardState.isOpen) {
+          e.preventDefault();
+          setTouchKeyboardState(prev => ({ ...prev, isOpen: false }));
+          return;
+        }
+        if (isHeldModalOpen) {
+          e.preventDefault();
+          setIsHeldModalOpen(false);
+          return;
+        }
+        if (!isAnyModalActive) {
+          e.preventDefault();
+          setSearchQuery('');
+          barcodeInputRef.current?.focus();
+        }
+        return;
+      }
+
+      if (isAnyModalActive) return;
+
+      // F3: Open Returns Modal (Supervisor gated)
+      if (e.key === 'F3') {
+        e.preventDefault();
+        handleOpenReturnModalWithSupervisorCheck();
+        return;
+      }
       // F8: Pay
       if (e.key === 'F8') {
         e.preventDefault();
@@ -726,8 +795,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             title: 'إفراغ السلة',
             message: 'هل أنت متأكد من رغبتك في إفراغ سلة التسوق؟',
             onConfirm: () => {
-              setCart([]);
-              setAmountPaid(0);
+              clearCartSessionState();
               setConfirmModalState(prev => ({ ...prev, isOpen: false }));
             }
           });
@@ -750,17 +818,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         searchInput?.focus();
         searchInput?.select();
       }
-      // Escape: Return focus to Barcode and clear search
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setSearchQuery('');
-        barcodeInputRef.current?.focus();
-      }
     };
 
     window.addEventListener('keydown', handleShortcuts);
     return () => window.removeEventListener('keydown', handleShortcuts);
-  }, [activeShift, cart, amountPaid, total, isPrinting]);
+  }, [activeShift, cart, amountPaid, total, isPrinting, isAnyModalActive, touchNumpadState.isOpen, touchKeyboardState.isOpen, isHeldModalOpen]);
 
   const fetchTerminalsAndCheckShifts = async () => {
     if (!currentUser) return;
@@ -1203,9 +1265,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     playBeep();
 
     try {
+      const targetOrgId = effectiveOrgId || currentUser?.organization_id;
       const { matchedProduct, matchedUomInfo, weight, multiplier, cleanCode, parsedGS1, rejectedReason } = await resolveScannedBarcode(
         rawCode,
-        currentUser?.organization_id
+        targetOrgId,
+        menuCategories
       );
 
       if (rejectedReason === 'NOT_SELLABLE') {
@@ -1214,17 +1278,34 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       }
 
       if (matchedProduct) {
-        addToCart(
-          matchedProduct,
-          weight,
-          multiplier,
-          matchedUomInfo?.uom_name,
-          matchedUomInfo?.customPrice,
-          matchedUomInfo?.uom_id
-        );
-        if (parsedGS1?.isGS1 && (parsedGS1.batchNumber || parsedGS1.expiryDate)) {
-          showToast(`تم مسح باركود دوائي (GS1): تشغيلة ${parsedGS1.batchNumber || '-'} | صلاحية ${parsedGS1.expiryDate || '-'}`, 'info');
+        const proceedAdd = () => {
+          addToCart(
+            matchedProduct,
+            weight,
+            multiplier,
+            matchedUomInfo?.uom_name,
+            matchedUomInfo?.customPrice,
+            matchedUomInfo?.uom_id,
+            { skipAgeConfirm: true }
+          );
+          if (parsedGS1?.isGS1 && (parsedGS1.batchNumber || parsedGS1.expiryDate)) {
+            showToast(`تم مسح باركود دوائي (GS1): تشغيلة ${parsedGS1.batchNumber || '-'} | صلاحية ${parsedGS1.expiryDate || '-'}`, 'info');
+          }
+        };
+
+        if ((matchedProduct as any).age_restricted) {
+          setConfirmModalState({
+            isOpen: true,
+            title: 'تنبيه تقييد العمر (+18)',
+            message: `الصنف (${matchedProduct.name}) مقيد بالعمر (+18). هل تأكدت من أن عمر العميل 18 سنة فأكبر؟`,
+            onConfirm: () => {
+              setConfirmModalState(prev => ({ ...prev, isOpen: false }));
+              proceedAdd();
+            }
+          });
+          return;
         }
+        proceedAdd();
       } else {
         showToast(`لم يتم العثور على صنف بالرمز: ${cleanCode || rawCode}`, 'error');
       }
@@ -1239,26 +1320,43 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     await processBarcodeCode(barcodeInput);
   };
 
-  // Handle selecting a product from Pastry Touch Catalog
+  // Handle selecting a product from Pastry Touch Catalog or Search Dropdown
   const handleCatalogProductSelect = (product: CachedProduct) => {
-    if (isWeightProduct(product)) {
-      const initialWeight = scaleReading.connected && scaleReading.weight > 0
-        ? scaleReading.weight.toFixed(3)
-        : '';
-      setTouchNumpadState({
+    const proceedSelect = () => {
+      if (isWeightProduct(product)) {
+        const initialWeight = scaleReading.connected && scaleReading.weight > 0
+          ? scaleReading.weight.toFixed(3)
+          : '';
+        setTouchNumpadState({
+          isOpen: true,
+          mode: 'weight_add',
+          title: `تحديد وزن: ${product.name}`,
+          subtitle: `${getItemEffectivePrice(product).toFixed(2)} ${currencySymbol} / كجم`,
+          initialValue: initialWeight,
+          allowDecimal: true,
+          unitLabel: 'كجم',
+          targetProduct: product,
+        });
+        return;
+      }
+      playBeep();
+      addToCart(product, undefined, 1, undefined, undefined, undefined, { skipAgeConfirm: true });
+    };
+
+    if ((product as any).age_restricted) {
+      setConfirmModalState({
         isOpen: true,
-        mode: 'weight_add',
-        title: `تحديد وزن: ${product.name}`,
-        subtitle: `${getItemEffectivePrice(product).toFixed(2)} ${currencySymbol} / كجم`,
-        initialValue: initialWeight,
-        allowDecimal: true,
-        unitLabel: 'كجم',
-        targetProduct: product,
+        title: 'تنبيه تقييد العمر (+18)',
+        message: `الصنف (${product.name}) مقيد بالعمر (+18). هل تأكدت من أن عمر العميل 18 سنة فأكبر؟`,
+        onConfirm: () => {
+          setConfirmModalState(prev => ({ ...prev, isOpen: false }));
+          proceedSelect();
+        }
       });
       return;
     }
-    playBeep();
-    addToCart(product);
+
+    proceedSelect();
   };
 
   // Search Products locally (excluding raw materials and packaging)
@@ -1269,8 +1367,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         return;
       }
       const q = searchQuery.toLowerCase();
-      const allCached = await db.products.toArray();
-      const results = (allCached || [])
+      const sourceList = catalogProducts.length > 0 ? catalogProducts : await db.products.toArray();
+      const results = (sourceList || [])
         .filter(p =>
           isPosSellableProduct(p, menuCategories) && (
             p.name.toLowerCase().includes(q) ||
@@ -1284,7 +1382,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       setSearchResults(results);
     };
     runSearch();
-  }, [searchQuery, menuCategories]);
+  }, [searchQuery, menuCategories, catalogProducts]);
 
   // 🖨️ طباعة الفاتورة مباشرة (طباعة صامتة في تطبيق سطح المكتب Electron أو طباعة المتصفح كبديل)
   const triggerReceiptPrint = useCallback(async () => {
@@ -1394,7 +1492,13 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       actionTitle: `إلغاء صنف: ${item.product.name}`,
       actionDescription: "حذف صنف مسجل في الفاتورة يتطلب تصريح المشرف (Void Line)",
       onSuccess: () => {
-        setCart(prev => prev.filter(i => i.product.id !== item.product.id));
+        setCart(prev =>
+          prev.filter(i =>
+            item.lineId
+              ? i.lineId !== item.lineId
+              : !(i.product.id === item.product.id && i.uomId === item.uomId)
+          )
+        );
         setSupervisorModalState(prev => ({ ...prev, isOpen: false }));
         showToast(`تم حذف الصنف (${item.product.name}) بتصريح المشرف`, "info");
       }
@@ -1402,9 +1506,15 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   };
 
   const cashierDisplayName = currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير';
+  const activeWarehouseId =
+    selectedTerminal?.warehouse_id ||
+    settings?.defaultWarehouseId ||
+    settings?.default_warehouse_id ||
+    (warehouses && warehouses[0]?.id) ||
+    null;
 
   return (
-    <div className="min-h-screen print:min-h-0 bg-slate-900 print:bg-white text-slate-100 flex flex-col font-sans select-none" dir="rtl">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden print:min-h-0 print:h-auto print:overflow-visible bg-slate-900 print:bg-white text-slate-100 flex flex-col font-sans select-none" dir="rtl">
       
       <RetailPosHeader
         scaleReading={scaleReading}
@@ -1442,7 +1552,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         />
       ) : (
         /* 🛒 Main Cashier Interface */
-        <div className="flex-1 flex overflow-hidden print:hidden">
+        <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden print:hidden">
           
           {/* Left Column (Scanned Items & Cart) */}
           <RetailPosCartTable
@@ -1454,15 +1564,24 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             setSearchQuery={setSearchQuery}
             searchResults={searchResults}
             addToCart={addToCart}
+            onSelectSearchResult={handleCatalogProductSelect}
             pricingTier={pricingTier}
             setPricingTier={setPricingTier}
             cart={cart}
             currencySymbol={currencySymbol}
             updateQuantity={updateQuantity}
             onVoidItem={handleVoidCartItem}
+            onSplitCartLine={(lineId) => {
+              const splitId = splitCartLine(lineId);
+              if (splitId) {
+                showToast('تم فصل قطعة واحدة لكتابة ملاحظة خاصة بها', 'info');
+              }
+            }}
             appliedPromotions={appliedPromotions}
             subtotal={subtotal}
             totalPromoDiscount={totalPromoDiscount}
+            totalDiscount={totalDiscount}
+            couponDiscount={couponDiscount}
             isTaxEnabled={isTaxEnabled}
             vatRate={vatRate}
             tax={tax}
@@ -1474,6 +1593,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                 searchQuery={searchQuery}
                 currencySymbol={currencySymbol}
                 pricingTier={pricingTier}
+                warehouseId={activeWarehouseId}
                 onSelectProduct={handleCatalogProductSelect}
               />
             ) : undefined}
@@ -1547,8 +1667,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                   title: 'إفراغ السلة',
                   message: 'هل أنت متأكد من رغبتك في إفراغ سلة التسوق؟',
                   onConfirm: () => {
-                    setCart([]);
-                    setAmountPaid(0);
+                    clearCartSessionState();
                     setConfirmModalState(prev => ({ ...prev, isOpen: false }));
                   }
                 });
@@ -1664,15 +1783,15 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         onSuccess={supervisorModalState.onSuccess}
         actionTitle={supervisorModalState.actionTitle}
         actionDescription={supervisorModalState.actionDescription}
-        showPrintButton={['admin', 'manager', 'owner', 'super_admin', 'pos_supervisor', 'retail_supervisor'].includes(currentUser?.role || '')}
-        orgName={organization?.name || 'TriPro Hypermarket'}
+        showPrintButton={['admin', 'manager', 'owner', 'super_admin', 'pos_supervisor', 'retail_supervisor', 'bakery_branch_supervisor'].includes(currentUser?.role || '')}
+        orgName={organization?.name || (isBakeryContext ? 'TriPro Bakery' : 'TriPro Hypermarket')}
       />
 
       {/* 💵 Cash Drop Modal */}
       <CashDropModal
         isOpen={isCashDropOpen}
         onClose={() => setIsCashDropOpen(false)}
-        organizationId={currentSelectedOrgId || currentUser?.organization_id}
+        organizationId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id}
         onConfirm={async (amt, reason, receiver, payoutType, expenseAccountId, targetAccountId, depositDetails) => {
           const isDeposit = payoutType === 'ADVANCE_DEPOSIT_IN';
           const isRefund = payoutType === 'REFUND_DEPOSIT_OUT';
@@ -1822,6 +1941,20 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         subtitle={touchNumpadState.subtitle}
         initialValue={touchNumpadState.initialValue}
         allowDecimal={touchNumpadState.allowDecimal}
+        maxDecimalPlaces={
+          touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit'
+            ? 3
+            : touchNumpadState.mode === 'cash_paid'
+            ? 2
+            : 0
+        }
+        minValue={
+          touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit'
+            ? 0.001
+            : touchNumpadState.mode === 'qty_edit'
+            ? 1
+            : 0
+        }
         unitLabel={touchNumpadState.unitLabel}
         presets={touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' ? PASTRY_WEIGHT_PRESETS : undefined}
         liveScaleReading={touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' ? scaleReading : undefined}
@@ -1837,11 +1970,21 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             setAmountPaid(num);
           } else if (touchNumpadState.mode === 'weight_add' && touchNumpadState.targetProduct && !isNaN(num) && num > 0) {
             playBeep();
-            addToCart(touchNumpadState.targetProduct, num, 1, 'كجم');
+            addToCart(touchNumpadState.targetProduct, num, 1, 'كجم', undefined, undefined, { skipAgeConfirm: true });
           } else if (touchNumpadState.mode === 'weight_edit' && touchNumpadState.targetCartItem && !isNaN(num) && num > 0) {
-            setItemWeight(touchNumpadState.targetCartItem.product.id, num, touchNumpadState.targetCartItem.uomId);
+            setItemWeight(
+              touchNumpadState.targetCartItem.product.id,
+              num,
+              touchNumpadState.targetCartItem.uomId,
+              touchNumpadState.targetCartItem.lineId
+            );
           } else if (touchNumpadState.mode === 'qty_edit' && touchNumpadState.targetCartItem && !isNaN(num) && num >= 1) {
-            setItemQuantity(touchNumpadState.targetCartItem.product.id, num, touchNumpadState.targetCartItem.uomId);
+            setItemQuantity(
+              touchNumpadState.targetCartItem.product.id,
+              num,
+              touchNumpadState.targetCartItem.uomId,
+              touchNumpadState.targetCartItem.lineId
+            );
           }
           setTouchNumpadState(prev => ({ ...prev, isOpen: false }));
         }}
@@ -1863,7 +2006,12 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           } else if (touchKeyboardState.mode === 'coupon') {
             setCouponInput(val.toUpperCase());
           } else if (touchKeyboardState.mode === 'item_note' && touchKeyboardState.targetCartItem) {
-            updateItemNote(touchKeyboardState.targetCartItem.product.id, val, touchKeyboardState.targetCartItem.uomId);
+            updateItemNote(
+              touchKeyboardState.targetCartItem.product.id,
+              val,
+              touchKeyboardState.targetCartItem.uomId,
+              touchKeyboardState.targetCartItem.lineId
+            );
           }
           setTouchKeyboardState(prev => ({ ...prev, isOpen: false }));
         }}

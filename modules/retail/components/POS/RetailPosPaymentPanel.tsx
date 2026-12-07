@@ -67,7 +67,7 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
   onOpenTouchCashPad
 }) => {
   return (
-    <div className="w-[40%] bg-slate-950/60 p-6 flex flex-col justify-between gap-4 overflow-y-auto">
+    <div className="w-full lg:w-[40%] bg-slate-950/60 p-4 lg:p-6 flex flex-col justify-between gap-4 overflow-y-auto shrink-0">
       {/* Customer Loyalty Search */}
       <div className="space-y-4">
         <h3 className="font-black text-sm text-slate-400 flex items-center gap-1.5">

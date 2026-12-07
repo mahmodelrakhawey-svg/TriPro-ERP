@@ -1,8 +1,10 @@
 import { logger } from '../../../../utils/logger';
 import React, { useState, useEffect } from 'react';
-import { RotateCcw, Search, Barcode, CheckCircle, AlertCircle, X, Printer, PackageMinus, Clock, Loader2 } from 'lucide-react';
+import { RotateCcw, Search, Barcode, CheckCircle, AlertCircle, X, Printer, PackageMinus, Clock, Loader2, Calculator, Keyboard } from 'lucide-react';
 import { supabase } from '../../../../supabaseClient';
 import { useToast } from '../../../../context/ToastContext';
+import { isWeightProduct, getDisplayUnitLabel } from '../../utils/posProductFilter';
+import { TouchNumpadModal, TouchKeyboardModal } from './TouchInputModals';
 
 interface PosReturnModalProps {
   isOpen: boolean;
@@ -24,6 +26,8 @@ interface ReturnItem {
   return_qty: number;
   unit_price: number;
   total_price: number;
+  is_weight?: boolean;
+  unit_label?: string;
 }
 
 export default function PosReturnModal({
@@ -46,6 +50,8 @@ export default function PosReturnModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [recentOrders, setRecentOrders] = useState<any[]>([]);
   const [isLoadingRecent, setIsLoadingRecent] = useState(false);
+  const [activeQtyIdx, setActiveQtyIdx] = useState<number | null>(null);
+  const [touchKeyboardTarget, setTouchKeyboardTarget] = useState<'invoiceQuery' | 'returnReason' | null>(null);
 
   // Helper: check if string is a valid standard UUID
   const isUUID = (str: string) =>
@@ -98,16 +104,29 @@ export default function PosReturnModal({
 
   const setupOrderForReturn = (order: Record<string, any>) => {
     setOriginalInvoice(order);
-    const items: ReturnItem[] = (order.order_items || []).map((it: Record<string, any>) => ({
-      product_id: it.product_id,
-      name: it.products?.name || 'صنف',
-      sku: it.products?.sku || '',
-      barcode: it.products?.barcode || '',
-      sold_qty: Number(it.quantity || 1),
-      return_qty: 0,
-      unit_price: Number(it.unit_price || 0),
-      total_price: 0
-    }));
+    const items: ReturnItem[] = (order.order_items || []).map((it: Record<string, any>) => {
+      const soldQty = Number(it.quantity || 1);
+      const weightFlag = Boolean(
+        (it.products && isWeightProduct(it.products)) || !Number.isInteger(soldQty)
+      );
+      const unitLabel = it.products
+        ? getDisplayUnitLabel(it.products)
+        : weightFlag
+        ? 'كجم'
+        : 'قطعة';
+      return {
+        product_id: it.product_id,
+        name: it.products?.name || 'صنف',
+        sku: it.products?.sku || '',
+        barcode: it.products?.barcode || '',
+        sold_qty: soldQty,
+        return_qty: 0,
+        unit_price: Number(it.unit_price || 0),
+        total_price: 0,
+        is_weight: weightFlag,
+        unit_label: weightFlag ? 'كجم' : unitLabel
+      };
+    });
     setItemsToReturn(items);
   };
 
@@ -127,7 +146,7 @@ export default function PosReturnModal({
       // A. Exact match by order_number
       const { data: exactOrder } = await supabase
         .from('orders')
-        .select('*, order_items(*, products(name, sku, barcode, sales_price))')
+        .select('*, order_items(*, products(name, sku, barcode, sales_price, is_scale_item, unit, uom))')
         .eq('organization_id', orgId)
         .eq('order_number', q)
         .maybeSingle();
@@ -144,7 +163,7 @@ export default function PosReturnModal({
       if (!foundOrder && isUUID(q)) {
         const { data: uuidOrder } = await supabase
           .from('orders')
-          .select('*, order_items(*, products(name, sku, barcode, sales_price))')
+          .select('*, order_items(*, products(name, sku, barcode, sales_price, is_scale_item, unit, uom))')
           .eq('organization_id', orgId)
           .eq('id', q)
           .maybeSingle();
@@ -163,7 +182,7 @@ export default function PosReturnModal({
         const cleanNum = q.replace(/[^a-zA-Z0-9]/g, '');
         const { data: fuzzyOrders } = await supabase
           .from('orders')
-          .select('*, order_items(*, products(name, sku, barcode, sales_price))')
+          .select('*, order_items(*, products(name, sku, barcode, sales_price, is_scale_item, unit, uom))')
           .eq('organization_id', orgId)
           .or(`order_number.ilike.%${q}%,order_number.ilike.%${cleanNum}%,notes.ilike.%${q}%`)
           .order('created_at', { ascending: false })
@@ -182,7 +201,7 @@ export default function PosReturnModal({
       if (!foundOrder) {
         const { data: exactInv } = await supabase
           .from('invoices')
-          .select('*, invoice_items(*, products(name, sku, barcode))')
+          .select('*, invoice_items(*, products(name, sku, barcode, is_scale_item, unit, uom))')
           .eq('organization_id', orgId)
           .eq('invoice_number', q)
           .maybeSingle();
@@ -205,7 +224,7 @@ export default function PosReturnModal({
         } else if (isUUID(q)) {
           const { data: uuidInv } = await supabase
             .from('invoices')
-            .select('*, invoice_items(*, products(name, sku, barcode))')
+            .select('*, invoice_items(*, products(name, sku, barcode, is_scale_item, unit, uom))')
             .eq('organization_id', orgId)
             .eq('id', q)
             .maybeSingle();
@@ -229,7 +248,7 @@ export default function PosReturnModal({
         } else {
           const { data: fuzzyInvs } = await supabase
             .from('invoices')
-            .select('*, invoice_items(*, products(name, sku, barcode))')
+            .select('*, invoice_items(*, products(name, sku, barcode, is_scale_item, unit, uom))')
             .eq('organization_id', orgId)
             .ilike('invoice_number', `%${q}%`)
             .order('created_at', { ascending: false })
@@ -271,12 +290,18 @@ export default function PosReturnModal({
   const handleQtyChange = (index: number, qty: number) => {
     setItemsToReturn(prev => {
       const copy = [...prev];
-      const maxQty = copy[index].sold_qty;
-      const validQty = Math.max(0, Math.min(maxQty, qty));
+      const item = copy[index];
+      if (!item) return prev;
+      const maxQty = item.sold_qty;
+      const safeNum = Number.isFinite(qty) ? qty : 0;
+      const clamped = Math.max(0, Math.min(maxQty, safeNum));
+      const validQty = item.is_weight
+        ? Number(clamped.toFixed(3))
+        : Math.round(clamped);
       copy[index] = {
-        ...copy[index],
+        ...item,
         return_qty: validQty,
-        total_price: validQty * copy[index].unit_price
+        total_price: Number((validQty * item.unit_price).toFixed(2))
       };
       return copy;
     });
@@ -473,6 +498,15 @@ export default function PosReturnModal({
               />
             </div>
             <button
+              type="button"
+              onClick={() => setTouchKeyboardTarget('invoiceQuery')}
+              className="px-3 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 flex items-center gap-1 text-xs font-bold shrink-0"
+              title="كتابة رقم الفاتورة بكيبورد التاتش"
+            >
+              <Keyboard size={16} />
+              <span>تاتش</span>
+            </button>
+            <button
               type="submit"
               disabled={isLoading}
               className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-bold text-sm flex items-center gap-1.5 transition-all shadow-sm disabled:opacity-50"
@@ -576,48 +610,62 @@ export default function PosReturnModal({
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-2">الأصناف المباعة والكميات المراد إرجاعها:</label>
                 <div className="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">
-                  {itemsToReturn.map((item, idx) => (
-                    <div key={idx} className="p-3 bg-white hover:bg-slate-50 flex items-center justify-between gap-4">
-                      <div className="flex-1">
-                        <div className="font-bold text-slate-800 text-sm">{item.name}</div>
-                        <div className="text-xs text-slate-500 font-mono">
-                          سعر البيع: {item.unit_price.toFixed(2)} ج.م | المباع: {item.sold_qty}
+                  {itemsToReturn.map((item, idx) => {
+                    const stepDelta = item.is_weight ? 0.25 : 1;
+                    return (
+                      <div key={idx} className="p-3 bg-white hover:bg-slate-50 flex items-center justify-between gap-4">
+                        <div className="flex-1">
+                          <div className="font-bold text-slate-800 text-sm">{item.name}</div>
+                          <div className="text-xs text-slate-500 font-mono">
+                            سعر البيع: {item.unit_price.toFixed(2)} ج.م | المباع:{' '}
+                            {item.is_weight ? Number(item.sold_qty).toFixed(3) : item.sold_qty}{' '}
+                            {item.unit_label || ''}
+                          </div>
                         </div>
-                      </div>
 
-                      {/* Return Qty control */}
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-slate-600">المرتجع:</span>
-                        <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white">
+                        {/* Return Qty control */}
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-slate-600">المرتجع:</span>
+                          <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white">
+                            <button
+                              type="button"
+                              onClick={() => handleQtyChange(idx, item.return_qty - stepDelta)}
+                              className="px-2.5 py-1 text-slate-600 hover:bg-slate-100 font-bold"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              step={item.is_weight ? '0.001' : '1'}
+                              min="0"
+                              max={item.sold_qty}
+                              value={item.return_qty}
+                              onChange={e => handleQtyChange(idx, parseFloat(e.target.value) || 0)}
+                              className="w-16 text-center font-bold text-sm py-1 border-x border-slate-200 outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleQtyChange(idx, item.return_qty + stepDelta)}
+                              className="px-2.5 py-1 text-slate-600 hover:bg-slate-100 font-bold"
+                            >
+                              +
+                            </button>
+                          </div>
                           <button
                             type="button"
-                            onClick={() => handleQtyChange(idx, item.return_qty - 1)}
-                            className="px-2.5 py-1 text-slate-600 hover:bg-slate-100 font-bold"
+                            onClick={() => setActiveQtyIdx(idx)}
+                            className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 shrink-0"
+                            title={item.is_weight ? 'تحديد وزن المرتجع باللمس' : 'تحديد كمية المرتجع باللمس'}
                           >
-                            -
+                            <Calculator size={15} />
                           </button>
-                          <input
-                            type="number"
-                            min="0"
-                            max={item.sold_qty}
-                            value={item.return_qty}
-                            onChange={e => handleQtyChange(idx, parseInt(e.target.value) || 0)}
-                            className="w-12 text-center font-bold text-sm py-1 border-x border-slate-200 outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleQtyChange(idx, item.return_qty + 1)}
-                            className="px-2.5 py-1 text-slate-600 hover:bg-slate-100 font-bold"
-                          >
-                            +
-                          </button>
+                          <span className="w-20 text-left font-bold text-blue-700 text-sm">
+                            {item.total_price.toFixed(2)} ج.م
+                          </span>
                         </div>
-                        <span className="w-20 text-left font-bold text-blue-700 text-sm">
-                          {item.total_price.toFixed(2)} ج.م
-                        </span>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -655,13 +703,23 @@ export default function PosReturnModal({
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">سبب الإرجاع</label>
-                  <input
-                    type="text"
-                    value={returnReason}
-                    onChange={e => setReturnReason(e.target.value)}
-                    placeholder="مثال: إرجاع بمعرفة العميل، صنف به عيب، إلخ..."
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-blue-500"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={returnReason}
+                      onChange={e => setReturnReason(e.target.value)}
+                      placeholder="مثال: إرجاع بمعرفة العميل، صنف به عيب، إلخ..."
+                      className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setTouchKeyboardTarget('returnReason')}
+                      className="px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 shrink-0"
+                      title="كتابة سبب الإرجاع بكيبورد التاتش"
+                    >
+                      <Keyboard size={16} />
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -701,6 +759,65 @@ export default function PosReturnModal({
           )}
         </div>
       </div>
+
+      {activeQtyIdx !== null && itemsToReturn[activeQtyIdx] && (
+        <TouchNumpadModal
+          isOpen
+          title={itemsToReturn[activeQtyIdx].is_weight ? 'تحديد الوزن المرتجع' : 'تحديد الكمية المرتجعة'}
+          subtitle={`${itemsToReturn[activeQtyIdx].name} — الحد الأقصى: ${itemsToReturn[activeQtyIdx].sold_qty}`}
+          initialValue={
+            itemsToReturn[activeQtyIdx].return_qty > 0
+              ? String(itemsToReturn[activeQtyIdx].return_qty)
+              : ''
+          }
+          allowDecimal={Boolean(itemsToReturn[activeQtyIdx].is_weight)}
+          maxDecimalPlaces={itemsToReturn[activeQtyIdx].is_weight ? 3 : 0}
+          minValue={0}
+          maxValue={itemsToReturn[activeQtyIdx].sold_qty}
+          unitLabel={itemsToReturn[activeQtyIdx].unit_label || 'قطعة'}
+          presets={[
+            {
+              label: `إرجاع الكل (${itemsToReturn[activeQtyIdx].sold_qty})`,
+              value: String(itemsToReturn[activeQtyIdx].sold_qty)
+            },
+            { label: '0 (إلغاء المرتجع)', value: '0' }
+          ]}
+          onClose={() => setActiveQtyIdx(null)}
+          onConfirm={(val) => {
+            const parsed = Number(val);
+            if (Number.isFinite(parsed) && activeQtyIdx !== null) {
+              handleQtyChange(activeQtyIdx, parsed);
+            }
+            setActiveQtyIdx(null);
+          }}
+        />
+      )}
+
+      <TouchKeyboardModal
+        isOpen={touchKeyboardTarget !== null}
+        title={touchKeyboardTarget === 'invoiceQuery' ? 'البحث عن رقم الفاتورة' : 'سبب الإرجاع'}
+        placeholder={touchKeyboardTarget === 'invoiceQuery' ? 'رقم الفاتورة...' : 'سبب الإرجاع...'}
+        initialValue={touchKeyboardTarget === 'invoiceQuery' ? invoiceQuery : returnReason}
+        initialLang={touchKeyboardTarget === 'invoiceQuery' ? 'en' : 'ar'}
+        quickPresets={
+          touchKeyboardTarget === 'returnReason'
+            ? ['إرجاع بمعرفة العميل', 'تبديل صنف', 'خطأ في الوزن', 'طلب غير مطابق']
+            : ['ORD-']
+        }
+        onClose={() => setTouchKeyboardTarget(null)}
+        onConfirm={(val) => {
+          if (touchKeyboardTarget === 'invoiceQuery') {
+            setInvoiceQuery(val);
+            setTouchKeyboardTarget(null);
+            if (val.trim()) {
+              handleSearchInvoice(undefined, val.trim());
+            }
+          } else {
+            setReturnReason(val || 'إرجاع بمعرفة العميل');
+            setTouchKeyboardTarget(null);
+          }
+        }}
+      />
     </div>
   );
 }

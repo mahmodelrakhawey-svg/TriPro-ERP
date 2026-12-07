@@ -63,8 +63,9 @@ const COMMAND_LIST: PaletteCommand[] = [
   { id: 'stock-adjustment', title: 'التسويات المخزنية والهالك', path: '/stock-adjustment', category: 'المستودعات والمخزون', keywords: ['تسوية', 'هالك', 'تسوية بضاعة'], icon: Package },
 
   // 🛍️ نقاط البيع والمطاعم
-  { id: 'pos', title: 'شاشة كاشير نقاط البيع (POS)', path: '/pos', category: 'نقاط البيع والمطاعم', keywords: ['كاشير', 'pos', 'نقطة بيع', 'تجزئة'], icon: ShoppingBag, badge: 'Touch' },
-  { id: 'restaurant-pos', title: 'نقاط بيع المطاعم والصالة', path: '/restaurant/pos', category: 'نقاط البيع والمطاعم', keywords: ['مطعم', 'طاولات', 'وجبات', 'ويتر'], icon: UtensilsCrossed },
+  { id: 'bakery-pos', title: 'كاشير الحلواني والمخبوزات (تاتش)', path: '/bakery-pos', category: 'نقاط البيع والمطاعم', keywords: ['حلواني', 'حلويات', 'مخبوزات', 'تورتة', 'كاشير', 'bakery', 'pastry'], icon: ShoppingBag, badge: 'Touch' },
+  { id: 'retail-pos', title: 'نقطة البيع والكاشير التجزئة', path: '/retail-pos', category: 'نقاط البيع والمطاعم', keywords: ['كاشير', 'تجزئة', 'باركود', 'retail', 'pos'], icon: ShoppingBag, badge: 'POS' },
+  { id: 'pos', title: 'نقاط بيع المطاعم والصالة', path: '/pos', category: 'نقاط البيع والمطاعم', keywords: ['مطعم', 'طاولات', 'وجبات', 'ويتر', 'restaurant', 'pos'], icon: UtensilsCrossed },
   { id: 'kds', title: 'شاشة المطبخ وإعداد الطلبات (KDS)', path: '/kds', category: 'نقاط البيع والمطاعم', keywords: ['شاشة مطبخ', 'kds', 'شيف'], icon: UtensilsCrossed },
 
   // 🏥 الرعاية الصحية والمستشفيات (HIMS)

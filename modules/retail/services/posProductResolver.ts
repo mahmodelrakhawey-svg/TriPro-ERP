@@ -6,7 +6,7 @@ import { db } from '../../../services/offlineService';
 import type { CachedProduct } from '../../../services/offlineService';
 import { supabase } from '../../../supabaseClient';
 import { parseGS1Barcode, type ParsedGS1Data } from '../../../utils/gs1BarcodeParser';
-import { isPosSellableProduct } from '../utils/posProductFilter';
+import { isPosSellableProduct, type PosCategoryLike } from '../utils/posProductFilter';
 
 export { parseGS1Barcode, type ParsedGS1Data };
 
@@ -74,7 +74,8 @@ export function parseBarcodeMultiplier(rawCode: string): { code: string; multipl
  */
 export async function resolveScannedBarcode(
   rawCode: string,
-  organizationId?: string
+  organizationId?: string,
+  categories?: PosCategoryLike[]
 ): Promise<ResolvedScannedProduct> {
   const { code, multiplier } = parseBarcodeMultiplier(rawCode);
   if (!code) {
@@ -108,6 +109,7 @@ export async function resolveScannedBarcode(
         .select('*')
         .eq('organization_id', organizationId)
         .eq('is_active', true)
+        .is('deleted_at', null)
         .or(`plu_number.eq.${numericPlu},barcode.eq.${productCode},sku.eq.${productCode},sku.eq.${numericPlu},barcode2.eq.${productCode}`);
       if (onlineList && onlineList.length > 0) {
         matchedProduct = onlineList[0] as any;
@@ -179,6 +181,7 @@ export async function resolveScannedBarcode(
         .select('*')
         .eq('organization_id', organizationId)
         .eq('is_active', true)
+        .is('deleted_at', null)
         .or(orConditions);
 
       if (onlineList && onlineList.length > 0) {
@@ -191,6 +194,7 @@ export async function resolveScannedBarcode(
           .select('*')
           .eq('organization_id', organizationId)
           .eq('is_active', true)
+          .is('deleted_at', null)
           .not('unit_barcodes', 'is', null);
 
         if (allOnline && allOnline.length > 0) {
@@ -219,7 +223,7 @@ export async function resolveScannedBarcode(
 
   const parsed = parseGS1Barcode(code);
 
-  if (matchedProduct && !isPosSellableProduct(matchedProduct)) {
+  if (matchedProduct && !isPosSellableProduct(matchedProduct, categories)) {
     return {
       matchedProduct: undefined,
       matchedUomInfo: undefined,

@@ -7,6 +7,10 @@ export interface TouchNumpadModalProps {
   subtitle?: string;
   initialValue?: string;
   allowDecimal?: boolean;
+  maxDecimalPlaces?: number;
+  minValue?: number;
+  maxValue?: number;
+  allowEmpty?: boolean;
   unitLabel?: string;
   presets?: Array<{ label: string; value: string }>;
   liveScaleReading?: { connected: boolean; weight: number };
@@ -23,6 +27,10 @@ export const TouchNumpadModal: React.FC<TouchNumpadModalProps> = ({
   subtitle,
   initialValue = '',
   allowDecimal = true,
+  maxDecimalPlaces,
+  minValue,
+  maxValue,
+  allowEmpty = false,
   unitLabel,
   presets,
   liveScaleReading,
@@ -30,31 +38,66 @@ export const TouchNumpadModal: React.FC<TouchNumpadModalProps> = ({
   onConfirm,
 }) => {
   const [value, setValue] = useState(initialValue);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setValue(initialValue);
+      setValidationError(null);
     }
   }, [isOpen, initialValue]);
 
   if (!isOpen) return null;
 
   const handleDigit = (char: string) => {
+    setValidationError(null);
     if (char === '.' && (!allowDecimal || value.includes('.'))) return;
-    if (value === '0' && char !== '.') {
+    if (maxDecimalPlaces !== undefined && value.includes('.')) {
+      const decimals = value.split('.')[1] || '';
+      if (decimals.length >= maxDecimalPlaces) return;
+    }
+    if (value === '0' && char !== '.' && char !== '00') {
       setValue(char);
+      return;
+    }
+    if (value === '' && char === '.') {
+      setValue('0.');
       return;
     }
     setValue(prev => `${prev}${char}`);
   };
 
   const handleBackspace = () => {
+    setValidationError(null);
     setValue(prev => prev.slice(0, -1));
   };
 
   const handleConfirm = () => {
-    if (!value.trim()) return;
-    onConfirm(value.trim());
+    const trimmed = value.trim();
+    if (!trimmed) {
+      if (allowEmpty) {
+        onConfirm('');
+        return;
+      }
+      setValidationError('يرجى إدخال قيمة صحيحة قبل التأكيد');
+      return;
+    }
+
+    const numericValue = Number(trimmed);
+    if (!Number.isFinite(numericValue)) {
+      setValidationError('القيمة المدخلة غير صالحة');
+      return;
+    }
+    if (minValue !== undefined && numericValue < minValue) {
+      setValidationError(`يجب أن تكون القيمة ${minValue} على الأقل`);
+      return;
+    }
+    if (maxValue !== undefined && numericValue > maxValue) {
+      setValidationError(`الحد الأقصى المسموح به هو ${maxValue}`);
+      return;
+    }
+
+    onConfirm(trimmed);
   };
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', allowDecimal ? '.' : '00', '0'];
@@ -143,10 +186,19 @@ export const TouchNumpadModal: React.FC<TouchNumpadModalProps> = ({
             </button>
           </div>
 
+          {validationError && (
+            <div className="bg-rose-950/70 border border-rose-700/70 text-rose-200 text-xs font-bold px-3.5 py-2 rounded-xl text-center">
+              {validationError}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3 pt-1">
             <button
               type="button"
-              onClick={() => setValue('')}
+              onClick={() => {
+                setValue('');
+                setValidationError(null);
+              }}
               className="py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-black text-sm transition-all"
             >
               مسح
@@ -154,8 +206,7 @@ export const TouchNumpadModal: React.FC<TouchNumpadModalProps> = ({
             <button
               type="button"
               onClick={handleConfirm}
-              disabled={!value.trim()}
-              className="py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-black text-sm flex items-center justify-center gap-2 transition-all"
+              className="py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm flex items-center justify-center gap-2 transition-all"
             >
               <Check size={18} />
               <span>تأكيد</span>
@@ -173,6 +224,9 @@ export interface TouchKeyboardModalProps {
   placeholder?: string;
   initialValue?: string;
   quickPresets?: string[];
+  maxLength?: number;
+  maskInput?: boolean;
+  initialLang?: 'ar' | 'en';
   onClose: () => void;
   onConfirm: (value: string) => void;
 }
@@ -186,13 +240,15 @@ const ARABIC_ROWS = [
 
 const ENGLISH_ROWS = [
   ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
-  ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
-  ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
-  ['Z', 'X', 'C', 'V', 'B', 'N', 'M', '-', '.'],
+  ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+  ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
+  ['z', 'x', 'c', 'v', 'b', 'n', 'm', '_', '.'],
 ];
 
+const SYMBOL_ROW = ['-', '/', ':', '+', '(', ')', '@', '!', "'", '❤️'];
+
 /**
- * كيبورد شاشة اللمس الكامل (عربي / إنجليزي + أرقام) للفروع التي لا تحتوي على لوحة مفاتيح
+ * كيبورد شاشة اللمس الكامل (عربي / إنجليزي + أرقام ورموز) للفروع التي لا تحتوي على لوحة مفاتيح
  */
 export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
   isOpen,
@@ -200,21 +256,39 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
   placeholder = 'اكتب هنا...',
   initialValue = '',
   quickPresets,
+  maxLength,
+  maskInput = false,
+  initialLang = 'ar',
   onClose,
   onConfirm,
 }) => {
   const [value, setValue] = useState(initialValue);
-  const [lang, setLang] = useState<'ar' | 'en'>('ar');
+  const [lang, setLang] = useState<'ar' | 'en'>(initialLang);
+  const [isUpper, setIsUpper] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setValue(initialValue);
+      setLang(initialLang);
     }
-  }, [isOpen, initialValue]);
+  }, [isOpen, initialValue, initialLang]);
 
   if (!isOpen) return null;
 
-  const rows = lang === 'ar' ? ARABIC_ROWS : ENGLISH_ROWS;
+  const appendText = (chunk: string) => {
+    setValue(prev => {
+      const next = `${prev}${chunk}`;
+      return maxLength !== undefined ? next.slice(0, maxLength) : next;
+    });
+  };
+
+  const baseRows = lang === 'ar' ? ARABIC_ROWS : ENGLISH_ROWS;
+  const rows = [
+    ...baseRows.map(row =>
+      lang === 'en' && isUpper ? row.map(ch => ch.toUpperCase()) : row
+    ),
+    SYMBOL_ROW
+  ];
 
   return (
     <div
@@ -229,6 +303,19 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
             <h3 className="font-black text-base text-white">{title}</h3>
           </div>
           <div className="flex items-center gap-2">
+            {lang === 'en' && (
+              <button
+                type="button"
+                onClick={() => setIsUpper(prev => !prev)}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-black transition-all ${
+                  isUpper
+                    ? 'bg-amber-600 border-amber-500 text-white'
+                    : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {isUpper ? 'ABC كبير' : 'abc صغير'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setLang(prev => (prev === 'ar' ? 'en' : 'ar'))}
@@ -252,8 +339,9 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
           {/* Text Preview */}
           <div className="flex gap-2">
             <input
-              type="text"
+              type={maskInput ? 'password' : 'text'}
               value={value}
+              maxLength={maxLength}
               onChange={e => setValue(e.target.value)}
               placeholder={placeholder}
               className="flex-1 bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-lg font-bold text-white outline-none focus:border-amber-500"
@@ -278,7 +366,10 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
                   key={preset}
                   type="button"
                   onClick={() =>
-                    setValue(prev => (prev ? `${prev} ${preset}`.trim() : preset))
+                    setValue(prev => {
+                      const next = prev ? `${prev} ${preset}`.trim() : preset;
+                      return maxLength !== undefined ? next.slice(0, maxLength) : next;
+                    })
                   }
                   className="px-2.5 py-1 rounded-xl bg-amber-950/50 hover:bg-amber-900/70 border border-amber-700/50 text-amber-200 text-xs font-bold transition-all"
                 >
@@ -289,15 +380,15 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
           )}
 
           {/* Keys Grid */}
-          <div className="space-y-2 select-none" dir="ltr">
+          <div className="space-y-1.5 select-none" dir="ltr">
             {rows.map((row, rowIdx) => (
               <div key={rowIdx} className="flex justify-center gap-1.5">
                 {row.map(keyChar => (
                   <button
                     key={keyChar}
                     type="button"
-                    onClick={() => setValue(prev => prev + keyChar)}
-                    className="flex-1 min-w-[2.1rem] h-12 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-base border border-slate-700 transition-all"
+                    onClick={() => appendText(keyChar)}
+                    className="flex-1 min-w-[2rem] h-11 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-base border border-slate-700 transition-all"
                   >
                     {keyChar}
                   </button>
@@ -316,7 +407,7 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setValue(prev => `${prev} `)}
+                onClick={() => appendText(' ')}
                 className="flex-1 h-12 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-black text-sm"
               >
                 مسافة (Space)

@@ -89,7 +89,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
     }
   };
   return (
-    <header className="bg-slate-950/80 backdrop-blur border-b border-slate-800 px-6 py-4 flex justify-between items-center shadow-lg sticky top-0 z-40 print:hidden">
+    <header className="bg-slate-950/80 backdrop-blur border-b border-slate-800 px-4 lg:px-6 py-3 flex flex-wrap justify-between items-center gap-3 shadow-lg sticky top-0 z-40 print:hidden">
       <div className="flex items-center gap-3">
         <div className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-lg ${
           isPastryTouchMode
@@ -113,7 +113,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
       </div>
 
       {/* Network & Active Shift Indicators */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-2 lg:gap-3">
         {/* 🎂 Toggle Pastry Touch Grid vs Classic Barcode Mode */}
         {onTogglePastryTouchMode && (
           <button
@@ -190,7 +190,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             </button>
 
             {/* 🪪 Supervisor Badge Print Button */}
-            {['admin', 'manager', 'owner', 'super_admin', 'pos_supervisor', 'retail_supervisor'].includes(currentUser?.role || '') && (
+            {['admin', 'manager', 'owner', 'super_admin', 'pos_supervisor', 'retail_supervisor', 'bakery_branch_supervisor'].includes(currentUser?.role || '') && (
               <button 
                 onClick={onOpenBadgePrint}
                 className="text-xs bg-indigo-950/80 border border-indigo-900/50 hover:bg-indigo-900 text-indigo-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
@@ -266,7 +266,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             )}
 
             {/* 🏢 العودة للنظام العام للمشرفين والمدراء */}
-            {['admin', 'manager', 'owner', 'super_admin', 'accountant', 'cfo'].includes(currentUser?.role || '') && (
+            {['admin', 'manager', 'owner', 'super_admin', 'accountant', 'cfo', 'bakery_branch_supervisor', 'bakery_cost_controller', 'bakery_cfo'].includes(currentUser?.role || '') && (
               <button 
                 onClick={() => { window.location.hash = '#/dashboard'; }}
                 className="text-xs bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
