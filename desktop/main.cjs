@@ -4,7 +4,7 @@
  * ==============================================================================
  */
 
-const { app, BrowserWindow, Menu, session, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, session, shell, ipcMain, screen } = require('electron');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
@@ -185,11 +185,16 @@ async function createWindow() {
   const isPos = args.some(arg => arg.toLowerCase().includes('pos')) || 
                 exeName.includes('pos');
 
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const workArea = primaryDisplay?.workAreaSize || { width: 1366, height: 768 };
+  const initialWidth = isPos ? workArea.width : Math.min(1400, workArea.width);
+  const initialHeight = isPos ? workArea.height : Math.min(900, workArea.height);
+
   mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 900,
-    minWidth: 1024,
-    minHeight: 700,
+    width: initialWidth,
+    height: initialHeight,
+    minWidth: Math.min(800, workArea.width),
+    minHeight: Math.min(540, workArea.height),
     show: true,
     backgroundColor: '#0f172a',
     title: isPos ? 'TriPro POS - نقطة بيع التجزئة السريعة والكاشير' : 'TriPro ERP - نظام إدارة وتخطيط المؤسسات المتكامل',
@@ -207,10 +212,17 @@ async function createWindow() {
 
   Menu.setApplicationMenu(null);
 
-  // زر F12 لفتح أدوات المطور عند الحاجة
+  // زر F12 لفتح أدوات المطور عند الحاجة (معطل في وضع الكاشير لحماية أجهزة الفروع إلا إذا فُعّل صراحةً)
+  const allowDevTools = !isPos || process.env.TRIPRO_ENABLE_DEVTOOLS === '1';
   mainWindow.webContents.on('before-input-event', (event, input) => {
-    if (input.key === 'F12' && input.type === 'keyDown') {
-      mainWindow.webContents.toggleDevTools();
+    const isDevToolsShortcut =
+      input.key === 'F12' ||
+      ((input.control || input.meta) && input.shift && input.key.toUpperCase() === 'I');
+
+    if (isDevToolsShortcut && input.type === 'keyDown') {
+      if (allowDevTools) {
+        mainWindow.webContents.toggleDevTools();
+      }
       event.preventDefault();
     }
   });

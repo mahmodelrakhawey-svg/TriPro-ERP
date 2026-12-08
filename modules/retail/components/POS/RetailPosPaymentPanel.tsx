@@ -67,13 +67,13 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
   onOpenTouchCashPad
 }) => {
   return (
-    <div className="w-full lg:w-[40%] bg-slate-950/60 p-4 lg:p-6 flex flex-col justify-between gap-4 overflow-y-auto shrink-0">
+    <div className="w-full lg:w-[40%] min-h-0 bg-slate-950/60 p-3 lg:p-4 flex flex-col justify-between gap-2.5 lg:gap-3 overflow-y-auto shrink-0">
       {/* Customer Loyalty Search */}
-      <div className="space-y-4">
-        <h3 className="font-black text-sm text-slate-400 flex items-center gap-1.5">
-          <User size={16} /> العميل وبرنامج الولاء
+      <div className="space-y-2.5">
+        <h3 className="font-black text-xs lg:text-sm text-slate-400 flex items-center gap-1.5">
+          <User size={15} /> العميل وبرنامج الولاء
         </h3>
-        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 space-y-2.5">
           {selectedCustomer ? (
             <div className="space-y-2">
               <div className="flex justify-between items-center bg-indigo-950/40 p-3 rounded-xl border border-indigo-900/30">
@@ -198,9 +198,9 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
       </div>
 
       {/* Payment Method Selector */}
-      <div className="space-y-4">
-        <h3 className="font-black text-sm text-slate-400 flex items-center gap-1.5">
-          <Coins size={16} /> طريقة الدفع
+      <div className="space-y-2.5">
+        <h3 className="font-black text-xs lg:text-sm text-slate-400 flex items-center gap-1.5">
+          <Coins size={15} /> طريقة الدفع
         </h3>
         <div className="grid grid-cols-2 gap-3">
           <button 
@@ -237,12 +237,12 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
       </div>
 
       {/* Cash Input Drawer / Card Info */}
-      <div className="space-y-4">
-        <h3 className="font-black text-sm text-slate-400 flex items-center gap-1.5">
-          <Coins size={16} /> حساب النقدية المقبوضة
+      <div className="space-y-2.5">
+        <h3 className="font-black text-xs lg:text-sm text-slate-400 flex items-center gap-1.5">
+          <Coins size={15} /> حساب النقدية المقبوضة
         </h3>
 
-        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-inner">
+        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 lg:p-4 space-y-2.5 shadow-inner">
           {paymentMethod === 'CASH' ? (
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -262,7 +262,7 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
                 type="number" 
                 value={amountPaid || ''} 
                 onChange={e => setAmountPaid(Number(e.target.value))}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-4 text-left text-3xl font-black text-white font-mono focus:border-indigo-500 outline-none"
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 lg:py-3 text-left text-2xl lg:text-3xl font-black text-white font-mono focus:border-indigo-500 outline-none"
                 placeholder={`0.00 ${currencySymbol}`}
               />
             </div>
@@ -309,11 +309,11 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
       </div>
 
       {/* Direct Pay Action Button */}
-      <div className="space-y-3">
+      <div className="space-y-2">
         <button 
           disabled={isPrinting || cart.length === 0 || amountPaid < total}
           onClick={onPayment}
-          className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black py-5 rounded-2xl shadow-xl shadow-indigo-600/10 transition-all flex justify-center items-center gap-3 text-xl"
+          className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black py-3.5 lg:py-4 rounded-2xl shadow-xl shadow-indigo-600/10 transition-all flex justify-center items-center gap-3 text-lg lg:text-xl"
         >
           {isPrinting ? (
             <Loader2 className="animate-spin" size={24} />

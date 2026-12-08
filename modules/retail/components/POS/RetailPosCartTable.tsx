@@ -88,7 +88,7 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
     <div className="w-full lg:w-[60%] flex flex-col border-l border-slate-800 bg-slate-900 min-h-0">
       
       {/* Barcode & Search Input Panel */}
-      <div className="p-4 bg-slate-950/40 border-b border-slate-800 flex gap-3">
+      <div className="p-2.5 lg:p-3 bg-slate-950/40 border-b border-slate-800 flex flex-col sm:flex-row gap-2 lg:gap-3">
         <form onSubmit={handleBarcodeSubmit} className="flex-1 relative">
           <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-slate-500">
             <Barcode size={20} />
@@ -114,7 +114,7 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
           )}
         </form>
 
-        <div className="w-[40%] relative">
+        <div className="w-full sm:w-[42%] relative">
           <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-slate-500">
             <Search size={18} />
           </div>
@@ -213,14 +213,14 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
       {catalogNode}
 
       {/* Cart Table */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-2">
+      <div className="flex-1 min-h-[120px] overflow-y-auto p-2.5 lg:p-3 space-y-2">
         {cart.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-slate-600 gap-3">
             <ShoppingCart size={48} className="opacity-20" />
             <span className="text-sm font-bold opacity-60">السلة فارغة. ابدأ بمسح باركود المنتجات.</span>
           </div>
         ) : (
-          <div className="bg-slate-950 border border-slate-850 rounded-xl overflow-hidden">
+          <div className="bg-slate-950 border border-slate-850 rounded-xl overflow-x-auto">
             <table className="w-full text-right border-collapse">
               <thead>
                 <tr className="border-b border-slate-800 bg-slate-900/50 text-xs font-black text-slate-400">
@@ -376,7 +376,7 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
       </div>
 
       {/* Cart Calculations Summary Footer */}
-      <div className="p-6 bg-slate-950 border-t border-slate-800 space-y-3">
+      <div className="p-3 lg:p-4 bg-slate-950 border-t border-slate-800 space-y-2 shrink-0">
         {appliedPromotions.length > 0 && (
           <div className="space-y-1 bg-purple-950/40 border border-purple-900/50 p-2.5 rounded-xl text-xs">
             <span className="font-bold text-amber-300 flex items-center gap-1">
@@ -391,28 +391,28 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-4 gap-4 text-sm text-slate-400">
-          <div className="bg-slate-900/50 p-3 rounded-xl border border-slate-800/40">
-            <span className="block text-xs text-slate-500 mb-1">المجموع الفرعي</span>
-            <span className="text-lg font-bold font-mono text-slate-300">{subtotal.toFixed(2)} {currencySymbol}</span>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 lg:gap-3 text-sm text-slate-400">
+          <div className="bg-slate-900/50 p-2 lg:p-3 rounded-xl border border-slate-800/40">
+            <span className="block text-[11px] text-slate-500 mb-0.5">المجموع الفرعي</span>
+            <span className="text-sm lg:text-lg font-bold font-mono text-slate-300">{subtotal.toFixed(2)} {currencySymbol}</span>
           </div>
-          <div className="bg-slate-900/50 p-3 rounded-xl border border-slate-800/40">
-            <span className="block text-xs text-amber-400 mb-1">
+          <div className="bg-slate-900/50 p-2 lg:p-3 rounded-xl border border-slate-800/40">
+            <span className="block text-[11px] text-amber-400 mb-0.5">
               {couponDiscount > 0 ? 'العروض والكوبون' : 'العروض والخصم'}
             </span>
-            <span className="text-lg font-bold font-mono text-amber-400">-{effectiveTotalDiscount.toFixed(2)} {currencySymbol}</span>
+            <span className="text-sm lg:text-lg font-bold font-mono text-amber-400">-{effectiveTotalDiscount.toFixed(2)} {currencySymbol}</span>
           </div>
-          <div className="bg-slate-900/50 p-3 rounded-xl border border-slate-800/40">
-            <span className="block text-xs text-slate-500 mb-1">
+          <div className="bg-slate-900/50 p-2 lg:p-3 rounded-xl border border-slate-800/40">
+            <span className="block text-[11px] text-slate-500 mb-0.5">
               {isTaxEnabled ? `الضريبة (${(vatRate * 100).toFixed(0)}%)` : 'الضريبة (معطلة)'}
             </span>
-            <span className="text-lg font-bold font-mono text-slate-300">
+            <span className="text-sm lg:text-lg font-bold font-mono text-slate-300">
               {isTaxEnabled ? `${tax.toFixed(2)} ${currencySymbol}` : `0.00 ${currencySymbol}`}
             </span>
           </div>
-          <div className="bg-indigo-950/30 p-3 rounded-xl border border-indigo-900/20">
-            <span className="block text-xs text-indigo-400/80 mb-1">الإجمالي النهائي</span>
-            <span className="text-2xl font-black font-mono text-indigo-400">{total.toFixed(2)} {currencySymbol}</span>
+          <div className="bg-indigo-950/30 p-2 lg:p-3 rounded-xl border border-indigo-900/20">
+            <span className="block text-[11px] text-indigo-400/80 mb-0.5">الإجمالي النهائي</span>
+            <span className="text-lg lg:text-2xl font-black font-mono text-indigo-400">{total.toFixed(2)} {currencySymbol}</span>
           </div>
         </div>
       </div>

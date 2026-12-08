@@ -140,7 +140,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
       </div>
 
       {/* Visual Touch Product Grid */}
-      <div className="p-3 max-h-[220px] sm:max-h-[260px] xl:max-h-[310px] overflow-y-auto">
+      <div className="p-2.5 lg:p-3 max-h-[180px] sm:max-h-[24vh] xl:max-h-[29vh] overflow-y-auto">
         {filteredProducts.length === 0 ? (
           <div className="py-8 text-center text-xs font-bold text-slate-500">
             لا توجد أصناف بيع مطابقة في هذا القسم
@@ -166,7 +166,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
                   type="button"
                   disabled={isStopped86}
                   onClick={() => onSelectProduct(product)}
-                  className={`group relative text-right border rounded-2xl p-2.5 flex flex-col justify-between gap-2 transition-all shadow-sm min-h-[108px] ${
+                  className={`group relative text-right border rounded-2xl p-2 lg:p-2.5 flex flex-col justify-between gap-1.5 transition-all shadow-sm min-h-[92px] lg:min-h-[104px] ${
                     isStopped86
                       ? 'bg-slate-900/40 border-rose-900/50 opacity-55 cursor-not-allowed'
                       : 'bg-slate-900 hover:bg-slate-800/90 active:scale-[0.98] border-slate-800 hover:border-amber-500/60'

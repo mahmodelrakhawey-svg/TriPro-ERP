@@ -1552,7 +1552,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         />
       ) : (
         /* 🛒 Main Cashier Interface */
-        <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden print:hidden">
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden print:hidden">
           
           {/* Left Column (Scanned Items & Cart) */}
           <RetailPosCartTable
