@@ -13,10 +13,12 @@ import {
   AlertTriangle, 
   Plus, 
   Edit, 
-  PackageOpen 
+  PackageOpen,
+  FolderPlus
 } from 'lucide-react';
 import SearchableSelect from '../../../components/SearchableSelect';
 import { getCurrencySymbol } from '../../../utils/constants';
+import { flattenCategoryTree, getCategoryAncestors } from '../../../utils/categoryTree';
 
 export type ProductFormData = {
   name: string;
@@ -96,7 +98,7 @@ export interface ProductFormModalProps {
   existingOpenings: any[];
   generateUniqueSku: (prefix?: string) => string;
   generateUniqueBarcode: () => string;
-  handleAddCategory: () => void;
+  handleAddCategory: (defaultParentId?: string | null) => void;
   handleEditCategory: () => void;
   handleDeleteCategory: () => Promise<void>;
   getSystemAccount: (key: string) => any;
@@ -447,25 +449,27 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                     <div className="flex-1">
                         <SearchableSelect
                             label="التصنيف"
-                            options={categories.map(cat => ({ 
-                                id: cat.id, 
-                                name: cat.name + ((cat as any).description ? ` (${(cat as any).description})` : '')
+                            options={flattenCategoryTree(categories).map(({ category: cat, pathLabel }) => ({ 
+                                id: cat.id!, 
+                                name: pathLabel + (cat.description ? ` (${cat.description})` : '')
                             }))}
                             value={formData.category_id || ''}
                             placeholder="ابحث عن تصنيف..."
                             onChange={value => {
-                                const selectedCat = categories.find(c => c.id === value);
+                                const ancestorChain = value ? getCategoryAncestors(value, categories).reverse() : [];
                                 let newInvAcc = formData.inventory_account_id;
                                 const rawMaterialAcc = getSystemAccount('INVENTORY_RAW_MATERIALS')?.id || settings?.account_mappings?.INVENTORY_RAW_MATERIALS || '00bc8443-0ace-40ba-82c1-ce97f6a02e15';
                                 const finishedGoodsAcc = getSystemAccount('INVENTORY_FINISHED_GOODS')?.id || settings?.account_mappings?.INVENTORY_FINISHED_GOODS || '90685bba-b765-4fe4-96a5-b3963a4ec085';
-                                if (selectedCat) {
-                                    if (selectedCat.default_inventory_account_id) {
-                                        newInvAcc = selectedCat.default_inventory_account_id;
-                                    } else if (['التورتات الغربية الفاخرة', 'الجاتوهات والقطع', 'الحلويات الشرقية', 'الشيكولاتة الفاخرة والهدايا', 'الآيس كريم والمثلجات'].includes(selectedCat.name)) {
-                                        newInvAcc = finishedGoodsAcc;
-                                    } else if (['خامات الحلويات الأولية', 'خامات التعبئة والتغليف'].includes(selectedCat.name)) {
-                                        newInvAcc = rawMaterialAcc;
-                                    }
+                                const inheritedDefaultAcc = ancestorChain.find(c => c.default_inventory_account_id)?.default_inventory_account_id;
+                                const isFinishedChain = ancestorChain.some(c => ['التورتات الغربية الفاخرة', 'الجاتوهات والقطع', 'الحلويات الشرقية', 'الشيكولاتة الفاخرة والهدايا', 'الآيس كريم والمثلجات'].includes(String(c.name || '')));
+                                const isRawChain = ancestorChain.some(c => ['خامات الحلويات الأولية', 'خامات التعبئة والتغليف'].includes(String(c.name || '')));
+
+                                if (inheritedDefaultAcc) {
+                                    newInvAcc = inheritedDefaultAcc;
+                                } else if (isFinishedChain) {
+                                    newInvAcc = finishedGoodsAcc;
+                                } else if (isRawChain) {
+                                    newInvAcc = rawMaterialAcc;
                                 }
                                 setFormData(prev => ({
                                     ...prev,
@@ -482,9 +486,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                             className="w-10 h-10 rounded-lg border object-cover bg-slate-50"
                         />
                     )}
-                    <button type="button" onClick={handleAddCategory} className="bg-slate-100 text-slate-600 p-2 rounded-lg hover:bg-slate-200" title="إضافة تصنيف جديد"><Plus size={20} /></button>
+                    <button type="button" onClick={() => handleAddCategory(null)} className="bg-slate-100 text-slate-600 p-2 rounded-lg hover:bg-slate-200" title="إضافة تصنيف جديد"><Plus size={20} /></button>
                     {formData.category_id && (
                         <>
+                            <button type="button" onClick={() => handleAddCategory(formData.category_id)} className="bg-purple-50 text-purple-600 p-2 rounded-lg hover:bg-purple-100" title="إضافة تصنيف فرعي داخل هذا التصنيف"><FolderPlus size={20} /></button>
                             <button type="button" onClick={handleEditCategory} className="bg-blue-50 text-blue-600 p-2 rounded-lg hover:bg-blue-100" title="تعديل التصنيف"><Edit size={20} /></button>
                             <button type="button" onClick={handleDeleteCategory} className="bg-red-50 text-red-600 p-2 rounded-lg hover:bg-red-100" title="حذف التصنيف"><Trash2 size={20} /></button>
                         </>

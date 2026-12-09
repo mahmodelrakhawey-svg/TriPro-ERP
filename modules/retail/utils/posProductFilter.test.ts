@@ -28,6 +28,18 @@ describe('posProductFilter', () => {
     expect(isPosSellableCategory(categories[2])).toBe(false);
   });
 
+  it('excludes child subcategories and products whose ancestor is a raw/packaging category', () => {
+    const nested = [
+      ...categories,
+      { id: 'cat-raw-nuts', name: 'مكسرات ولوز', parent_id: 'cat-raw' },
+      { id: 'cat-torte-18', name: 'تورت مقاس 18', parent_id: 'cat-torte' },
+    ];
+    expect(isPosSellableCategory({ id: 'cat-raw-nuts', name: 'مكسرات ولوز', parent_id: 'cat-raw' }, nested)).toBe(false);
+    expect(isPosSellableCategory({ id: 'cat-torte-18', name: 'تورت مقاس 18', parent_id: 'cat-torte' }, nested)).toBe(true);
+    expect(isPosSellableProduct({ id: '99', name: 'لوز مقشر', category_id: 'cat-raw-nuts' }, nested)).toBe(false);
+    expect(isPosSellableProduct({ id: '100', name: 'تورتة 18', category_id: 'cat-torte-18' }, nested)).toBe(true);
+  });
+
   it('detects weight-based items via is_scale_item or uom', () => {
     expect(isWeightProduct({ id: '1', is_scale_item: true })).toBe(true);
     expect(isWeightProduct({ id: '2', uom: 'كجم' })).toBe(true);

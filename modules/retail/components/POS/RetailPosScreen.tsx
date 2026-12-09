@@ -654,7 +654,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     if (!currentUser || !targetOrgId) return;
     setIsSyncingProducts(true);
     try {
-      await offlineService.syncProductsLocally(targetOrgId, true);
+      await Promise.all([
+        offlineService.syncProductsLocally(targetOrgId, true),
+        typeof refreshData === 'function' ? refreshData() : Promise.resolve(),
+      ]);
       await loadCatalogProducts();
       showToast('تم تحديث قائمة المنتجات والباركود بنجاح 🔄', 'success');
       playBeep();

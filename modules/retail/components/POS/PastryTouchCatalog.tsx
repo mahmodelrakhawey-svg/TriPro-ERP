@@ -1,5 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Cake, Cookie, IceCream, Scale, Sparkles, Tag, Package, Candy } from 'lucide-react';
+import {
+  ArrowRight,
+  Cake,
+  Candy,
+  ChevronLeft,
+  Cookie,
+  FolderTree,
+  IceCream,
+  Package,
+  Scale,
+  Sparkles,
+  Tag,
+} from 'lucide-react';
 import type { CachedProduct } from '../../../../services/offlineService';
 import { getItemEffectivePrice, isItemOfferActive, PricingTier } from '../../hooks/usePosCart';
 import {
@@ -8,8 +20,13 @@ import {
   isPosSellableCategory,
   isPosSellableProduct,
   isWeightProduct,
-  type PosCategoryLike
+  type PosCategoryLike,
 } from '../../utils/posProductFilter';
+import {
+  buildCategoryIndex,
+  getCategoryAncestors,
+  getCategoryDescendantIds,
+} from '../../../../utils/categoryTree';
 
 export interface PastryTouchCatalogProps {
   products: CachedProduct[];
@@ -30,8 +47,21 @@ function getPastryCategoryIcon(name: string) {
   return <Package size={15} />;
 }
 
+function renderCategoryVisual(cat: PosCategoryLike) {
+  if (cat.image_url) {
+    return (
+      <img
+        src={cat.image_url}
+        alt={cat.name || ''}
+        className="w-4 h-4 rounded object-cover shrink-0 border border-white/15"
+      />
+    );
+  }
+  return getPastryCategoryIcon(cat.name || '');
+}
+
 /**
- * كتالوج اللمس للأصناف الجاهزة للحلواني (الأقسام + شبكة البطاقات السريعة بالصور والأسعار)
+ * كتالوج اللمس للأصناف الجاهزة للحلواني (شجرة تصنيفات متعددة المستويات + شبكة البطاقات السريعة بالصور والأسعار)
  */
 export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
   products,
@@ -45,7 +75,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
 
   const sellableCategories = useMemo(
-    () => (categories || []).filter(c => c.id && isPosSellableCategory(c)),
+    () => (categories || []).filter(c => c.id && isPosSellableCategory(c, categories)),
     [categories]
   );
 
@@ -54,11 +84,112 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
     [products, categories]
   );
 
-  // Only show categories that actually have at least 1 sellable product (or all sellable categories if products lack category_id)
-  const visibleCategories = useMemo(() => {
-    const usedCatIds = new Set(sellableProducts.map(p => p.category_id).filter(Boolean));
-    return sellableCategories.filter(c => c.id && usedCatIds.has(c.id));
-  }, [sellableCategories, sellableProducts]);
+  const categoryIndex = useMemo(
+    () => buildCategoryIndex(sellableCategories),
+    [sellableCategories]
+  );
+
+  // Total sellable products in each category including all descendant subcategories
+  const recursiveProductCountByCat = useMemo(() => {
+    const directCounts = new Map<string, number>();
+    for (const product of sellableProducts) {
+      if (product.category_id && categoryIndex.byId.has(product.category_id)) {
+        directCounts.set(
+          product.category_id,
+          (directCounts.get(product.category_id) || 0) + 1
+        );
+      }
+    }
+
+    const memo = new Map<string, number>();
+    const visiting = new Set<string>();
+
+    const countSubtree = (catId: string): number => {
+      if (memo.has(catId)) return memo.get(catId)!;
+      if (visiting.has(catId)) return 0;
+      visiting.add(catId);
+
+      let total = directCounts.get(catId) || 0;
+      const children = categoryIndex.childrenByParent.get(catId) || [];
+      for (const child of children) {
+        if (child.id) {
+          total += countSubtree(child.id);
+        }
+      }
+
+      visiting.delete(catId);
+      memo.set(catId, total);
+      return total;
+    };
+
+    for (const catId of categoryIndex.byId.keys()) {
+      countSubtree(catId);
+    }
+
+    return memo;
+  }, [sellableProducts, categoryIndex]);
+
+  const getVisibleChildren = useMemo(() => {
+    return (parentId: string | null): PosCategoryLike[] => {
+      const list = categoryIndex.childrenByParent.get(parentId) || [];
+      if (parentId === null) {
+        return list.filter(c => c.id && (recursiveProductCountByCat.get(c.id) || 0) > 0);
+      }
+      return list.filter(c => Boolean(c.id));
+    };
+  }, [categoryIndex, recursiveProductCountByCat]);
+
+  const visibleRootCategories = useMemo(
+    () => getVisibleChildren(null),
+    [getVisibleChildren]
+  );
+
+  const isSpecialFilter =
+    selectedFilter === 'ALL' || selectedFilter === 'SCALE' || selectedFilter === 'OFFERS';
+  const effectiveFilter =
+    isSpecialFilter || categoryIndex.byId.has(selectedFilter) ? selectedFilter : 'ALL';
+
+  const selectedAncestors = useMemo(() => {
+    if (
+      effectiveFilter === 'ALL' ||
+      effectiveFilter === 'SCALE' ||
+      effectiveFilter === 'OFFERS'
+    ) {
+      return [];
+    }
+    return getCategoryAncestors(effectiveFilter, categoryIndex.byId);
+  }, [effectiveFilter, categoryIndex]);
+
+  const activeRootId = selectedAncestors[0]?.id || null;
+  const selectedCategory =
+    selectedAncestors.length > 0 ? selectedAncestors[selectedAncestors.length - 1] : null;
+  const parentCategory =
+    selectedAncestors.length > 1 ? selectedAncestors[selectedAncestors.length - 2] : null;
+
+  const currentChildren = useMemo(
+    () => (selectedCategory?.id ? getVisibleChildren(selectedCategory.id) : []),
+    [selectedCategory, getVisibleChildren]
+  );
+
+  const siblingCategories = useMemo(
+    () => (parentCategory?.id ? getVisibleChildren(parentCategory.id) : []),
+    [parentCategory, getVisibleChildren]
+  );
+
+  const showSubCategoryBar = Boolean(
+    selectedCategory && (currentChildren.length > 0 || selectedAncestors.length > 1)
+  );
+
+  const matchingCategoryIds = useMemo(() => {
+    if (
+      effectiveFilter === 'ALL' ||
+      effectiveFilter === 'SCALE' ||
+      effectiveFilter === 'OFFERS'
+    ) {
+      return null;
+    }
+    return getCategoryDescendantIds(effectiveFilter, categoryIndex);
+  }, [effectiveFilter, categoryIndex]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -72,22 +203,30 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
         if (!matchesQuery) return false;
       }
 
-      if (selectedFilter === 'SCALE') return isWeightProduct(p);
-      if (selectedFilter === 'OFFERS') return isItemOfferActive(p);
-      if (selectedFilter !== 'ALL') return p.category_id === selectedFilter;
+      if (effectiveFilter === 'SCALE') return isWeightProduct(p);
+      if (effectiveFilter === 'OFFERS') return isItemOfferActive(p);
+      if (matchingCategoryIds) {
+        return Boolean(p.category_id && matchingCategoryIds.has(p.category_id));
+      }
       return true;
     });
-  }, [sellableProducts, searchQuery, selectedFilter]);
+  }, [sellableProducts, searchQuery, effectiveFilter, matchingCategoryIds]);
+
+  // Decide which child pills to render in the sub-bar:
+  // - If current category has children: show "كل <current>" + its children
+  // - If current category is a leaf inside a parent: show "كل <parent>" + siblings for 1-tap switching
+  const subBarScopeCategory = currentChildren.length > 0 ? selectedCategory : parentCategory;
+  const subBarItems = currentChildren.length > 0 ? currentChildren : siblingCategories;
 
   return (
     <div className="flex flex-col border-b border-slate-800 bg-slate-950/30">
-      {/* Category Filter Pills */}
+      {/* Level 1: Quick Filters + Root Categories */}
       <div className="px-4 py-2.5 border-b border-slate-800/80 flex items-center gap-2 overflow-x-auto">
         <button
           type="button"
           onClick={() => setSelectedFilter('ALL')}
           className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
-            selectedFilter === 'ALL'
+            effectiveFilter === 'ALL'
               ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20'
               : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
           }`}
@@ -100,7 +239,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
           type="button"
           onClick={() => setSelectedFilter('SCALE')}
           className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
-            selectedFilter === 'SCALE'
+            effectiveFilter === 'SCALE'
               ? 'bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20'
               : 'bg-slate-900 text-emerald-300 border border-slate-800 hover:bg-slate-800'
           }`}
@@ -113,7 +252,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
           type="button"
           onClick={() => setSelectedFilter('OFFERS')}
           className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
-            selectedFilter === 'OFFERS'
+            effectiveFilter === 'OFFERS'
               ? 'bg-rose-500 text-white shadow-lg shadow-rose-500/20'
               : 'bg-slate-900 text-rose-300 border border-slate-800 hover:bg-slate-800'
           }`}
@@ -122,22 +261,128 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
           <span>العروض</span>
         </button>
 
-        {visibleCategories.map(cat => (
-          <button
-            key={cat.id}
-            type="button"
-            onClick={() => setSelectedFilter(cat.id!)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
-              selectedFilter === cat.id
-                ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20'
-                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
-            }`}
-          >
-            {getPastryCategoryIcon(cat.name || '')}
-            <span>{cat.name}</span>
-          </button>
-        ))}
+        {visibleRootCategories.map(cat => {
+          const isActiveRoot = activeRootId === cat.id;
+          const hasChildren = getVisibleChildren(cat.id!).length > 0;
+          return (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setSelectedFilter(cat.id!)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                isActiveRoot
+                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20'
+                  : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+              }`}
+            >
+              {renderCategoryVisual(cat)}
+              <span>{cat.name}</span>
+              {hasChildren && (
+                <ChevronLeft
+                  size={13}
+                  className={isActiveRoot ? 'text-indigo-200' : 'text-slate-500'}
+                />
+              )}
+            </button>
+          );
+        })}
       </div>
+
+      {/* Multi-Level Drill-Down Bar (Sub-Categories + Breadcrumb) */}
+      {showSubCategoryBar && subBarScopeCategory && (
+        <div
+          data-testid="pastry-subcategory-bar"
+          className="px-4 py-2 border-b border-slate-800/70 bg-slate-900/60 flex flex-col gap-2"
+        >
+          {/* Breadcrumb & Back Navigation when inside depth >= 2 */}
+          {selectedAncestors.length > 1 && (
+            <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+              <button
+                type="button"
+                onClick={() => setSelectedFilter(parentCategory?.id || 'ALL')}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-black flex items-center gap-1 border border-slate-700 transition-colors"
+              >
+                <ArrowRight size={12} />
+                <span>رجوع</span>
+              </button>
+
+              <FolderTree size={13} className="text-slate-500 mx-0.5" />
+
+              {selectedAncestors.map((ancestor, idx) => {
+                const isLast = idx === selectedAncestors.length - 1;
+                return (
+                  <React.Fragment key={ancestor.id}>
+                    {idx > 0 && <ChevronLeft size={12} className="text-slate-600" />}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedFilter(ancestor.id!)}
+                      className={`px-2 py-0.5 rounded-md font-bold transition-colors ${
+                        isLast
+                          ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-500/40'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      {ancestor.name}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Sub-Category Choice Pills */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              onClick={() => setSelectedFilter(subBarScopeCategory.id!)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                effectiveFilter === subBarScopeCategory.id
+                  ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
+                  : 'bg-slate-950 text-slate-300 border border-slate-800 hover:bg-slate-800'
+              }`}
+            >
+              <span>كل {subBarScopeCategory.name}</span>
+              <span className="text-[10px] opacity-80">
+                ({recursiveProductCountByCat.get(subBarScopeCategory.id!) || 0})
+              </span>
+            </button>
+
+            {subBarItems.map(subCat => {
+              const isSelected = effectiveFilter === subCat.id;
+              const subCount = recursiveProductCountByCat.get(subCat.id!) || 0;
+              const hasGrandChildren = getVisibleChildren(subCat.id!).length > 0;
+              return (
+                <button
+                  key={subCat.id}
+                  type="button"
+                  onClick={() => setSelectedFilter(subCat.id!)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20 ring-1 ring-indigo-300/40'
+                      : 'bg-slate-950 text-slate-200 border border-slate-800 hover:border-indigo-500/50 hover:bg-slate-800'
+                  }`}
+                >
+                  {renderCategoryVisual(subCat)}
+                  <span>{subCat.name}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-md ${
+                      isSelected ? 'bg-indigo-500/60 text-white' : 'bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    {subCount}
+                  </span>
+                  {hasGrandChildren && (
+                    <ChevronLeft
+                      size={12}
+                      className={isSelected ? 'text-indigo-200' : 'text-amber-400'}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Visual Touch Product Grid */}
       <div className="p-2.5 lg:p-3 max-h-[180px] sm:max-h-[24vh] xl:max-h-[29vh] overflow-y-auto">

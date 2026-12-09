@@ -44,6 +44,7 @@ export const ROUTE_TITLES: Record<string, string> = {
   '/customer-aging': 'تقرير أعمار ديون العملاء',
   '/item-sales-analysis': 'تحليل مبيعات وربحية الأصناف',
   '/reports/sales-by-user': 'تقرير مبيعات الكاشير والمستخدمين',
+  '/reports/cashier-sales': 'تقرير مبيعات الكاشير والأصناف التفصيلي',
   '/sales-reports': 'مركز تقارير المبيعات الشاملة',
 
   // 🛒 المشتريات والموردين

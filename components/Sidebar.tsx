@@ -196,6 +196,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { to: '/customer-aging', label: 'أعمار ديون العملاء', icon: Clock, color: 'text-emerald-400', module: 'sales', permission: 'sales.view' },
     { to: '/item-sales-analysis', label: 'تحليل مبيعات الأصناف', icon: BarChart3, color: 'text-emerald-400', module: 'sales', permission: 'sales.view' },
     { to: '/reports/sales-by-user', label: 'تقرير مبيعات الكاشير والمستخدمين', icon: Users, color: 'text-emerald-400', module: 'sales', permission: 'sales.view' },
+    { to: '/reports/cashier-sales', label: 'تقرير مبيعات الكاشير والأصناف', icon: Users, color: 'text-indigo-400', module: 'sales', permission: 'sales.view' },
     { to: '/pos/shifts-history', label: 'سجل إغلاق الورديات والمطابقة (Z-Reports)', icon: Receipt, color: 'text-emerald-400', module: 'sales', permission: 'sales.view' },
     { to: '/sales-reports', label: 'تقارير المبيعات', icon: BarChart3, color: 'text-emerald-400', module: 'sales', permission: 'sales.view' },
 
@@ -362,6 +363,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { to: '/bakery-pos', label: 'نقطة بيع الحلواني (تاتش)', icon: Cake, color: 'text-amber-400', module: 'retail', permission: 'retail.pos' },
     { to: '/retail-pos', label: 'نقطة بيع التجزئة (هايبرماركت)', icon: ShoppingCart, color: 'text-rose-400', module: 'retail', permission: 'retail.pos' },
     { to: '/pos/shifts-history', label: 'سجل إغلاق الورديات والمطابقة (Z-Report)', icon: Receipt, color: 'text-emerald-400', module: 'retail', permission: 'sales.view' },
+    { to: '/reports/cashier-sales', label: 'تقرير مبيعات الكاشير والأصناف', icon: Users, color: 'text-amber-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/price-checker', label: 'كاشف الأسعار الذاتي للمتسوقين', icon: Barcode, color: 'text-cyan-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/promotions', label: 'العروض الترويجية والخصومات (BOGO)', icon: Sparkles, color: 'text-amber-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/customer-display', label: 'شاشة العميل المزدوجة (Dual Screen)', icon: Monitor, color: 'text-purple-400', module: 'retail', permission: 'sales.view' },
@@ -528,6 +530,8 @@ const Sidebar: React.FC<SidebarProps> = ({
         '/invoices-list', 
         '/sales-returns-list', 
         '/reports/sales-by-user',
+        '/reports/cashier-sales',
+        '/pos/shifts-history',
         '/sales-reports'
       ];
       return Boolean(item.to && allowedSupervisorPaths.includes(item.to));

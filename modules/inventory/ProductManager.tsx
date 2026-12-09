@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { logger } from '../../utils/logger';
 import { supabase } from '../../supabaseClient';
+import { offlineService } from '../../services/offlineService';
 import { useAccounting } from '../../context/AccountingContext';
 import { useToast } from '../../context/ToastContext';
 import { useQueryClient } from '@tanstack/react-query';
@@ -11,7 +12,8 @@ import { ModifierManagement } from '../restaurant/components/Management/Modifier
 import { createProductSchema } from '../../utils/validationSchemas';
 import { BulkPriceUpdateModal } from './components/BulkPriceUpdateModal';
 import { BulkOfferModal } from './components/BulkOfferModal';
-import { CategoryModal } from './components/CategoryModal';
+import { CategoryModal, type CategoryFormData } from './components/CategoryModal';
+import { getCategoryAncestors, getCategoryDescendantIds } from '../../utils/categoryTree';
 import { AutoCreatedProductsModal } from './components/AutoCreatedProductsModal';
 import { ExpectedConsumptionModal } from './components/ExpectedConsumptionModal';
 import { ProductFormModal, ProductFormData } from './components/ProductFormModal';
@@ -178,7 +180,12 @@ const ProductManager = () => {
        query = query.gt('offer_price', 0).lte('offer_start_date', today).gte('offer_end_date', today);
     }
     if (categoryFilter !== 'all') {
-      query = query.eq('category_id', categoryFilter);
+      const targetCategoryIds = Array.from(getCategoryDescendantIds(categoryFilter, categories));
+      if (targetCategoryIds.length === 1) {
+        query = query.eq('category_id', targetCategoryIds[0]);
+      } else if (targetCategoryIds.length > 1) {
+        query = query.in('category_id', targetCategoryIds);
+      }
     }
     if (typeFilter !== 'all') {
       if (typeFilter === 'RAW_MATERIAL') {
@@ -234,7 +241,7 @@ const ProductManager = () => {
     }
 
     return query;
-  }, [debouncedSearch, showOffersOnly, categoryFilter, typeFilter, routingFilter, routingsMap]);
+  }, [debouncedSearch, showOffersOnly, categoryFilter, categories, typeFilter, routingFilter, routingsMap]);
 
   // استخدام Hook التصفح
   const targetOrgId = currentSelectedOrgId || (currentUser as any)?.organization_id;
@@ -275,7 +282,8 @@ const ProductManager = () => {
         const matchesSearch = i.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
           (i.sku && i.sku.toLowerCase().includes(searchTerm.toLowerCase())) ||
           ((i as any).description && (i as any).description.toLowerCase().includes(searchTerm.toLowerCase()));
-        const matchesCategory = categoryFilter === 'all' || i.category_id === categoryFilter;
+        const filterCategoryIds = categoryFilter === 'all' ? null : getCategoryDescendantIds(categoryFilter, categories);
+        const matchesCategory = !filterCategoryIds || (i.category_id ? filterCategoryIds.has(i.category_id) : false);
         const effectiveType = 
           i.product_type === 'INTERMEDIATE_PRODUCT' || (i as any).mfg_type === 'intermediate'
             ? 'INTERMEDIATE_PRODUCT'
@@ -313,7 +321,14 @@ const ProductManager = () => {
   const [importWarehouseId, setImportWarehouseId] = useState<string>('');
   const [isConsumptionModalOpen, setIsConsumptionModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
-  const [categoryFormData, setCategoryFormData] = useState({ id: '', name: '', image_url: '', description: '' });
+  const [categoryFormData, setCategoryFormData] = useState<CategoryFormData>({
+    id: '',
+    name: '',
+    parent_id: null,
+    image_url: '',
+    description: '',
+    display_order: 0,
+  });
   const [autoCreatedProducts, setAutoCreatedProducts] = useState<any[]>([]);
   const [isBulkPriceUpdateModalOpen, setIsBulkPriceUpdateModalOpen] = useState(false);
   const [isExcelPriceUpdateModalOpen, setIsExcelPriceUpdateModalOpen] = useState(false);
@@ -578,15 +593,17 @@ const ProductManager = () => {
       } catch (e) {
         setRecipeCost(0);
       }
-      // التحقق من صلاحية الحسابات المرتبطة بالصنف، وإذا لم تكن صالحة، استخدم الحسابات الافتراضية
-      const itemCat = categories.find(c => c.id === item.category_id);
-      const isRawItem = item.product_type === 'RAW_MATERIAL' || (item as any).mfg_type === 'raw' || (itemCat && ['خامات الحلويات الأولية', 'خامات التعبئة والتغليف'].includes(itemCat.name));
-      const isFinishedCategory = itemCat && ['التورتات الغربية الفاخرة', 'الجاتوهات والقطع', 'الحلويات الشرقية', 'الشيكولاتة الفاخرة والهدايا', 'الآيس كريم والمثلجات'].includes(itemCat.name);
+      // التحقق من صلاحية الحسابات المرتبطة بالصنف، وإذا لم تكن صالحة، استخدم الحسابات الافتراضية (مع الوراثة من شجرة التصنيفات)
+      const catAncestors = item.category_id ? getCategoryAncestors(item.category_id, categories).reverse() : [];
+      const inheritedCatAcc = catAncestors.find(c => c.default_inventory_account_id)?.default_inventory_account_id;
+      const isRawCategory = catAncestors.some(c => ['خامات الحلويات الأولية', 'خامات التعبئة والتغليف'].includes(String(c.name || '')));
+      const isRawItem = item.product_type === 'RAW_MATERIAL' || (item as any).mfg_type === 'raw' || isRawCategory;
+      const isFinishedCategory = catAncestors.some(c => ['التورتات الغربية الفاخرة', 'الجاتوهات والقطع', 'الحلويات الشرقية', 'الشيكولاتة الفاخرة والهدايا', 'الآيس كريم والمثلجات'].includes(String(c.name || '')));
       const isManufactured = item.product_type === 'MANUFACTURED' || (item as any).mfg_type === 'standard' || isFinishedCategory;
 
       let effectiveDefaultInventory = defaultInventory;
-      if (itemCat?.default_inventory_account_id) {
-        effectiveDefaultInventory = itemCat.default_inventory_account_id;
+      if (inheritedCatAcc) {
+        effectiveDefaultInventory = inheritedCatAcc;
       } else if (isRawItem && rawMaterialAcc) {
         effectiveDefaultInventory = rawMaterialAcc;
       } else if (isManufactured && finishedGoodsAcc) {
@@ -855,8 +872,15 @@ const ProductManager = () => {
     }
   };
 
-  const handleAddCategory = () => {
-    setCategoryFormData({ id: '', name: '', image_url: '', description: '' });
+  const handleAddCategory = (defaultParentId: string | null = null) => {
+    setCategoryFormData({
+      id: '',
+      name: '',
+      parent_id: defaultParentId || null,
+      image_url: '',
+      description: '',
+      display_order: 0,
+    });
     setIsCategoryModalOpen(true);
   };
 
@@ -867,14 +891,22 @@ const ProductManager = () => {
     setCategoryFormData({ 
         id: category.id, 
         name: category.name, 
+        parent_id: (category as any).parent_id || null,
         image_url: (category as any).image_url || '',
-        description: (category as any).description || ''
+        description: (category as any).description || '',
+        display_order: Number((category as any).display_order || 0),
     });
     setIsCategoryModalOpen(true);
   };
 
   const handleDeleteCategory = async () => {
     if (!formData.category_id) return;
+
+    const hasChildren = categories.some(c => (c as any).parent_id === formData.category_id);
+    if (hasChildren) {
+      showToast('لا يمكن حذف هذا التصنيف لوجود تصنيفات فرعية تابعة له. احذف التصنيفات الفرعية أو انقلها أولاً.', 'warning');
+      return;
+    }
 
     if (!window.confirm('هل أنت متأكد من حذف هذا التصنيف؟')) return;
 
@@ -1428,6 +1460,7 @@ const ProductManager = () => {
     try {
         const { error } = await supabase.from('products').update({ category_id: categoryId }).in('id', Array.from(selectedIds));
         if (error) throw error;
+        offlineService.invalidateProductsCache(targetOrgId);
         showToast('تم تحديث تصنيف الأصناف بنجاح.', 'success');
         refresh();
         setSelectedIds(new Set());
@@ -1598,9 +1631,20 @@ const ProductManager = () => {
         onClose={() => setIsCategoryModalOpen(false)}
         categoryFormData={categoryFormData}
         setCategoryFormData={setCategoryFormData}
+        categories={categories}
+        targetOrgId={targetOrgId}
         currentUser={currentUser}
         showToast={showToast}
         refreshData={refreshData}
+        onCategorySaved={(savedCategory) => {
+          if (isModalOpen && savedCategory?.id) {
+            setFormData(prev => ({
+              ...prev,
+              category_id: savedCategory.id || null,
+              inventory_account_id: savedCategory.default_inventory_account_id || prev.inventory_account_id,
+            }));
+          }
+        }}
       />
 
       {/* Auto-created Products Report Modal */}

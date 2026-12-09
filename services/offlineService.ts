@@ -772,6 +772,14 @@ export const offlineService = {
   },
 
   /**
+   * Invalidates the local POS products sync TTL so the next POS open pulls fresh products & categories.
+   */
+  invalidateProductsCache(orgId?: string | null): void {
+    if (!orgId) return;
+    secureStorage.removeItem(`tripro_products_last_synced_${orgId}`);
+  },
+
+  /**
    * Syncs products from Supabase and stores them locally in IndexedDB.
    * مزامنة الأصناف محلياً مع ترشيد استهلاك الباندويث (Smart TTL & Selective Columns)
    */

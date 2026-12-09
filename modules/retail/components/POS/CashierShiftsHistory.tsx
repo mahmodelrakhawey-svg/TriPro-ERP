@@ -5,6 +5,7 @@ import { useAccounting } from '../../../../context/AccountingContext';
 import { useToast } from '../../../../context/ToastContext';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
 import { printHtmlDocument } from '../../../../utils/printHtml';
+import { getCategoryPathLabel } from '../../../../utils/categoryTree';
 import {
   Clock,
   Printer,
@@ -32,7 +33,8 @@ import {
   ExternalLink,
   Lock,
   Unlock,
-  Loader2
+  Loader2,
+  Package
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useNavigate } from 'react-router-dom';
@@ -91,6 +93,28 @@ interface ShiftRecord {
   terminal_name?: string;
 }
 
+interface ShiftOrderItem {
+  productId: string;
+  productName: string;
+  sku: string;
+  categoryName: string;
+  unitLabel: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+  notes?: string;
+}
+
+interface ShiftSoldItemSummary {
+  productId: string;
+  productName: string;
+  sku: string;
+  categoryName: string;
+  unitLabel: string;
+  quantity: number;
+  totalAmount: number;
+}
+
 interface OrderRecord {
   id: string;
   order_number: string;
@@ -101,10 +125,11 @@ interface OrderRecord {
   total_tax?: number;
   total_discount?: number;
   customer_name?: string;
+  items?: ShiftOrderItem[];
 }
 
 export default function CashierShiftsHistory() {
-  const { organization, currentUser, currentSelectedOrgId, currencySymbol = 'ج.م' } = useAccounting() as any;
+  const { organization, currentUser, currentSelectedOrgId, currencySymbol = 'ج.م', categories = [], products = [] } = useAccounting() as any;
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -133,7 +158,32 @@ export default function CashierShiftsHistory() {
   const [selectedShiftForOrders, setSelectedShiftForOrders] = useState<ShiftRecord | null>(null);
   const [shiftOrders, setShiftOrders] = useState<OrderRecord[]>([]);
   const [shiftDrawerTrans, setShiftDrawerTrans] = useState<ShiftDrawerTransaction[]>([]);
-  const [modalTab, setModalTab] = useState<'ORDERS' | 'DRAWER'>('ORDERS');
+  const [modalTab, setModalTab] = useState<'ORDERS' | 'ITEMS' | 'DRAWER'>('ORDERS');
+
+  const shiftSoldItems = useMemo<ShiftSoldItemSummary[]>(() => {
+    const map = new Map<string, ShiftSoldItemSummary>();
+    for (const ord of shiftOrders) {
+      for (const it of ord.items || []) {
+        const key = it.productId || it.productName;
+        const existing = map.get(key);
+        if (existing) {
+          existing.quantity += it.quantity;
+          existing.totalAmount += it.totalPrice;
+        } else {
+          map.set(key, {
+            productId: it.productId,
+            productName: it.productName,
+            sku: it.sku,
+            categoryName: it.categoryName,
+            unitLabel: it.unitLabel,
+            quantity: it.quantity,
+            totalAmount: it.totalPrice,
+          });
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.totalAmount - a.totalAmount);
+  }, [shiftOrders]);
   const [loadingShiftOrders, setLoadingShiftOrders] = useState(false);
   const [repostingShiftId, setRepostingShiftId] = useState<string | null>(null);
   const [isBatchReposting, setIsBatchReposting] = useState(false);
@@ -581,15 +631,24 @@ export default function CashierShiftsHistory() {
         } catch (_) {}
       }
 
-      // Lookup payment methods safely from payments ledger
+      // Lookup payment methods & sold line items safely in parallel
       const orderIds = (data || []).map((o: Record<string, unknown>) => o.id as string).filter(Boolean);
       const paymentMethodMap = new Map<string, string>();
+      const orderItemsMap = new Map<string, ShiftOrderItem[]>();
       if (orderIds.length > 0) {
         try {
-          const { data: paymentsData } = await supabase
-            .from('payments')
-            .select('order_id, payment_method')
-            .in('order_id', orderIds);
+          const [paymentsRes, itemsRes] = await Promise.all([
+            supabase
+              .from('payments')
+              .select('order_id, payment_method')
+              .in('order_id', orderIds),
+            supabase
+              .from('order_items')
+              .select('id, order_id, product_id, quantity, unit_price, total_price, notes')
+              .in('order_id', orderIds),
+          ]);
+
+          const paymentsData = paymentsRes.data;
           if (paymentsData && paymentsData.length > 0) {
             const orderPayments = new Map<string, string[]>();
             paymentsData.forEach((p: { order_id: string; payment_method: string }) => {
@@ -601,6 +660,71 @@ export default function CashierShiftsHistory() {
               const uniqueMethods = Array.from(new Set(methods));
               paymentMethodMap.set(oid, uniqueMethods.join(' + '));
             });
+          }
+
+          const rawItems = (itemsRes.data || []) as Array<{
+            id: string;
+            order_id: string;
+            product_id: string | null;
+            quantity: number | null;
+            unit_price: number | null;
+            total_price: number | null;
+            notes?: string | null;
+          }>;
+
+          const prodLookup = new Map<string, { name: string; sku: string; categoryId: string | null; unitLabel: string }>();
+          for (const p of (products || []) as Array<{ id: string; name?: string; sku?: string | null; category_id?: string | null; unit?: string | null; uom?: string | null }>) {
+            if (p.id) {
+              prodLookup.set(p.id, {
+                name: p.name || 'صنف',
+                sku: p.sku || '-',
+                categoryId: p.category_id || null,
+                unitLabel: String(p.uom || p.unit || 'قطعة'),
+              });
+            }
+          }
+
+          const missingProdIds = Array.from(
+            new Set(rawItems.map(it => it.product_id || '').filter(pid => pid && !prodLookup.has(pid)))
+          );
+          if (missingProdIds.length > 0) {
+            const { data: fetchedProds } = await supabase
+              .from('products')
+              .select('id, name, sku, category_id, unit, uom')
+              .in('id', missingProdIds);
+            for (const p of (fetchedProds || []) as Array<{ id: string; name?: string; sku?: string | null; category_id?: string | null; unit?: string | null; uom?: string | null }>) {
+              if (p.id) {
+                prodLookup.set(p.id, {
+                  name: p.name || 'صنف',
+                  sku: p.sku || '-',
+                  categoryId: p.category_id || null,
+                  unitLabel: String(p.uom || p.unit || 'قطعة'),
+                });
+              }
+            }
+          }
+
+          for (const row of rawItems) {
+            const oid = row.order_id;
+            const pid = row.product_id || '';
+            const prodInfo = prodLookup.get(pid);
+            const catPath = prodInfo?.categoryId
+              ? getCategoryPathLabel(prodInfo.categoryId, categories || []) || 'بدون تصنيف'
+              : 'بدون تصنيف';
+            const mappedItem: ShiftOrderItem = {
+              productId: pid,
+              productName: prodInfo?.name || 'صنف غير محدد',
+              sku: prodInfo?.sku || '-',
+              categoryName: catPath,
+              unitLabel: prodInfo?.unitLabel || 'قطعة',
+              quantity: Number(row.quantity || 0),
+              unitPrice: Number(row.unit_price || 0),
+              totalPrice: Number(row.total_price || 0),
+              notes: row.notes ? String(row.notes) : '',
+            };
+            const list = orderItemsMap.get(oid);
+            if (list) list.push(mappedItem);
+            else orderItemsMap.set(oid, [mappedItem]);
           }
         } catch (_) {}
       }
@@ -633,7 +757,8 @@ export default function CashierShiftsHistory() {
           status: (o.status as string) || 'COMPLETED',
           total_tax: Number(o.total_tax || 0),
           total_discount: Number(o.total_discount || 0),
-          customer_name: (customerId && custMap.get(customerId)) || 'عميل نقدي'
+          customer_name: (customerId && custMap.get(customerId)) || 'عميل نقدي',
+          items: orderItemsMap.get(o.id as string) || [],
         };
       });
 
@@ -701,6 +826,7 @@ export default function CashierShiftsHistory() {
               <th>رقم الفاتورة</th>
               <th>الوقت</th>
               <th>العميل</th>
+              <th>الأصناف المباعة</th>
               <th>طريقة السداد</th>
               <th>الخصم</th>
               <th>الإجمالي الصافي</th>
@@ -708,23 +834,28 @@ export default function CashierShiftsHistory() {
             </tr>
           </thead>
           <tbody>
-            ${orders.map((o, idx) => `
+            ${orders.map((o, idx) => {
+              const itemsText = (o.items || [])
+                .map(it => `${escapeHtml(it.productName)} (${it.quantity})`)
+                .join('، ');
+              return `
               <tr>
                 <td>${idx + 1}</td>
                 <td class="font-bold">${escapeHtml(o.order_number)}</td>
                 <td>${new Date(o.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</td>
                 <td class="text-right">${escapeHtml(o.customer_name)}</td>
+                <td class="text-right" style="font-size:11px;">${itemsText || '—'}</td>
                 <td><span class="badge" style="background:#e0f2fe; color:#0369a1;">${escapeHtml(o.payment_method)}</span></td>
                 <td>${o.total_discount ? o.total_discount.toFixed(2) : '0.00'}</td>
                 <td class="font-bold text-left">${o.grand_total.toFixed(2)} ${escapeHtml(currencySymbol)}</td>
                 <td>${o.status === 'PAID' || o.status === 'COMPLETED' ? 'مسدد ✔️' : escapeHtml(o.status)}</td>
-              </tr>
-            `).join('')}
+              </tr>`;
+            }).join('')}
           </tbody>
           <tfoot>
             <tr style="background:#f8fafc; font-weight:bold; font-size:13px;">
-              <td colspan="6" class="text-right">إجمالي مبيعات الوردية المسجلة:</td>
-              <td class="text-left" style="color:#2563eb;">${totalOrdersAmount.toFixed(2)} ${currencySymbol}</td>
+              <td colspan="7" class="text-right">إجمالي مبيعات الوردية المسجلة:</td>
+              <td class="text-left" style="color:#2563eb;">${totalOrdersAmount.toFixed(2)} ${escapeHtml(currencySymbol)}</td>
               <td></td>
             </tr>
           </tfoot>
@@ -740,6 +871,78 @@ export default function CashierShiftsHistory() {
             <div style="margin-top: 35px;">___________________</div>
           </div>
         </div>
+      </body>
+      </html>
+    `;
+    if (!printHtmlDocument(html, { windowFeatures: 'width=800,height=900', delayMs: 300 })) {
+      showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
+    }
+  };
+
+  // Print Shift Sold Items Summary (ملخص الأصناف المباعة في الوردية)
+  const printShiftSoldItemsStatement = (shift: ShiftRecord, items: ShiftSoldItemSummary[]) => {
+    const totalAmount = items.reduce((sum, it) => sum + it.totalAmount, 0);
+    const totalQty = items.reduce((sum, it) => sum + it.quantity, 0);
+
+    const html = `
+      <!DOCTYPE html>
+      <html lang="ar" dir="rtl">
+      <head>
+        <meta charset="utf-8" />
+        <title>ملخص الأصناف المباعة بالوردية - ${escapeHtml(shift.cashier_name)}</title>
+        <style>
+          @page { size: A4 portrait; margin: 10mm; }
+          body { font-family: 'Segoe UI', Tahoma, Arial, sans-serif; font-size: 13px; color: #1e293b; background: #fff; padding: 10px; direction: rtl; }
+          .text-center { text-align: center; }
+          .text-right { text-align: right; }
+          .text-left { text-align: left; }
+          .font-bold { font-weight: bold; }
+          table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+          th { background: #f1f5f9; color: #0f172a; padding: 8px; border: 1px solid #cbd5e1; font-size: 12px; }
+          td { padding: 7px 8px; border: 1px solid #cbd5e1; font-size: 12px; text-align: center; }
+          .header-box { border-bottom: 2px solid #4f46e5; padding-bottom: 12px; margin-bottom: 15px; }
+          .meta-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; font-size: 12px; background: #f8fafc; padding: 10px; border-radius: 8px; margin-bottom: 15px; }
+        </style>
+      </head>
+      <body>
+        <div class="header-box text-center">
+          <h2 style="margin: 0; font-size: 20px;">ملخص الأصناف المباعة في وردية الكاشير</h2>
+          <div style="font-size: 13px; color: #64748b; margin-top: 4px;">${escapeHtml(shift.org_name || 'TriPro ERP')} | ${escapeHtml(shift.terminal_name || 'الكاشير')}</div>
+        </div>
+        <div class="meta-grid">
+          <div><strong>الكاشير:</strong> ${escapeHtml(shift.cashier_name)}</div>
+          <div><strong>التاريخ:</strong> ${escapeHtml(new Date(shift.start_time).toLocaleDateString('ar-EG'))}</div>
+          <div><strong>عدد الأصناف:</strong> ${items.length} صنف</div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>الصنف</th>
+              <th>التصنيف</th>
+              <th>الكمية المباعة</th>
+              <th>الإجمالي (${escapeHtml(currencySymbol)})</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map((it, idx) => `
+              <tr>
+                <td>${idx + 1}</td>
+                <td class="text-right font-bold">${escapeHtml(it.productName)}</td>
+                <td class="text-right">${escapeHtml(it.categoryName)}</td>
+                <td>${it.quantity.toFixed(2)} ${escapeHtml(it.unitLabel)}</td>
+                <td class="text-left font-bold">${it.totalAmount.toFixed(2)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+          <tfoot>
+            <tr style="background:#f8fafc; font-weight:bold;">
+              <td colspan="3" class="text-right">الإجمالي:</td>
+              <td>${totalQty.toFixed(2)}</td>
+              <td class="text-left">${totalAmount.toFixed(2)} ${escapeHtml(currencySymbol)}</td>
+            </tr>
+          </tfoot>
+        </table>
       </body>
       </html>
     `;
@@ -1325,6 +1528,8 @@ export default function CashierShiftsHistory() {
                   onClick={() => {
                     if (modalTab === 'DRAWER') {
                       printShiftDrawerStatement(selectedShiftForOrders, shiftDrawerTrans);
+                    } else if (modalTab === 'ITEMS') {
+                      printShiftSoldItemsStatement(selectedShiftForOrders, shiftSoldItems);
                     } else {
                       printShiftOrdersStatement(selectedShiftForOrders, shiftOrders);
                     }
@@ -1332,7 +1537,13 @@ export default function CashierShiftsHistory() {
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm transition"
                 >
                   <Printer size={14} />
-                  <span>{modalTab === 'DRAWER' ? 'طباعة كشف حركات الدرج والعربونات' : 'طباعة كشف مبيعات الوردية'}</span>
+                  <span>
+                    {modalTab === 'DRAWER'
+                      ? 'طباعة كشف حركات الدرج والعربونات'
+                      : modalTab === 'ITEMS'
+                      ? 'طباعة ملخص الأصناف المباعة'
+                      : 'طباعة كشف مبيعات الوردية'}
+                  </span>
                 </button>
                 <button
                   onClick={() => setSelectedShiftForOrders(null)}
@@ -1344,11 +1555,11 @@ export default function CashierShiftsHistory() {
             </div>
 
             {/* Navigation Tabs */}
-            <div className="flex border-b border-slate-200 bg-slate-50 text-xs font-bold px-4">
+            <div className="flex border-b border-slate-200 bg-slate-50 text-xs font-bold px-4 overflow-x-auto">
               <button
                 type="button"
                 onClick={() => setModalTab('ORDERS')}
-                className={`py-2.5 px-4 border-b-2 flex items-center gap-1.5 transition ${
+                className={`py-2.5 px-4 border-b-2 flex items-center gap-1.5 transition whitespace-nowrap ${
                   modalTab === 'ORDERS'
                     ? 'border-blue-600 text-blue-600 bg-white'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1359,8 +1570,20 @@ export default function CashierShiftsHistory() {
               </button>
               <button
                 type="button"
+                onClick={() => setModalTab('ITEMS')}
+                className={`py-2.5 px-4 border-b-2 flex items-center gap-1.5 transition whitespace-nowrap ${
+                  modalTab === 'ITEMS'
+                    ? 'border-blue-600 text-blue-600 bg-white'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Package size={15} />
+                <span>الأصناف المباعة في الوردية ({shiftSoldItems.length})</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setModalTab('DRAWER')}
-                className={`py-2.5 px-4 border-b-2 flex items-center gap-1.5 transition ${
+                className={`py-2.5 px-4 border-b-2 flex items-center gap-1.5 transition whitespace-nowrap ${
                   modalTab === 'DRAWER'
                     ? 'border-blue-600 text-blue-600 bg-white'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1392,6 +1615,7 @@ export default function CashierShiftsHistory() {
                           <th className="p-2.5">رقم الفاتورة</th>
                           <th className="p-2.5">الوقت</th>
                           <th className="p-2.5">العميل</th>
+                          <th className="p-2.5">الأصناف المباعة</th>
                           <th className="p-2.5 text-center">طريقة الدفع</th>
                           <th className="p-2.5 text-center">الخصم</th>
                           <th className="p-2.5 text-center">الضريبة</th>
@@ -1401,13 +1625,32 @@ export default function CashierShiftsHistory() {
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {shiftOrders.map((ord, idx) => (
-                          <tr key={ord.id} className="hover:bg-slate-50/50">
+                          <tr key={ord.id} className="hover:bg-slate-50/50 align-top">
                             <td className="p-2.5 text-slate-400">{idx + 1}</td>
                             <td className="p-2.5 font-bold font-mono text-slate-800">{ord.order_number}</td>
                             <td className="p-2.5 text-slate-500">
                               {new Date(ord.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
                             </td>
                             <td className="p-2.5 text-slate-700">{ord.customer_name}</td>
+                            <td className="p-2.5">
+                              {ord.items && ord.items.length > 0 ? (
+                                <div className="flex flex-col gap-1 min-w-[180px]">
+                                  {ord.items.map((it, itemIdx) => (
+                                    <div key={`${ord.id}-it-${itemIdx}`} className="text-[11px] text-slate-700 bg-slate-50 px-2 py-0.5 rounded border border-slate-200/70 flex items-center justify-between gap-2">
+                                      <span className="font-bold">
+                                        {it.productName}
+                                        {it.notes && <span className="text-amber-700 font-normal mr-1">({it.notes})</span>}
+                                      </span>
+                                      <span className="font-mono text-slate-500 whitespace-nowrap">
+                                        {it.quantity} × {it.unitPrice.toFixed(2)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
                             <td className="p-2.5 text-center">
                               <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                                 {ord.payment_method}
@@ -1432,11 +1675,69 @@ export default function CashierShiftsHistory() {
                       </tbody>
                       <tfoot className="bg-slate-50 font-bold border-t border-slate-200">
                         <tr>
-                          <td colSpan={7} className="p-2.5 text-slate-700">إجمالي مبيعات فواتير الوردية:</td>
+                          <td colSpan={8} className="p-2.5 text-slate-700">إجمالي مبيعات فواتير الوردية:</td>
                           <td className="p-2.5 text-left font-mono text-blue-700 font-black">
                             {shiftOrders.reduce((sum, o) => sum + o.grand_total, 0).toFixed(2)} {currencySymbol}
                           </td>
                           <td></td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )
+              ) : modalTab === 'ITEMS' ? (
+                shiftSoldItems.length === 0 ? (
+                  <div className="text-center py-12 text-slate-400">
+                    لا توجد أصناف مباعة مسجلة في فواتير هذه الوردية.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-right text-xs">
+                      <thead className="bg-slate-50 text-slate-700 font-bold border-b border-slate-200">
+                        <tr>
+                          <th className="p-2.5">#</th>
+                          <th className="p-2.5">الصنف</th>
+                          <th className="p-2.5">التصنيف</th>
+                          <th className="p-2.5 text-center">الكمية المباعة</th>
+                          <th className="p-2.5 text-center">متوسط السعر</th>
+                          <th className="p-2.5 text-left font-bold">الإجمالي</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {shiftSoldItems.map((it, idx) => (
+                          <tr key={it.productId || idx} className="hover:bg-slate-50/50">
+                            <td className="p-2.5 text-slate-400">{idx + 1}</td>
+                            <td className="p-2.5">
+                              <div className="font-bold text-slate-800">{it.productName}</div>
+                              {it.sku !== '-' && <div className="text-[10px] font-mono text-slate-400">{it.sku}</div>}
+                            </td>
+                            <td className="p-2.5">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]">
+                                {it.categoryName}
+                              </span>
+                            </td>
+                            <td className="p-2.5 text-center font-mono font-bold text-indigo-700">
+                              {it.quantity.toFixed(2)} {it.unitLabel}
+                            </td>
+                            <td className="p-2.5 text-center font-mono text-slate-600">
+                              {(it.quantity > 0 ? it.totalAmount / it.quantity : 0).toFixed(2)} {currencySymbol}
+                            </td>
+                            <td className="p-2.5 text-left font-mono font-bold text-emerald-700">
+                              {it.totalAmount.toFixed(2)} {currencySymbol}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot className="bg-slate-50 font-bold border-t border-slate-200">
+                        <tr>
+                          <td colSpan={3} className="p-2.5 text-slate-700">الإجمالي:</td>
+                          <td className="p-2.5 text-center font-mono text-indigo-700">
+                            {shiftSoldItems.reduce((sum, it) => sum + it.quantity, 0).toFixed(2)}
+                          </td>
+                          <td></td>
+                          <td className="p-2.5 text-left font-mono text-blue-700 font-black">
+                            {shiftSoldItems.reduce((sum, it) => sum + it.totalAmount, 0).toFixed(2)} {currencySymbol}
+                          </td>
                         </tr>
                       </tfoot>
                     </table>

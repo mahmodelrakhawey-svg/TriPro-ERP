@@ -38,29 +38,36 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [isOpen, setIsOpen] = useState(false);
+  const [isTyping, setIsTyping] = useState(false);
   const selectRef = useRef<HTMLDivElement>(null);
+  const clearingOnTypeRef = useRef(false);
 
   const selectedOption = options.find(option => option.id === value);
   const displayValue = selectedOption ? `${selectedOption.code ? selectedOption.code + ' - ' : ''}${selectedOption.name}` : '';
 
   useEffect(() => {
+    if (clearingOnTypeRef.current) {
+      clearingOnTypeRef.current = false;
+      return;
+    }
     if (selectedOption) {
       setSearchTerm(displayValue);
     } else {
       setSearchTerm('');
     }
-  }, [selectedOption]);
+    setIsTyping(false);
+  }, [selectedOption, displayValue]);
 
   const normalizedSearch = normalizeArabic(searchTerm);
 
   const filteredOptions = useMemo(() => {
-    if (!normalizedSearch) return options;
+    if (!isTyping || !normalizedSearch) return options;
     return options.filter(option => {
       const nameNorm = normalizeArabic(option.name);
       const codeNorm = normalizeArabic(option.code || '');
       return nameNorm.includes(normalizedSearch) || codeNorm.includes(normalizedSearch);
     });
-  }, [options, normalizedSearch]);
+  }, [options, isTyping, normalizedSearch]);
 
   const visibleOptions = useMemo(() => {
     return filteredOptions.slice(0, 100);
@@ -69,6 +76,7 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
   const handleSelect = (optionId: string) => {
     onChange(optionId);
     setIsOpen(false);
+    setIsTyping(false);
     const selected = options.find(opt => opt.id === optionId);
     if (selected) {
       setSearchTerm(`${selected.code ? selected.code + ' - ' : ''}${selected.name}`);
@@ -78,6 +86,7 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
   const handleClickOutside = (event: MouseEvent) => {
     if (selectRef.current && !selectRef.current.contains(event.target as Node)) {
       setIsOpen(false);
+      setIsTyping(false);
       // Reset search term if nothing is selected or if the current search term doesn't match a selected option
       if (!selectedOption || !normalizeArabic(displayValue).includes(normalizeArabic(searchTerm))) {
         setSearchTerm(displayValue);
@@ -105,10 +114,17 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
           value={searchTerm}
           onChange={(e) => {
             setSearchTerm(e.target.value);
+            setIsTyping(true);
             setIsOpen(true);
-            onChange(''); // Clear selected value when typing
+            if (value) {
+              clearingOnTypeRef.current = true;
+              onChange(''); // Clear selected value when typing
+            }
           }}
-          onFocus={() => setIsOpen(true)}
+          onFocus={() => {
+            setIsTyping(false);
+            setIsOpen(true);
+          }}
           placeholder={placeholder}
           required={required}
           className="w-full border border-blue-200 rounded-lg p-2 text-sm bg-white pr-10 focus:ring-2 focus:ring-blue-500 outline-none"
@@ -119,8 +135,9 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
             type="button"
             onClick={() => {
               setSearchTerm('');
+              setIsTyping(false);
               onChange('');
-              setIsOpen(false);
+              setIsOpen(true);
             }}
             className="absolute left-3 top-2.5 text-slate-400 hover:text-red-500"
           >
@@ -138,7 +155,9 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
                 e.preventDefault();
                 handleSelect(option.id);
               }}
-              className="p-2 hover:bg-blue-50 cursor-pointer text-sm"
+              className={`p-2 hover:bg-blue-50 cursor-pointer text-sm ${
+                option.id === value ? 'bg-blue-50/80 text-blue-700' : ''
+              }`}
             >
               {option.code && <span className="font-mono text-slate-500">{option.code} - </span>}
               <span className="font-bold text-slate-800">{option.name}</span>

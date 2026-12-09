@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { Item } from '../ProductManager';
 import { isOfferActive, isOfferExpired } from '../utils/productAccountSyncUtils';
+import { getCategoryPathLabel } from '../../../utils/categoryTree';
 
 export interface ProductsTableProps {
   items: Item[];
@@ -182,7 +183,7 @@ export const ProductsTable: React.FC<ProductsTableProps> = ({
                 <td className="p-4 text-sm text-slate-500">
                   {item.category_id && (
                     <span className="bg-slate-100 text-slate-600 px-2 py-1 rounded text-xs font-medium">
-                      {categories.find((c) => c.id === item.category_id)?.name || '-'}
+                      {getCategoryPathLabel(item.category_id, categories) || '-'}
                     </span>
                   )}
                   {(item as any).supplier_id && (

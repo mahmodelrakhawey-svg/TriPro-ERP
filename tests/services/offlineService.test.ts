@@ -80,4 +80,13 @@ describe('📡 OfflineService — UUID Guards, Clock Calibration & Org Resolutio
     const rejected = await offlineService.resolveActiveOrganizationId('org-default-offline');
     expect(rejected).toBeNull();
   });
+
+  it('يمسح بصمة الكاش المحلي للأصناف عند الاستدعاء لضمان مزامنة فورية في الكاشير', () => {
+    const syncKey = `tripro_products_last_synced_${TEST_ORG_ID}`;
+    storageMap.set(syncKey, Date.now().toString());
+    expect(storageMap.has(syncKey)).toBe(true);
+
+    offlineService.invalidateProductsCache(TEST_ORG_ID);
+    expect(storageMap.has(syncKey)).toBe(false);
+  });
 });

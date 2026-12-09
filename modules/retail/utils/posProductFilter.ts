@@ -1,3 +1,5 @@
+import { getCategoryAncestors } from '../../../utils/categoryTree';
+
 /**
  * TriPro ERP — POS Product Filter & Classification Helpers
  * تصفية أصناف نقاط البيع لاستبعاد الخامات ومواد التعبئة والمنتجات غير النشطة
@@ -6,6 +8,9 @@
 export interface PosCategoryLike {
   id?: string | null;
   name?: string | null;
+  parent_id?: string | null;
+  image_url?: string | null;
+  display_order?: number | null;
 }
 
 const NON_SELLABLE_TYPES = new Set([
@@ -108,9 +113,11 @@ export function isPosSellableProduct(
     categoryNames.push(product.category.trim().toLowerCase());
   }
   if (product.category_id && Array.isArray(categories) && categories.length > 0) {
-    const matchedCat = categories.find(c => c.id === product.category_id);
-    if (matchedCat?.name) {
-      categoryNames.push(String(matchedCat.name).trim().toLowerCase());
+    const ancestors = getCategoryAncestors(product.category_id, categories);
+    for (const cat of ancestors) {
+      if (cat?.name) {
+        categoryNames.push(String(cat.name).trim().toLowerCase());
+      }
     }
   }
 
@@ -124,12 +131,23 @@ export function isPosSellableProduct(
 }
 
 /**
- * التحقق مما إذا كان التصنيف نفسه يخص الخامات أو التعبئة لاستبعاده من شريط أقسام الكاشير
+ * التحقق مما إذا كان التصنيف نفسه (أو أحد آبائه) يخص الخامات أو التعبئة لاستبعاده من شريط أقسام الكاشير
  */
-export function isPosSellableCategory(category: PosCategoryLike | null | undefined): boolean {
+export function isPosSellableCategory(
+  category: PosCategoryLike | null | undefined,
+  allCategories?: PosCategoryLike[]
+): boolean {
   if (!category?.name) return false;
-  const catName = String(category.name).trim().toLowerCase();
-  return !NON_SELLABLE_CATEGORY_KEYWORDS.some(kw => catName.includes(kw.toLowerCase()));
+  const chain =
+    category.id && Array.isArray(allCategories) && allCategories.length > 0
+      ? getCategoryAncestors(category.id, allCategories)
+      : [category];
+
+  const categoriesToCheck = chain.length > 0 ? chain : [category];
+  return !categoriesToCheck.some((cat) => {
+    const catName = String(cat?.name || '').trim().toLowerCase();
+    return catName ? NON_SELLABLE_CATEGORY_KEYWORDS.some(kw => catName.includes(kw.toLowerCase())) : false;
+  });
 }
 
 /**

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 
 vi.mock('../../../../context/AuthContext', () => ({
   useAuth: () => ({ logout: vi.fn() }),
@@ -321,5 +321,134 @@ describe('Pastry POS Touch & Component Enhancements', () => {
 
     fireEvent.click(screen.getByTitle('تحديد وزن المرتجع باللمس'));
     expect(screen.getByText('تحديد الوزن المرتجع')).toBeDefined();
+  });
+
+  it('PastryTouchCatalog supports 3+ level hierarchical category drill-down (التورت -> مقاس 18 -> هاف)', () => {
+    const onSelect = vi.fn();
+    render(
+      <PastryTouchCatalog
+        products={[
+          {
+            id: 'cake-18-half',
+            name: 'تورتة 18 هاف نوتيلا وفانيليا',
+            sales_price: 380,
+            unit: 'تورتة',
+            category_id: 'cat-18-half',
+            is_active: true,
+          } as any,
+          {
+            id: 'cake-18-plain',
+            name: 'تورتة 18 سادة شوكولاتة',
+            sales_price: 350,
+            unit: 'تورتة',
+            category_id: 'cat-18-plain',
+            is_active: true,
+          } as any,
+          {
+            id: 'cake-24-caramel',
+            name: 'تورتة 24 كراميل',
+            sales_price: 490,
+            unit: 'تورتة',
+            category_id: 'cat-24',
+            is_active: true,
+          } as any,
+          {
+            id: 'gateau-1',
+            name: 'جاتوه شوكولاتة فرنساوي',
+            sales_price: 45,
+            unit: 'قطعة',
+            category_id: 'cat-gateau',
+            is_active: true,
+          } as any,
+        ]}
+        categories={[
+          { id: 'cat-torte', name: 'التورت', parent_id: null, display_order: 1 },
+          { id: 'cat-gateau', name: 'الجاتوهات', parent_id: null, display_order: 2 },
+          { id: 'cat-18', name: 'تورت مقاس 18', parent_id: 'cat-torte', display_order: 1 },
+          { id: 'cat-24', name: 'تورت مقاس 24', parent_id: 'cat-torte', display_order: 2 },
+          { id: 'cat-18-half', name: 'تورت مقاس 18 هاف', parent_id: 'cat-18', display_order: 1 },
+          { id: 'cat-18-plain', name: 'تورت مقاس 18 سادة', parent_id: 'cat-18', display_order: 2 },
+        ]}
+        searchQuery=""
+        currencySymbol="ج.م"
+        pricingTier="retail"
+        onSelectProduct={onSelect}
+      />
+    );
+
+    // Initially only Level 1 root categories appear in top bar (subcategories hidden until parent clicked)
+    expect(screen.getByText('التورت')).toBeDefined();
+    expect(screen.getByText('الجاتوهات')).toBeDefined();
+    expect(screen.queryByTestId('pastry-subcategory-bar')).toBeNull();
+    expect(screen.queryByText('تورت مقاس 18')).toBeNull();
+
+    // Step 1: Click root category "التورت" -> opens Level 2 sizes
+    fireEvent.click(screen.getByText('التورت'));
+    const subBar1 = screen.getByTestId('pastry-subcategory-bar');
+    expect(within(subBar1).getByText('كل التورت')).toBeDefined();
+    expect(within(subBar1).getByText('تورت مقاس 18')).toBeDefined();
+    expect(within(subBar1).getByText('تورت مقاس 24')).toBeDefined();
+    expect(screen.queryByText('جاتوه شوكولاتة فرنساوي')).toBeNull();
+    expect(screen.getByText('تورتة 24 كراميل')).toBeDefined();
+
+    // Step 2: Click "تورت مقاس 18" -> opens Level 3 ("تورت مقاس 18 هاف", "تورت مقاس 18 سادة")
+    fireEvent.click(within(subBar1).getByText('تورت مقاس 18'));
+    const subBar2 = screen.getByTestId('pastry-subcategory-bar');
+    expect(within(subBar2).getByText('رجوع')).toBeDefined();
+    expect(within(subBar2).getByText('كل تورت مقاس 18')).toBeDefined();
+    expect(within(subBar2).getByText('تورت مقاس 18 هاف')).toBeDefined();
+    expect(within(subBar2).getByText('تورت مقاس 18 سادة')).toBeDefined();
+    expect(screen.queryByText('تورتة 24 كراميل')).toBeNull();
+
+    // Step 3: Click "تورت مقاس 18 هاف" -> displays only products inside that sub-sub-category
+    fireEvent.click(within(subBar2).getByText('تورت مقاس 18 هاف'));
+    expect(screen.getByText('تورتة 18 هاف نوتيلا وفانيليا')).toBeDefined();
+    expect(screen.queryByText('تورتة 18 سادة شوكولاتة')).toBeNull();
+
+    // Click product to ensure selection still works at level 3
+    fireEvent.click(screen.getByText('تورتة 18 هاف نوتيلا وفانيليا'));
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'cake-18-half' }));
+
+    // Step 4: Navigate back one level via "رجوع"
+    fireEvent.click(within(screen.getByTestId('pastry-subcategory-bar')).getByText('رجوع'));
+    expect(screen.getByText('تورتة 18 سادة شوكولاتة')).toBeDefined();
+    expect(screen.getByText('تورتة 18 هاف نوتيلا وفانيليا')).toBeDefined();
+  });
+
+  it('PastryTouchCatalog shows newly created child subcategories even when they have 0 products yet', () => {
+    render(
+      <PastryTouchCatalog
+        products={[
+          {
+            id: 'cake-18-1',
+            name: 'تورتة 18 شوكولاتة',
+            sales_price: 350,
+            unit: 'تورتة',
+            category_id: 'cat-18',
+            is_active: true,
+          } as any,
+        ]}
+        categories={[
+          { id: 'cat-torte', name: 'التورت', parent_id: null, display_order: 1 },
+          { id: 'cat-empty-root', name: 'آيس كريم', parent_id: null, display_order: 2 },
+          { id: 'cat-18', name: 'تورت مقاس 18', parent_id: 'cat-torte', display_order: 1 },
+          { id: 'cat-12', name: 'تورت مقاس 12', parent_id: 'cat-torte', display_order: 2 },
+        ]}
+        searchQuery=""
+        currencySymbol="ج.م"
+        pricingTier="retail"
+        onSelectProduct={vi.fn()}
+      />
+    );
+
+    // Unused root categories stay hidden, while active root opens all its child subcategories including empty ones
+    expect(screen.queryByText('آيس كريم')).toBeNull();
+    fireEvent.click(screen.getByText('التورت'));
+    const subBar = screen.getByTestId('pastry-subcategory-bar');
+    expect(within(subBar).getByText('تورت مقاس 18')).toBeDefined();
+    expect(within(subBar).getByText('تورت مقاس 12')).toBeDefined();
+
+    fireEvent.click(within(subBar).getByText('تورت مقاس 12'));
+    expect(screen.getByText('لا توجد أصناف بيع مطابقة في هذا القسم')).toBeDefined();
   });
 });

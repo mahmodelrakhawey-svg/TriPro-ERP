@@ -336,8 +336,14 @@ export interface Warehouse {
 export interface Category {
   id: string;
   name: string;
+  parent_id?: string | null;
+  description?: string | null;
+  image_url?: string | null;
+  display_order?: number | null;
   price?: number;
   default_inventory_account_id?: string | null;
+  default_cogs_account_id?: string | null;
+  default_sales_account_id?: string | null;
 }
 
 export interface Product {
@@ -713,6 +719,7 @@ export interface RestaurantTable {
 export interface MenuCategory {
   id: string;
   name: string;
+  parent_id?: string | null;
   display_order: number;
   created_at: string;
   updated_at: string;

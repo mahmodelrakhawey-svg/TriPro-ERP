@@ -422,6 +422,7 @@
   ],
   "fn_prevent_duplicate_voucher_reference": [],
   "fn_prevent_entries_in_locked_periods": [],
+  "fn_prevent_item_category_cycle": [],
   "fn_prevent_journal_lines_in_locked_periods": [],
   "fn_prevent_rogue_warehouse_duplicates": [],
   "fn_process_approval_action": [

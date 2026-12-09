@@ -127,7 +127,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
     const queryKey = QUERY_KEYS.products(targetOrgId);
 
     if (force) {
-      queryClient.invalidateQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
     }
 
     try {
@@ -143,7 +143,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
           }
           return (res.data || []) as Product[];
         },
-        staleTime: STALE_TIMES.MASTER_DATA,
+        staleTime: force ? 0 : STALE_TIMES.MASTER_DATA,
       });
 
       if (loadedProducts && loadedProducts.length > 0) {
@@ -162,7 +162,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
   const fetchWarehouses = useCallback(async (force = false) => {
     if (!targetOrgId || targetOrgId === 'org-default-offline') return;
     const queryKey = QUERY_KEYS.warehouses(targetOrgId);
-    if (force) queryClient.invalidateQueries({ queryKey });
+    if (force) await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
 
     try {
       const loaded = await queryClient.fetchQuery({
@@ -176,7 +176,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
           if (error) throw error;
           return (data as Warehouse[]) || [];
         },
-        staleTime: STALE_TIMES.MASTER_DATA,
+        staleTime: force ? 0 : STALE_TIMES.MASTER_DATA,
       });
       setWarehouses(loaded.length > 0 ? loaded : (currentUser?.role === 'demo' ? DEFAULT_OFFLINE_WAREHOUSES : []));
     } catch (err) {
@@ -187,7 +187,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
   const fetchCategories = useCallback(async (force = false) => {
     if (!targetOrgId || targetOrgId === 'org-default-offline') return;
     const queryKey = QUERY_KEYS.categories(targetOrgId);
-    if (force) queryClient.invalidateQueries({ queryKey });
+    if (force) await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
 
     try {
       const loaded = await queryClient.fetchQuery({
@@ -201,7 +201,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
           if (error) throw error;
           return (data as Category[]) || [];
         },
-        staleTime: STALE_TIMES.MASTER_DATA,
+        staleTime: force ? 0 : STALE_TIMES.MASTER_DATA,
       });
       setCategories(loaded.length > 0 ? loaded : (currentUser?.role === 'demo' ? DEFAULT_OFFLINE_CATEGORIES : []));
     } catch (err) {
@@ -212,7 +212,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
   const fetchTransfers = useCallback(async (force = false) => {
     if (!targetOrgId || targetOrgId === 'org-default-offline') return;
     const queryKey = QUERY_KEYS.transfers(targetOrgId);
-    if (force) queryClient.invalidateQueries({ queryKey });
+    if (force) await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
 
     try {
       const loaded = await queryClient.fetchQuery({
@@ -227,7 +227,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
           if (error) throw error;
           return (data as StockTransfer[]) || [];
         },
-        staleTime: STALE_TIMES.TRANSACTIONS,
+        staleTime: force ? 0 : STALE_TIMES.TRANSACTIONS,
       });
       setTransfers(loaded || []);
     } catch (err) {
@@ -280,6 +280,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
         logger.error('Error recalculating stock in ProductProvider:', error);
       } else {
         showToast?.('تم تحديث المخزون بنجاح ✅', 'success');
+        offlineService.invalidateProductsCache(effectiveOrg);
         invalidateProducts(targetOrgId);
         await fetchProducts(true);
       }
@@ -347,6 +348,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
 
     showToast?.('تمت إضافة الصنف بنجاح ✅', 'success');
     logActivity?.('إضافة صنف', `تمت إضافة الصنف: ${data.name || ''}`);
+    offlineService.invalidateProductsCache(effectiveOrg);
     invalidateProducts(targetOrgId);
     await fetchProducts(true);
     return p as Product;
@@ -405,6 +407,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
 
     showToast?.('تم تحديث بيانات الصنف بنجاح ✅', 'success');
     logActivity?.('تعديل صنف', `تم تعديل بيانات الصنف رقم: ${id}`);
+    offlineService.invalidateProductsCache(effectiveOrg);
     invalidateProducts(targetOrgId);
     await fetchProducts(true);
   }, [targetOrgId, currentUser, logActivity, showToast, fetchProducts]);
@@ -435,6 +438,7 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
 
     showToast?.('تم نقل الصنف إلى سلة المحذوفات', 'success');
     logActivity?.('حذف صنف', `تم حذف الصنف رقم: ${id}`);
+    offlineService.invalidateProductsCache(effectiveOrg);
     invalidateProducts(targetOrgId);
     await fetchProducts(true);
   }, [targetOrgId, currentUser, logActivity, showToast, fetchProducts]);
@@ -539,9 +543,9 @@ export const ProductProvider: React.FC<ProductProviderProps> = ({
     addWastage,
     produceItem,
     refreshProducts: () => fetchProducts(true),
-    refreshWarehouses: fetchWarehouses,
-    refreshCategories: fetchCategories,
-    refreshTransfers: fetchTransfers,
+    refreshWarehouses: () => fetchWarehouses(true),
+    refreshCategories: () => fetchCategories(true),
+    refreshTransfers: () => fetchTransfers(true),
   }), [
     products,
     warehouses,

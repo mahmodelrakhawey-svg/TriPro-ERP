@@ -1,5 +1,6 @@
 import { supabase } from '../../../supabaseClient';
 import { logger } from '../../../utils/logger';
+import { getCategoryAncestors } from '../../../utils/categoryTree';
 import type { Item } from '../ProductManager';
 
 export const FINISHED_GOODS_CATEGORY_NAMES = [
@@ -70,6 +71,18 @@ export function countRawItemsNeedingSync(
   ).length;
 }
 
+export function getFinishedGoodsCategoryIds(categories: any[]): Set<string> {
+  const ids = new Set<string>();
+  for (const cat of categories || []) {
+    if (!cat?.id) continue;
+    const ancestors = getCategoryAncestors(cat.id, categories);
+    if (ancestors.some((a) => FINISHED_GOODS_CATEGORY_NAMES.includes(String(a?.name || '')))) {
+      ids.add(cat.id);
+    }
+  }
+  return ids;
+}
+
 /**
  * Counts finished goods products still linked to general/raw inventory instead of finished goods account.
  */
@@ -92,9 +105,7 @@ export function countFinishedGoodsItemsNeedingSync(
     settings?.account_mappings?.INVENTORY_RAW_MATERIALS ||
     DEFAULT_RAW_MATERIAL_ACC;
 
-  const finishedCatIds = new Set(
-    categories.filter((c) => FINISHED_GOODS_CATEGORY_NAMES.includes(c.name)).map((c) => c.id)
-  );
+  const finishedCatIds = getFinishedGoodsCategoryIds(categories);
 
   return (products || []).filter((p) => {
     const isTargetCategory = p.category_id && finishedCatIds.has(p.category_id);
@@ -322,9 +333,7 @@ export async function syncFinishedGoodsAccountsService(params: {
     return;
   }
 
-  const finishedCatIds = new Set(
-    categories.filter((c) => FINISHED_GOODS_CATEGORY_NAMES.includes(c.name)).map((c) => c.id)
-  );
+  const finishedCatIds = getFinishedGoodsCategoryIds(categories);
 
   const allProds = contextProducts || [];
   const candidates = allProds.filter((p) => {
@@ -356,12 +365,12 @@ export async function syncFinishedGoodsAccountsService(params: {
   const updatedTotal = await batchUpdateProductsInventoryAccount(candidateIds, finishedGoodsAcc);
 
   const orgId = targetOrgId || (currentUser as any)?.organization_id;
-  if (orgId) {
+  if (orgId && finishedCatIds.size > 0) {
     await supabase
       .from('item_categories')
       .update({ default_inventory_account_id: finishedGoodsAcc })
       .eq('organization_id', orgId)
-      .in('name', FINISHED_GOODS_CATEGORY_NAMES);
+      .in('id', Array.from(finishedCatIds));
   }
 
   await refresh();

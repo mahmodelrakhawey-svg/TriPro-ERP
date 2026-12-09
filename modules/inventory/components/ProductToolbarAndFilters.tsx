@@ -19,6 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { Item } from '../ProductManager';
+import { flattenCategoryTree } from '../../../utils/categoryTree';
 
 export interface ProductToolbarAndFiltersProps {
   items: Item[];
@@ -321,9 +322,9 @@ export const ProductToolbarAndFilters: React.FC<ProductToolbarAndFiltersProps> =
                 title="تغيير تصنيف الأصناف المحددة"
               >
                 <option value="">تغيير التصنيف...</option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name} {(cat as any).description ? ` (${(cat as any).description})` : ''}
+                {flattenCategoryTree(categories).map(({ category: cat, pathLabel }) => (
+                  <option key={cat.id!} value={cat.id!}>
+                    {pathLabel} {cat.description ? ` (${cat.description})` : ''}
                   </option>
                 ))}
               </select>
@@ -376,8 +377,10 @@ export const ProductToolbarAndFilters: React.FC<ProductToolbarAndFiltersProps> =
               className="w-full border rounded-lg p-2.5 bg-white text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-emerald-500"
             >
               <option value="all">-- كل التصنيفات --</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>{cat.name}</option>
+              {flattenCategoryTree(categories).map(({ category: cat, depth }) => (
+                <option key={cat.id!} value={cat.id!}>
+                  {depth > 0 ? `${'\u00A0\u00A0'.repeat(depth)}↳ ${cat.name}` : cat.name}
+                </option>
               ))}
             </select>
           </div>
