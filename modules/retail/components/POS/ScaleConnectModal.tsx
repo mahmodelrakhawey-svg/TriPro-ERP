@@ -107,8 +107,8 @@ export default function ScaleConnectModal({ isOpen, onClose, onApplyWeight }: Sc
   ];
 
   return (
-    <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-4" dir="rtl">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl animate-in zoom-in-95">
+    <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4" dir="rtl">
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-4 sm:p-6 space-y-4 shadow-2xl animate-in zoom-in-95 max-h-[92dvh] overflow-y-auto">
         
         {/* Header */}
         <div className="flex justify-between items-center pb-3 border-b border-slate-800">

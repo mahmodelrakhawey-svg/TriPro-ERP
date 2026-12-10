@@ -19,6 +19,7 @@ import {
   Cake,
   LayoutGrid
 } from 'lucide-react';
+import './retailPosLayout.css';
 
 export interface RetailPosHeaderProps {
   scaleReading: { connected: boolean; weight: number };
@@ -89,44 +90,44 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
     }
   };
   return (
-    <header className="bg-slate-950/80 backdrop-blur border-b border-slate-800 px-4 lg:px-6 py-3 flex flex-wrap justify-between items-center gap-3 shadow-lg sticky top-0 z-40 print:hidden">
-      <div className="flex items-center gap-3">
-        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-lg ${
+    <header className="pos-header bg-slate-950/80 backdrop-blur border-b border-slate-800 flex flex-wrap justify-between items-center shadow-lg sticky top-0 z-40 print:hidden">
+      <div className="pos-header-brand flex items-center shrink-0">
+        <div className={`pos-header-logo rounded-xl flex items-center justify-center shadow-lg shrink-0 ${
           isPastryTouchMode
             ? 'bg-amber-500 shadow-amber-500/20'
             : 'bg-indigo-600 shadow-indigo-500/20'
         }`}>
           {isPastryTouchMode ? (
-            <Cake className="text-slate-950" size={22} />
+            <Cake className="text-slate-950" size={20} />
           ) : (
-            <ShoppingCart className="text-white" size={22} />
+            <ShoppingCart className="text-white" size={20} />
           )}
         </div>
         <div>
-          <h1 className="font-black text-lg tracking-tight text-white">
+          <h1 className="pos-header-title font-black tracking-tight text-white whitespace-nowrap">
             {isPastryTouchMode ? 'نقطة بيع الحلواني (تاتش)' : 'نقطة بيع التجزئة السريعة'}
           </h1>
-          <span className={`text-xs font-bold ${isPastryTouchMode ? 'text-amber-400' : 'text-indigo-400'}`}>
+          <span className={`pos-header-subtitle block font-bold whitespace-nowrap ${isPastryTouchMode ? 'text-amber-400' : 'text-indigo-400'}`}>
             {isPastryTouchMode ? 'وضع الحلواني واللمس + الميزان والباركود' : 'TriPro ERP V52.0 (هايبرماركت)'}
           </span>
         </div>
       </div>
 
       {/* Network & Active Shift Indicators */}
-      <div className="flex flex-wrap items-center gap-2 lg:gap-3">
+      <div className="pos-header-controls flex flex-wrap items-center">
         {/* 🎂 Toggle Pastry Touch Grid vs Classic Barcode Mode */}
         {onTogglePastryTouchMode && (
           <button
             type="button"
             onClick={onTogglePastryTouchMode}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black transition-all border ${
+            className={`pos-header-btn flex items-center gap-1 rounded-full font-black transition-all border ${
               isPastryTouchMode
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 hover:bg-amber-500/30'
                 : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
             }`}
             title={isPastryTouchMode ? 'التبديل إلى وضع الباركود الكلاسيكي (هايبرماركت)' : 'التبديل إلى وضع الحلواني واللمس بالأقسام'}
           >
-            <LayoutGrid size={14} />
+            <LayoutGrid size={13} />
             <span>{isPastryTouchMode ? 'وضع الحلواني (تاتش)' : 'تفعيل وضع التاتش'}</span>
           </button>
         )}
@@ -134,55 +135,57 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
         {/* ⚖️ Live Scale Connection Badge */}
         <button
           onClick={onOpenScaleModal}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black transition-all ${
+          className={`pos-header-btn flex items-center gap-1 rounded-full font-black transition-all ${
             scaleReading.connected
               ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-800 animate-pulse'
               : 'bg-slate-900 text-slate-400 border border-slate-800 hover:border-slate-700'
           }`}
           title="ربط الميزان الإلكتروني المباشر (Direct Serial Scale)"
         >
-          <Scale size={14} className={scaleReading.connected ? 'text-emerald-400' : 'text-slate-500'} />
+          <Scale size={13} className={scaleReading.connected ? 'text-emerald-400' : 'text-slate-500'} />
           <span>
             {scaleReading.connected ? `${scaleReading.weight.toFixed(3)} كجم` : 'ربط الميزان'}
           </span>
         </button>
 
-        <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-black transition-all ${
+        <div className={`pos-header-btn flex items-center gap-1.5 rounded-full font-black transition-all ${
           isOnline ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-800' : 'bg-amber-950/80 text-amber-400 border border-amber-800'
         }`}>
           {isOnline ? (
             <>
-              <Wifi size={14} className="animate-pulse" /> متصل بالإنترنت
+              <Wifi size={13} className="animate-pulse shrink-0" /> <span>متصل بالإنترنت</span>
             </>
           ) : (
             <>
-              <WifiOff size={14} /> وضع أوفلاين
+              <WifiOff size={13} className="shrink-0" /> <span>وضع أوفلاين</span>
             </>
           )}
         </div>
 
         {activeShift && (
-          <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-xl text-sm">
-            <span className="flex items-center gap-1.5 font-bold text-slate-300">
-              <User size={14} className="text-slate-400" />
-              {cashierDisplayName}
+          <div className="pos-header-shift-bar bg-slate-900 border border-slate-800 rounded-xl text-xs max-w-full">
+            <span className="pos-header-identity flex items-center gap-1 font-bold text-slate-300 truncate" title={cashierDisplayName}>
+              <User size={13} className="text-slate-400 shrink-0" />
+              <span className="truncate">{cashierDisplayName}</span>
             </span>
-            <span className="text-indigo-400 font-black">{selectedTerminal?.name}</span>
-            <span className="h-4 w-px bg-slate-800" />
+            <span className="pos-header-identity text-indigo-400 font-black truncate" title={selectedTerminal?.name}>
+              {selectedTerminal?.name}
+            </span>
+            <span className="h-3.5 w-px bg-slate-800 shrink-0" />
 
             {/* 💵 Live Cash Drawer Balance Badge */}
             <div 
-              className="flex items-center gap-1.5 bg-emerald-950/90 border border-emerald-800/80 px-2.5 py-1 rounded-lg text-xs font-bold text-emerald-400 shadow-sm"
+              className="pos-header-btn flex items-center gap-1 bg-emerald-950/90 border border-emerald-800/80 rounded-lg font-bold text-emerald-400 shadow-sm"
               title={`الرصيد التقديري في الدرج: ${shiftFinancials.drawerCash.toFixed(2)} ${currencySymbol}`}
             >
-              <Banknote size={14} className="text-emerald-400" />
+              <Banknote size={13} className="text-emerald-400 shrink-0" />
               <span>الدرج: <span className="font-mono">{shiftFinancials.drawerCash.toFixed(2)}</span> {currencySymbol}</span>
             </div>
 
             {/* 🔄 POS Returns */}
             <button 
               onClick={onOpenReturnModal}
-              className="text-xs bg-blue-950/80 border border-blue-900/50 hover:bg-blue-900 text-blue-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+              className="pos-header-btn bg-blue-950/80 border border-blue-900/50 hover:bg-blue-900 text-blue-300 rounded-lg flex items-center gap-1 font-bold transition-all"
               title="مرتجع مبيعات (يتطلب تمرير كارت باركود المشرف أو إدخال الرمز)"
             >
               <RotateCcw size={12} />
@@ -193,7 +196,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             {['admin', 'manager', 'owner', 'super_admin', 'pos_supervisor', 'retail_supervisor', 'bakery_branch_supervisor'].includes(currentUser?.role || '') && (
               <button 
                 onClick={onOpenBadgePrint}
-                className="text-xs bg-indigo-950/80 border border-indigo-900/50 hover:bg-indigo-900 text-indigo-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+                className="pos-header-btn bg-indigo-950/80 border border-indigo-900/50 hover:bg-indigo-900 text-indigo-300 rounded-lg flex items-center gap-1 font-bold transition-all"
                 title="طباعة شارة باركود المشرف / الهيد كاشير"
               >
                 <ShieldCheck size={12} />
@@ -204,7 +207,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             {/* 💵 Cash Drop */}
             <button 
               onClick={onOpenCashDrop}
-              className="text-xs bg-amber-950/80 border border-amber-900/50 hover:bg-amber-900 text-amber-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+              className="pos-header-btn bg-amber-950/80 border border-amber-900/50 hover:bg-amber-900 text-amber-300 rounded-lg flex items-center gap-1 font-bold transition-all"
               title="سحب وتفريغ نقدية من الدرج إلى الإدارة"
             >
               <Banknote size={12} />
@@ -214,7 +217,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             {/* 📺 Dual-Screen Customer Display */}
             <button 
               onClick={() => window.open('#/retail/customer-display', 'TriProCustomerDisplay', 'width=1200,height=800')}
-              className="text-xs bg-purple-950/80 border border-purple-900/50 hover:bg-purple-900 text-purple-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+              className="pos-header-btn bg-purple-950/80 border border-purple-900/50 hover:bg-purple-900 text-purple-300 rounded-lg flex items-center gap-1 font-bold transition-all"
               title="فتح شاشة العميل الخلفية (Dual Screen)"
             >
               <Monitor size={12} />
@@ -223,7 +226,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
 
             <button 
               onClick={onOpenHeldModal}
-              className="text-xs bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+              className="pos-header-btn bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-300 rounded-lg flex items-center gap-1 font-bold transition-all"
             >
               <Pause size={12} /> 
               <span>المعلقة (F7)</span>
@@ -237,7 +240,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             <button 
               onClick={onSyncProducts} 
               disabled={isSyncingProducts}
-              className="text-xs bg-slate-800 border border-slate-700 hover:bg-slate-700 disabled:opacity-50 text-slate-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+              className="pos-header-btn bg-slate-800 border border-slate-700 hover:bg-slate-700 disabled:opacity-50 text-slate-300 rounded-lg flex items-center gap-1 font-bold transition-all"
             >
               <RefreshCw size={12} className={isSyncingProducts ? 'animate-spin' : ''} /> 
               {isSyncingProducts ? 'جاري التحديث...' : 'تحديث'}
@@ -245,7 +248,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
 
             <button 
               onClick={onOpenCloseShiftModal} 
-              className="text-xs bg-red-950/80 border border-red-900/50 hover:bg-red-900 text-red-400 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+              className="pos-header-btn bg-red-950/80 border border-red-900/50 hover:bg-red-900 text-red-400 rounded-lg flex items-center gap-1 font-bold transition-all"
             >
               <Lock size={12} /> إغلاق
             </button>
@@ -257,7 +260,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
                   try { secureStorage.setItem('tripro_default_pos_mode', 'restaurant'); } catch {}
                   window.location.hash = '#/pos';
                 }}
-                className="text-xs bg-amber-950/80 border border-amber-900/50 hover:bg-amber-900 text-amber-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+                className="pos-header-btn bg-amber-950/80 border border-amber-900/50 hover:bg-amber-900 text-amber-300 rounded-lg flex items-center gap-1 font-bold transition-all"
                 title="التبديل إلى كاشير المطاعم ونقاط بيع الصالة والسفري"
               >
                 <Utensils size={12} />
@@ -269,7 +272,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             {['admin', 'manager', 'owner', 'super_admin', 'accountant', 'cfo', 'bakery_branch_supervisor', 'bakery_cost_controller', 'bakery_cfo'].includes(currentUser?.role || '') && (
               <button 
                 onClick={() => { window.location.hash = '#/dashboard'; }}
-                className="text-xs bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-300 px-2.5 py-1 rounded-lg flex items-center gap-1 font-bold transition-all"
+                className="pos-header-btn bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-300 rounded-lg flex items-center gap-1 font-bold transition-all"
                 title="العودة للوحة الإدارة العامة ERP"
               >
                 <span>لوحة الإدارة</span>
@@ -278,7 +281,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
           </div>
         )}
         {!activeShift && (
-          <span className="text-xs text-slate-300 font-bold flex items-center gap-1 bg-slate-900 border border-slate-800 px-2.5 py-1.5 rounded-xl">
+          <span className="pos-header-btn text-slate-300 font-bold flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-xl">
             <User size={13} className="text-slate-400" />
             {cashierDisplayName}
           </span>
@@ -288,7 +291,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             onClick={handleLogout}
-            className={`text-xs px-3 py-1.5 rounded-xl flex items-center gap-1.5 font-bold transition-all shadow-xs border ${
+            className={`pos-header-btn rounded-xl flex items-center gap-1 font-bold transition-all shadow-xs border ${
               confirmingLogout
                 ? 'bg-rose-600 border-rose-500 text-white hover:bg-rose-500'
                 : 'bg-rose-950/80 border-rose-900/60 hover:bg-rose-900 text-rose-300'
@@ -302,7 +305,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             <button
               type="button"
               onClick={() => setConfirmingLogout(false)}
-              className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded-xl font-bold border border-slate-700"
+              className="pos-header-btn bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-bold border border-slate-700"
             >
               إلغاء
             </button>

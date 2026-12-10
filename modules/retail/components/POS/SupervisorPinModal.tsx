@@ -112,12 +112,12 @@ export default function SupervisorPinModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 overflow-hidden animate-in fade-in zoom-in duration-150">
+    <div className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh] animate-in fade-in zoom-in duration-150">
         {/* Header */}
-        <div className="bg-gradient-to-r from-red-600 to-rose-700 text-white p-4 flex items-center justify-between">
-          <div className="flex items-center gap-2 font-bold">
-            <ShieldCheck size={22} className="text-rose-200" />
+        <div className="bg-gradient-to-r from-red-600 to-rose-700 text-white p-3.5 sm:p-4 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2 font-bold text-sm sm:text-base">
+            <ShieldCheck size={20} className="text-rose-200" />
             <span>تصريح المشرف (Supervisor PIN)</span>
           </div>
           <button onClick={onClose} className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors">
@@ -126,7 +126,7 @@ export default function SupervisorPinModal({
         </div>
 
         {/* Body */}
-        <div className="p-6">
+        <div className="p-4 sm:p-6 overflow-y-auto min-h-0">
           <div className="text-center mb-4">
             <div className="w-12 h-12 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto mb-2 border border-red-100">
               <Lock size={22} />

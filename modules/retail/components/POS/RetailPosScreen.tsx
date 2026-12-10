@@ -65,6 +65,7 @@ import RetailPosShortcutsFooter from './RetailPosShortcutsFooter';
 import PastryTouchCatalog from './PastryTouchCatalog';
 import { TouchNumpadModal, TouchKeyboardModal } from './TouchInputModals';
 import { isPosSellableProduct, isWeightProduct } from '../../utils/posProductFilter';
+import './retailPosLayout.css';
 
 type CartItem = PosCartItem;
 
@@ -1517,7 +1518,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     null;
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden print:min-h-0 print:h-auto print:overflow-visible bg-slate-900 print:bg-white text-slate-100 flex flex-col font-sans select-none" dir="rtl">
+    <div className="pos-shell bg-slate-900 print:bg-white text-slate-100 font-sans select-none" dir="rtl">
       
       <RetailPosHeader
         scaleReading={scaleReading}
@@ -1555,41 +1556,9 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         />
       ) : (
         /* 🛒 Main Cashier Interface */
-        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden print:hidden">
-          
-          {/* Left Column (Scanned Items & Cart) */}
-          <RetailPosCartTable
-            barcodeInput={barcodeInput}
-            setBarcodeInput={setBarcodeInput}
-            barcodeInputRef={barcodeInputRef}
-            handleBarcodeSubmit={handleBarcodeSubmit}
-            searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
-            searchResults={searchResults}
-            addToCart={addToCart}
-            onSelectSearchResult={handleCatalogProductSelect}
-            pricingTier={pricingTier}
-            setPricingTier={setPricingTier}
-            cart={cart}
-            currencySymbol={currencySymbol}
-            updateQuantity={updateQuantity}
-            onVoidItem={handleVoidCartItem}
-            onSplitCartLine={(lineId) => {
-              const splitId = splitCartLine(lineId);
-              if (splitId) {
-                showToast('تم فصل قطعة واحدة لكتابة ملاحظة خاصة بها', 'info');
-              }
-            }}
-            appliedPromotions={appliedPromotions}
-            subtotal={subtotal}
-            totalPromoDiscount={totalPromoDiscount}
-            totalDiscount={totalDiscount}
-            couponDiscount={couponDiscount}
-            isTaxEnabled={isTaxEnabled}
-            vatRate={vatRate}
-            tax={tax}
-            total={total}
-            catalogNode={layoutMode === 'pastry_touch' ? (
+        <div className="pos-workspace print:hidden" data-layout={layoutMode}>
+          {layoutMode === 'pastry_touch' && (
+            <section className="pos-area-catalog" aria-label="كتالوج الأصناف والتصنيفات">
               <PastryTouchCatalog
                 products={catalogProducts}
                 categories={menuCategories}
@@ -1599,109 +1568,147 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                 warehouseId={activeWarehouseId}
                 onSelectProduct={handleCatalogProductSelect}
               />
-            ) : undefined}
-            onOpenTouchBarcodePad={() => setTouchNumpadState({
-              isOpen: true,
-              mode: 'barcode',
-              title: 'إدخال الباركود / كود الصنف باللمس',
-              subtitle: 'اكتب رقم الباركود أو PLU ثم اضغط تأكيد',
-              initialValue: barcodeInput,
-              allowDecimal: false,
-            })}
-            onOpenTouchSearchKeyboard={() => setTouchKeyboardState({
-              isOpen: true,
-              mode: 'product_search',
-              title: 'بحث باللمس عن صنف',
-              placeholder: 'اكتب اسم التورتة أو الجاتوه أو الصنف...',
-              initialValue: searchQuery,
-            })}
-            onEditItemQuantityTouch={(item) => {
-              const isW = item.weight !== undefined;
-              setTouchNumpadState({
-                isOpen: true,
-                mode: isW ? 'weight_edit' : 'qty_edit',
-                title: isW ? `تعديل وزن: ${item.product.name}` : `تعديل كمية: ${item.product.name}`,
-                initialValue: String(isW ? item.weight : item.quantity),
-                allowDecimal: isW,
-                unitLabel: isW ? 'كجم' : (item.uomName || 'حبة'),
-                targetCartItem: item,
-              });
-            }}
-            onEditItemNote={(item) => setTouchKeyboardState({
-              isOpen: true,
-              mode: 'item_note',
-              title: `ملاحظة الصنف: ${item.product.name}`,
-              placeholder: 'مثال: يكتب على التورتة كل عام وأنتم بخير...',
-              initialValue: item.note || '',
-              quickPresets: PASTRY_NOTE_PRESETS,
-              targetCartItem: item,
-            })}
-          />
+            </section>
+          )}
 
-          {/* Right Column (Payment & Quick Keys) */}
-          <RetailPosPaymentPanel
-            selectedCustomer={selectedCustomer}
-            setSelectedCustomer={setSelectedCustomer}
-            customerSearch={customerSearch}
-            setCustomerSearch={setCustomerSearch}
-            customerResults={customerResults}
-            setCustomerResults={setCustomerResults}
-            onOpenSplitPayment={() => setIsSplitPaymentOpen(true)}
-            appliedCoupon={appliedCoupon}
-            couponDiscount={couponDiscount}
-            couponInput={couponInput}
-            setCouponInput={setCouponInput}
-            onApplyCoupon={handleApplyCoupon}
-            onRemoveCoupon={handleRemoveCoupon}
-            cart={cart}
-            currencySymbol={currencySymbol}
-            paymentMethod={paymentMethod}
-            setPaymentMethod={setPaymentMethod}
-            amountPaid={amountPaid}
-            setAmountPaid={setAmountPaid}
-            total={total}
-            isPrinting={isPrinting}
-            onPayment={() => handlePayment()}
-            onHoldOrder={handleHoldOrder}
-            onClearCart={() => {
-              if (cart.length > 0) {
-                setConfirmModalState({
+          {/* Scanned Items & Cart */}
+          <section className="pos-area-cart" aria-label="سلة المشتريات">
+            <RetailPosCartTable
+              barcodeInput={barcodeInput}
+              setBarcodeInput={setBarcodeInput}
+              barcodeInputRef={barcodeInputRef}
+              handleBarcodeSubmit={handleBarcodeSubmit}
+              searchQuery={searchQuery}
+              setSearchQuery={setSearchQuery}
+              searchResults={searchResults}
+              addToCart={addToCart}
+              onSelectSearchResult={handleCatalogProductSelect}
+              pricingTier={pricingTier}
+              setPricingTier={setPricingTier}
+              cart={cart}
+              currencySymbol={currencySymbol}
+              updateQuantity={updateQuantity}
+              onVoidItem={handleVoidCartItem}
+              onSplitCartLine={(lineId) => {
+                const splitId = splitCartLine(lineId);
+                if (splitId) {
+                  showToast('تم فصل قطعة واحدة لكتابة ملاحظة خاصة بها', 'info');
+                }
+              }}
+              appliedPromotions={appliedPromotions}
+              subtotal={subtotal}
+              totalPromoDiscount={totalPromoDiscount}
+              totalDiscount={totalDiscount}
+              couponDiscount={couponDiscount}
+              isTaxEnabled={isTaxEnabled}
+              vatRate={vatRate}
+              tax={tax}
+              total={total}
+              onOpenTouchBarcodePad={() => setTouchNumpadState({
+                isOpen: true,
+                mode: 'barcode',
+                title: 'إدخال الباركود / كود الصنف باللمس',
+                subtitle: 'اكتب رقم الباركود أو PLU ثم اضغط تأكيد',
+                initialValue: barcodeInput,
+                allowDecimal: false,
+              })}
+              onOpenTouchSearchKeyboard={() => setTouchKeyboardState({
+                isOpen: true,
+                mode: 'product_search',
+                title: 'بحث باللمس عن صنف',
+                placeholder: 'اكتب اسم التورتة أو الجاتوه أو الصنف...',
+                initialValue: searchQuery,
+              })}
+              onEditItemQuantityTouch={(item) => {
+                const isW = item.weight !== undefined;
+                setTouchNumpadState({
                   isOpen: true,
-                  title: 'إفراغ السلة',
-                  message: 'هل أنت متأكد من رغبتك في إفراغ سلة التسوق؟',
-                  onConfirm: () => {
-                    clearCartSessionState();
-                    setConfirmModalState(prev => ({ ...prev, isOpen: false }));
-                  }
+                  mode: isW ? 'weight_edit' : 'qty_edit',
+                  title: isW ? `تعديل وزن: ${item.product.name}` : `تعديل كمية: ${item.product.name}`,
+                  initialValue: String(isW ? item.weight : item.quantity),
+                  allowDecimal: isW,
+                  unitLabel: isW ? 'كجم' : (item.uomName || 'حبة'),
+                  targetCartItem: item,
                 });
-              }
-            }}
-            hasLastReceipt={Boolean(receiptOrder)}
-            onReprintLastReceipt={() => { void triggerReceiptPrint(); }}
-            onOpenTouchCustomerKeyboard={() => setTouchKeyboardState({
-              isOpen: true,
-              mode: 'customer_search',
-              title: 'بحث عن العميل بالاسم أو الهاتف',
-              placeholder: 'اكتب اسم العميل أو رقم الموبايل...',
-              initialValue: customerSearch,
-            })}
-            onOpenTouchCouponKeyboard={() => setTouchKeyboardState({
-              isOpen: true,
-              mode: 'coupon',
-              title: 'إدخال كود الخصم / الكوبون',
-              placeholder: 'أدخل كود الكوبون...',
-              initialValue: couponInput,
-            })}
-            onOpenTouchCashPad={() => setTouchNumpadState({
-              isOpen: true,
-              mode: 'cash_paid',
-              title: 'إدخال المبلغ المستلم من العميل',
-              subtitle: `الإجمالي المطلوب: ${total.toFixed(2)} ${currencySymbol}`,
-              initialValue: amountPaid > 0 ? String(amountPaid) : '',
-              allowDecimal: true,
-              unitLabel: currencySymbol,
-            })}
-          />
+              }}
+              onEditItemNote={(item) => setTouchKeyboardState({
+                isOpen: true,
+                mode: 'item_note',
+                title: `ملاحظة الصنف: ${item.product.name}`,
+                placeholder: 'مثال: يكتب على التورتة كل عام وأنتم بخير...',
+                initialValue: item.note || '',
+                quickPresets: PASTRY_NOTE_PRESETS,
+                targetCartItem: item,
+              })}
+            />
+          </section>
+
+          {/* Payment & Quick Keys */}
+          <section className="pos-area-payment" aria-label="لوحة الدفع">
+            <RetailPosPaymentPanel
+              selectedCustomer={selectedCustomer}
+              setSelectedCustomer={setSelectedCustomer}
+              customerSearch={customerSearch}
+              setCustomerSearch={setCustomerSearch}
+              customerResults={customerResults}
+              setCustomerResults={setCustomerResults}
+              onOpenSplitPayment={() => setIsSplitPaymentOpen(true)}
+              appliedCoupon={appliedCoupon}
+              couponDiscount={couponDiscount}
+              couponInput={couponInput}
+              setCouponInput={setCouponInput}
+              onApplyCoupon={handleApplyCoupon}
+              onRemoveCoupon={handleRemoveCoupon}
+              cart={cart}
+              currencySymbol={currencySymbol}
+              paymentMethod={paymentMethod}
+              setPaymentMethod={setPaymentMethod}
+              amountPaid={amountPaid}
+              setAmountPaid={setAmountPaid}
+              total={total}
+              isPrinting={isPrinting}
+              onPayment={() => handlePayment()}
+              onHoldOrder={handleHoldOrder}
+              onClearCart={() => {
+                if (cart.length > 0) {
+                  setConfirmModalState({
+                    isOpen: true,
+                    title: 'إفراغ السلة',
+                    message: 'هل أنت متأكد من رغبتك في إفراغ سلة التسوق؟',
+                    onConfirm: () => {
+                      clearCartSessionState();
+                      setConfirmModalState(prev => ({ ...prev, isOpen: false }));
+                    }
+                  });
+                }
+              }}
+              hasLastReceipt={Boolean(receiptOrder)}
+              onReprintLastReceipt={() => { void triggerReceiptPrint(); }}
+              onOpenTouchCustomerKeyboard={() => setTouchKeyboardState({
+                isOpen: true,
+                mode: 'customer_search',
+                title: 'بحث عن العميل بالاسم أو الهاتف',
+                placeholder: 'اكتب اسم العميل أو رقم الموبايل...',
+                initialValue: customerSearch,
+              })}
+              onOpenTouchCouponKeyboard={() => setTouchKeyboardState({
+                isOpen: true,
+                mode: 'coupon',
+                title: 'إدخال كود الخصم / الكوبون',
+                placeholder: 'أدخل كود الكوبون...',
+                initialValue: couponInput,
+              })}
+              onOpenTouchCashPad={() => setTouchNumpadState({
+                isOpen: true,
+                mode: 'cash_paid',
+                title: 'إدخال المبلغ المستلم من العميل',
+                subtitle: `الإجمالي المطلوب: ${total.toFixed(2)} ${currencySymbol}`,
+                initialValue: amountPaid > 0 ? String(amountPaid) : '',
+                allowDecimal: true,
+                unitLabel: currencySymbol,
+              })}
+            />
+          </section>
 
         </div>
       )}

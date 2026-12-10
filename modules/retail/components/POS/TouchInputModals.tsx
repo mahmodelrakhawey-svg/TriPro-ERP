@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Delete, Check, X, Scale, Keyboard, Globe, Sparkles } from 'lucide-react';
+import './retailPosLayout.css';
 
 export interface TouchNumpadModalProps {
   isOpen: boolean;
@@ -104,13 +105,13 @@ export const TouchNumpadModal: React.FC<TouchNumpadModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[120] flex items-center justify-center p-4"
+      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[120] flex items-center justify-center p-3 sm:p-4"
       dir="rtl"
     >
-      <div className="bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl w-full max-w-md overflow-hidden">
-        <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+      <div className="bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[94dvh]">
+        <div className="p-3.5 sm:p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between shrink-0">
           <div>
-            <h3 className="font-black text-base text-white">{title}</h3>
+            <h3 className="font-black text-sm sm:text-base text-white">{title}</h3>
             {subtitle && <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>}
           </div>
           <button
@@ -123,14 +124,14 @@ export const TouchNumpadModal: React.FC<TouchNumpadModalProps> = ({
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-4 sm:p-5 space-y-3 overflow-y-auto min-h-0">
           {/* Display */}
-          <div className="bg-slate-950 border border-slate-800 rounded-2xl px-4 py-4 flex items-center justify-between">
-            <span className="text-3xl font-black font-mono text-white tracking-wider truncate" dir="ltr">
+          <div className="bg-slate-950 border border-slate-800 rounded-2xl px-3.5 py-3 flex items-center justify-between">
+            <span className="text-2xl sm:text-3xl font-black font-mono text-white tracking-wider truncate" dir="ltr">
               {value || '0'}
             </span>
             {unitLabel && (
-              <span className="text-sm font-black text-amber-400 bg-amber-950/50 border border-amber-800/50 px-2.5 py-1 rounded-lg">
+              <span className="text-xs sm:text-sm font-black text-amber-400 bg-amber-950/50 border border-amber-800/50 px-2.5 py-1 rounded-lg">
                 {unitLabel}
               </span>
             )}
@@ -141,22 +142,22 @@ export const TouchNumpadModal: React.FC<TouchNumpadModalProps> = ({
             <button
               type="button"
               onClick={() => onConfirm(liveScaleReading.weight.toFixed(3))}
-              className="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 transition-all"
+              className="w-full py-2.5 px-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20 transition-all"
             >
-              <Scale size={18} />
+              <Scale size={17} />
               <span>اعتماد قراءة الميزان المباشرة: {liveScaleReading.weight.toFixed(3)} كجم</span>
             </button>
           )}
 
           {/* Presets (e.g. 0.250, 0.500, 1.000 kg) */}
           {presets && presets.length > 0 && (
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
               {presets.map(preset => (
                 <button
                   key={preset.value}
                   type="button"
                   onClick={() => onConfirm(preset.value)}
-                  className="py-2.5 px-2 rounded-xl bg-amber-950/40 hover:bg-amber-900/60 border border-amber-700/50 text-amber-200 font-black text-xs transition-all"
+                  className="py-2 px-1.5 rounded-xl bg-amber-950/40 hover:bg-amber-900/60 border border-amber-700/50 text-amber-200 font-black text-[11px] sm:text-xs transition-all"
                 >
                   {preset.label}
                 </button>
@@ -165,13 +166,13 @@ export const TouchNumpadModal: React.FC<TouchNumpadModalProps> = ({
           )}
 
           {/* Numeric Keypad */}
-          <div className="grid grid-cols-3 gap-2.5" dir="ltr">
+          <div className="grid grid-cols-3 gap-2" dir="ltr">
             {keys.map(k => (
               <button
                 key={k}
                 type="button"
                 onClick={() => handleDigit(k)}
-                className="h-14 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-black font-mono text-2xl border border-slate-700 transition-all"
+                className="pos-numpad-key rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-black font-mono border border-slate-700 transition-all"
               >
                 {k}
               </button>
@@ -179,36 +180,36 @@ export const TouchNumpadModal: React.FC<TouchNumpadModalProps> = ({
             <button
               type="button"
               onClick={handleBackspace}
-              className="h-14 rounded-2xl bg-rose-950/70 hover:bg-rose-900 active:scale-95 text-rose-300 font-black text-lg border border-rose-800/60 flex items-center justify-center transition-all"
+              className="pos-numpad-key rounded-2xl bg-rose-950/70 hover:bg-rose-900 active:scale-95 text-rose-300 font-black border border-rose-800/60 flex items-center justify-center transition-all"
               aria-label="حذف رقم"
             >
-              <Delete size={22} />
+              <Delete size={20} />
             </button>
           </div>
 
           {validationError && (
-            <div className="bg-rose-950/70 border border-rose-700/70 text-rose-200 text-xs font-bold px-3.5 py-2 rounded-xl text-center">
+            <div className="bg-rose-950/70 border border-rose-700/70 text-rose-200 text-xs font-bold px-3 py-2 rounded-xl text-center">
               {validationError}
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3 pt-1">
+          <div className="grid grid-cols-2 gap-2.5 pt-0.5">
             <button
               type="button"
               onClick={() => {
                 setValue('');
                 setValidationError(null);
               }}
-              className="py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-black text-sm transition-all"
+              className="py-2.5 sm:py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-black text-xs sm:text-sm transition-all"
             >
               مسح
             </button>
             <button
               type="button"
               onClick={handleConfirm}
-              className="py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm flex items-center justify-center gap-2 transition-all"
+              className="py-2.5 sm:py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition-all"
             >
-              <Check size={18} />
+              <Check size={17} />
               <span>تأكيد</span>
             </button>
           </div>
@@ -292,22 +293,22 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[125] flex items-end sm:items-center justify-center p-3"
+      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[125] flex items-end sm:items-center justify-center p-2.5 sm:p-3"
       dir="rtl"
     >
-      <div className="bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl w-full max-w-3xl overflow-hidden">
+      <div className="bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[94dvh]">
         {/* Header */}
-        <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Keyboard size={18} className="text-amber-400" />
-            <h3 className="font-black text-base text-white">{title}</h3>
+        <div className="p-3 sm:p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Keyboard size={18} className="text-amber-400 shrink-0" />
+            <h3 className="font-black text-sm sm:text-base text-white truncate">{title}</h3>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {lang === 'en' && (
               <button
                 type="button"
                 onClick={() => setIsUpper(prev => !prev)}
-                className={`px-3 py-1.5 rounded-xl border text-xs font-black transition-all ${
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-black transition-all ${
                   isUpper
                     ? 'bg-amber-600 border-amber-500 text-white'
                     : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
@@ -319,7 +320,7 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
             <button
               type="button"
               onClick={() => setLang(prev => (prev === 'ar' ? 'en' : 'ar'))}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-black text-sky-300 flex items-center gap-1.5"
+              className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-black text-sky-300 flex items-center gap-1.5"
             >
               <Globe size={14} />
               <span>{lang === 'ar' ? 'EN إنجليزي' : 'عربي'}</span>
@@ -335,7 +336,7 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
           </div>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="p-3 sm:p-4 space-y-2.5 overflow-y-auto min-h-0">
           {/* Text Preview */}
           <div className="flex gap-2">
             <input
@@ -344,12 +345,12 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
               maxLength={maxLength}
               onChange={e => setValue(e.target.value)}
               placeholder={placeholder}
-              className="flex-1 bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-lg font-bold text-white outline-none focus:border-amber-500"
+              className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-2xl px-3.5 py-2.5 text-base sm:text-lg font-bold text-white outline-none focus:border-amber-500"
             />
             <button
               type="button"
               onClick={() => setValue('')}
-              className="px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-black"
+              className="px-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-black shrink-0"
             >
               مسح
             </button>
@@ -382,13 +383,13 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
           {/* Keys Grid */}
           <div className="space-y-1.5 select-none" dir="ltr">
             {rows.map((row, rowIdx) => (
-              <div key={rowIdx} className="flex justify-center gap-1.5">
+              <div key={rowIdx} className="flex justify-center gap-1 sm:gap-1.5">
                 {row.map(keyChar => (
                   <button
                     key={keyChar}
                     type="button"
                     onClick={() => appendText(keyChar)}
-                    className="flex-1 min-w-[2rem] h-11 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-base border border-slate-700 transition-all"
+                    className="pos-touch-key flex-1 min-w-0 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold border border-slate-700 transition-all"
                   >
                     {keyChar}
                   </button>
@@ -401,23 +402,23 @@ export const TouchKeyboardModal: React.FC<TouchKeyboardModalProps> = ({
               <button
                 type="button"
                 onClick={() => setValue(prev => prev.slice(0, -1))}
-                className="px-5 h-12 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-800/60 text-rose-200 font-black text-sm flex items-center gap-1.5"
+                className="px-4 sm:px-5 h-11 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-800/60 text-rose-200 font-black text-xs sm:text-sm flex items-center gap-1.5 shrink-0"
               >
                 <Delete size={16} /> مسح حرف
               </button>
               <button
                 type="button"
                 onClick={() => appendText(' ')}
-                className="flex-1 h-12 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-black text-sm"
+                className="flex-1 h-11 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-black text-xs sm:text-sm"
               >
                 مسافة (Space)
               </button>
               <button
                 type="button"
                 onClick={() => onConfirm(value.trim())}
-                className="px-7 h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm flex items-center gap-1.5 shadow-lg shadow-emerald-600/20"
+                className="px-5 sm:px-7 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 shrink-0"
               >
-                <Check size={18} /> اعتماد
+                <Check size={17} /> اعتماد
               </button>
             </div>
           </div>

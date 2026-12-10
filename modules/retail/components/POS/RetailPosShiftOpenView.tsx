@@ -2,6 +2,7 @@ import { useAuth } from '../../../../context/AuthContext';
 import React, { useState } from 'react';
 import { Coins, Loader2, LogOut, Calculator } from 'lucide-react';
 import { TouchNumpadModal } from './TouchInputModals';
+import './retailPosLayout.css';
 
 export interface RetailPosShiftOpenViewProps {
   terminals: Record<string, any>[];
@@ -43,15 +44,15 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
     }
   };
   return (
-    <div className="flex-1 flex items-center justify-center p-6 bg-slate-900/50 print:hidden">
-      <div className="bg-slate-950 border border-slate-800 w-full max-w-md rounded-2xl p-8 shadow-2xl space-y-6">
-        <div className="w-16 h-16 bg-indigo-950 text-indigo-400 border border-indigo-900/50 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
-          <Coins size={32} />
+    <div className="pos-shift-wrap flex-1 min-h-0 overflow-y-auto flex items-center justify-center bg-slate-900/50 print:hidden">
+      <div className="pos-shift-card bg-slate-950 border border-slate-800 w-full max-w-md rounded-2xl shadow-2xl flex flex-col">
+        <div className="w-14 h-14 bg-indigo-950 text-indigo-400 border border-indigo-900/50 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
+          <Coins size={28} />
         </div>
         
-        <div className="text-center space-y-2">
-          <h2 className="text-2xl font-black text-white">بدء وردية الكاشير</h2>
-          <p className="text-slate-400 text-sm">الرجاء اختيار منفذ البيع الحالي وإدخال الرصيد الافتتاحي للدرج النقدي.</p>
+        <div className="text-center space-y-1.5">
+          <h2 className="text-xl sm:text-2xl font-black text-white">بدء وردية الكاشير</h2>
+          <p className="text-slate-400 text-xs sm:text-sm">الرجاء اختيار منفذ البيع الحالي وإدخال الرصيد الافتتاحي للدرج النقدي.</p>
         </div>
 
         {isLoadingTerminals ? (
@@ -59,11 +60,11 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
             <Loader2 className="animate-spin text-indigo-500" size={32} />
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <div>
-              <label className="block text-xs font-black text-slate-400 mb-2">اختر جهاز الكاشير (الممر)</label>
+              <label className="block text-xs font-black text-slate-400 mb-1.5">اختر جهاز الكاشير (الممر)</label>
               <select 
-                className="w-full bg-white text-slate-900 border border-slate-300 rounded-xl px-4 py-3 font-bold focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 outline-none"
+                className="w-full bg-white text-slate-900 border border-slate-300 rounded-xl px-3.5 py-2.5 font-bold focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 outline-none"
                 value={selectedTerminal?.id || ''}
                 onChange={(e) => {
                   const selected = terminals.find(t => t.id === e.target.value);
@@ -78,22 +79,22 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-black text-slate-400 mb-2">الرصيد الافتتاحي (عهدة البداية)</label>
+              <label className="block text-xs font-black text-slate-400 mb-1.5">الرصيد الافتتاحي (عهدة البداية)</label>
               <div className="flex gap-2">
                 <input 
                   type="number" 
                   value={openingBalance} 
                   onChange={e => setOpeningBalance(Math.max(0, Number(e.target.value) || 0))} 
-                  className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-center text-2xl font-bold text-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none"
+                  className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-center text-xl sm:text-2xl font-bold text-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none"
                   placeholder={`0.00 ${currencySymbol}`}
                 />
                 <button
                   type="button"
                   onClick={() => setIsOpeningNumpadOpen(true)}
-                  className="px-4 rounded-xl bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 font-black text-xs flex flex-col items-center justify-center gap-0.5 shrink-0 transition-all"
+                  className="px-3.5 rounded-xl bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 text-amber-300 font-black text-xs flex flex-col items-center justify-center gap-0.5 shrink-0 transition-all"
                   title="إدخال الرصيد عبر لوحة الأرقام التاتش"
                 >
-                  <Calculator size={18} />
+                  <Calculator size={17} />
                   <span>تاتش</span>
                 </button>
               </div>
@@ -142,7 +143,7 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
             <button 
               disabled={isOpeningShift || !selectedTerminal}
               onClick={onOpenShift}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black py-4 rounded-xl shadow-lg shadow-indigo-500/10 transition-all flex justify-center items-center gap-2 text-lg"
+              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black py-3.5 rounded-xl shadow-lg shadow-indigo-500/10 transition-all flex justify-center items-center gap-2 text-base sm:text-lg"
             >
               {isOpeningShift && <Loader2 className="animate-spin" size={20} />}
               فتح الدرج وبدء البيع

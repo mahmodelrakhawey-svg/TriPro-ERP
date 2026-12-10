@@ -36,10 +36,10 @@ export default function HeldOrdersModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-slate-950/90 z-50 flex items-center justify-center p-4 backdrop-blur-sm" dir="rtl">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden">
-        <div className="p-5 border-b border-slate-800 flex justify-between items-center bg-slate-950/50">
-          <h3 className="font-black text-lg text-white flex items-center gap-2">
+    <div className="fixed inset-0 bg-slate-950/90 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm" dir="rtl">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90dvh]">
+        <div className="p-4 sm:p-5 border-b border-slate-800 flex justify-between items-center bg-slate-950/50 shrink-0">
+          <h3 className="font-black text-base sm:text-lg text-white flex items-center gap-2">
             <Pause size={20} className="text-amber-400" /> الفواتير المعلقة في الوردية ({heldOrders.length})
           </h3>
           <button 
@@ -50,7 +50,7 @@ export default function HeldOrdersModal({
           </button>
         </div>
 
-        <div className="p-6 max-h-[60vh] overflow-y-auto space-y-3">
+        <div className="p-4 sm:p-6 flex-1 min-h-0 overflow-y-auto space-y-3">
           {heldOrders.length === 0 ? (
             <div className="text-center py-12 text-slate-500 space-y-2">
               <Clock size={40} className="mx-auto text-slate-600" />

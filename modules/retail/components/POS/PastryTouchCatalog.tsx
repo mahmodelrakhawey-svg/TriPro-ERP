@@ -27,6 +27,7 @@ import {
   getCategoryAncestors,
   getCategoryDescendantIds,
 } from '../../../../utils/categoryTree';
+import './retailPosLayout.css';
 
 export interface PastryTouchCatalogProps {
   products: CachedProduct[];
@@ -219,13 +220,13 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
   const subBarItems = currentChildren.length > 0 ? currentChildren : siblingCategories;
 
   return (
-    <div className="flex flex-col border-b border-slate-800 bg-slate-950/30">
+    <div className="pos-catalog-root bg-slate-950/30">
       {/* Level 1: Quick Filters + Root Categories */}
-      <div className="px-4 py-2.5 border-b border-slate-800/80 flex items-center gap-2 overflow-x-auto">
+      <div className="pos-catalog-cats custom-scrollbar border-b border-slate-800/80">
         <button
           type="button"
           onClick={() => setSelectedFilter('ALL')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
+          className={`pos-catalog-cat-btn rounded-xl font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
             effectiveFilter === 'ALL'
               ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20'
               : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
@@ -238,7 +239,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
         <button
           type="button"
           onClick={() => setSelectedFilter('SCALE')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
+          className={`pos-catalog-cat-btn rounded-xl font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
             effectiveFilter === 'SCALE'
               ? 'bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20'
               : 'bg-slate-900 text-emerald-300 border border-slate-800 hover:bg-slate-800'
@@ -251,7 +252,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
         <button
           type="button"
           onClick={() => setSelectedFilter('OFFERS')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
+          className={`pos-catalog-cat-btn rounded-xl font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
             effectiveFilter === 'OFFERS'
               ? 'bg-rose-500 text-white shadow-lg shadow-rose-500/20'
               : 'bg-slate-900 text-rose-300 border border-slate-800 hover:bg-slate-800'
@@ -269,7 +270,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
               key={cat.id}
               type="button"
               onClick={() => setSelectedFilter(cat.id!)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
+              className={`pos-catalog-cat-btn rounded-xl font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
                 isActiveRoot
                   ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20'
                   : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
@@ -292,7 +293,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
       {showSubCategoryBar && subBarScopeCategory && (
         <div
           data-testid="pastry-subcategory-bar"
-          className="px-4 py-2 border-b border-slate-800/70 bg-slate-900/60 flex flex-col gap-2"
+          className="pos-catalog-subbar border-b border-slate-800/70 bg-slate-900/60 flex flex-col"
         >
           {/* Breadcrumb & Back Navigation when inside depth >= 2 */}
           {selectedAncestors.length > 1 && (
@@ -331,11 +332,11 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
           )}
 
           {/* Sub-Category Choice Pills */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+          <div className="pos-catalog-subcats custom-scrollbar pb-0.5">
             <button
               type="button"
               onClick={() => setSelectedFilter(subBarScopeCategory.id!)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
+              className={`pos-catalog-cat-btn rounded-xl font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
                 effectiveFilter === subBarScopeCategory.id
                   ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20'
                   : 'bg-slate-950 text-slate-300 border border-slate-800 hover:bg-slate-800'
@@ -356,7 +357,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
                   key={subCat.id}
                   type="button"
                   onClick={() => setSelectedFilter(subCat.id!)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                  className={`pos-catalog-cat-btn rounded-xl font-black whitespace-nowrap transition-all flex items-center gap-1.5 ${
                     isSelected
                       ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20 ring-1 ring-indigo-300/40'
                       : 'bg-slate-950 text-slate-200 border border-slate-800 hover:border-indigo-500/50 hover:bg-slate-800'
@@ -385,13 +386,13 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
       )}
 
       {/* Visual Touch Product Grid */}
-      <div className="p-2.5 lg:p-3 max-h-[180px] sm:max-h-[24vh] xl:max-h-[29vh] overflow-y-auto">
+      <div className="pos-catalog-grid-scroll custom-scrollbar">
         {filteredProducts.length === 0 ? (
-          <div className="py-8 text-center text-xs font-bold text-slate-500">
+          <div className="h-full min-h-[120px] flex items-center justify-center py-8 text-center text-xs font-bold text-slate-500">
             لا توجد أصناف بيع مطابقة في هذا القسم
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
+          <div className="pos-catalog-grid">
             {filteredProducts.map(product => {
               const isOffer = isItemOfferActive(product);
               const price = getItemEffectivePrice(product, undefined, pricingTier);
@@ -411,15 +412,15 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
                   type="button"
                   disabled={isStopped86}
                   onClick={() => onSelectProduct(product)}
-                  className={`group relative text-right border rounded-2xl p-2 lg:p-2.5 flex flex-col justify-between gap-1.5 transition-all shadow-sm min-h-[92px] lg:min-h-[104px] ${
+                  className={`pos-product-card group relative text-right border rounded-2xl flex flex-col justify-between transition-all shadow-sm ${
                     isStopped86
                       ? 'bg-slate-900/40 border-rose-900/50 opacity-55 cursor-not-allowed'
                       : 'bg-slate-900 hover:bg-slate-800/90 active:scale-[0.98] border-slate-800 hover:border-amber-500/60'
                   }`}
                 >
                   {/* Top Badges */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="w-10 h-10 rounded-xl bg-slate-950 border border-slate-800 overflow-hidden flex items-center justify-center shrink-0">
+                  <div className="flex items-start justify-between gap-1.5">
+                    <div className="pos-product-thumb rounded-xl bg-slate-950 border border-slate-800 overflow-hidden flex items-center justify-center shrink-0">
                       {product.image_url ? (
                         <img
                           src={product.image_url}
@@ -433,24 +434,24 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
                       )}
                     </div>
 
-                    <div className="flex flex-col items-end gap-1">
+                    <div className="flex flex-col items-end gap-0.5 min-w-0">
                       {weighed && (
-                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-950 text-emerald-300 border border-emerald-800/60">
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-950 text-emerald-300 border border-emerald-800/60 whitespace-nowrap">
                           ⚖️ وزن
                         </span>
                       )}
                       {isOffer && (
-                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 whitespace-nowrap">
                           عرض
                         </span>
                       )}
                       {isStopped86 ? (
-                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-rose-950 text-rose-300 border border-rose-800/60">
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-rose-950 text-rose-300 border border-rose-800/60 whitespace-nowrap">
                           نفد اليوم
                         </span>
                       ) : hasStockData && (
                         <span
-                          className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md border ${
+                          className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md border whitespace-nowrap ${
                             isOutOfStock
                               ? 'bg-rose-950/70 text-rose-300 border-rose-800/60'
                               : isLowStock
@@ -465,16 +466,16 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
                   </div>
 
                   {/* Product Name */}
-                  <div className="font-bold text-xs text-white leading-snug line-clamp-2">
+                  <div className="pos-product-name font-bold text-white line-clamp-2">
                     {product.name}
                   </div>
 
                   {/* Price Footer */}
-                  <div className="flex items-baseline justify-between pt-1 border-t border-slate-800/70">
-                    <span className="font-mono font-black text-sm text-amber-400">
+                  <div className="flex items-baseline justify-between gap-1 pt-1 border-t border-slate-800/70">
+                    <span className="pos-product-price font-mono font-black text-amber-400 whitespace-nowrap">
                       {price.toFixed(2)} <span className="text-[10px] text-slate-400">{currencySymbol}</span>
                     </span>
-                    <span className="text-[10px] text-slate-500 font-bold">
+                    <span className="text-[10px] text-slate-500 font-bold truncate">
                       {unitLabel}
                     </span>
                   </div>

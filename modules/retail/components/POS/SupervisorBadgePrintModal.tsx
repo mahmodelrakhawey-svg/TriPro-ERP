@@ -34,17 +34,17 @@ export default function SupervisorBadgePrintModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4" dir="rtl">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl max-w-xl w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4" dir="rtl">
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[92dvh] animate-in fade-in zoom-in-95 duration-150">
         
         {/* Header */}
-        <div className="bg-gradient-to-r from-indigo-700 via-purple-700 to-indigo-900 text-white p-5 flex items-center justify-between">
+        <div className="bg-gradient-to-r from-indigo-700 via-purple-700 to-indigo-900 text-white p-4 sm:p-5 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/10 backdrop-blur flex items-center justify-center border border-white/20">
-              <ShieldCheck size={24} className="text-amber-300" />
+            <div className="w-10 h-10 rounded-xl bg-white/10 backdrop-blur flex items-center justify-center border border-white/20 shrink-0">
+              <ShieldCheck size={22} className="text-amber-300" />
             </div>
             <div>
-              <h3 className="font-black text-lg">طباعة شارة باركود المشرف (Supervisor Badge)</h3>
+              <h3 className="font-black text-base sm:text-lg">طباعة شارة باركود المشرف (Supervisor Badge)</h3>
               <p className="text-xs text-purple-200">كارت تصريح رئيس الكاشيرية لإلغاء الأصناف واعتماد المرتجعات</p>
             </div>
           </div>
@@ -54,7 +54,7 @@ export default function SupervisorBadgePrintModal({
         </div>
 
         {/* Form Controls */}
-        <div className="p-6 space-y-5 no-print">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto min-h-0 no-print">
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-400 mb-1.5">اسم المشرف / الهيد كاشير</label>
