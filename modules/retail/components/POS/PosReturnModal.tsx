@@ -377,7 +377,9 @@ export default function PosReturnModal({
             cashier_id: validCashierId,
             tax_amount: proportionalTax,
             total_amount: totalRefund,
+            status: 'approved',
             user_id: validCashierId,
+            warehouse_id: validWarehouseId,
             notes: returnPayload.notes
           })
           .select()
@@ -387,49 +389,44 @@ export default function PosReturnModal({
           retRec = fallbackData;
         } else if (fallbackErr) {
           logger.warn('Fallback insert also had an error:', fallbackErr);
+          throw new Error(fallbackErr.message || retErr?.message || 'تعذر حفظ مستند المرتجع في قاعدة البيانات');
         }
       }
 
-      if (retRec?.id) {
-        try {
-          // Attempt 1: matching standard schema (sales_return_id, product_id, quantity, unit_price, total, organization_id)
-          const payload1 = activeReturns.map(it => ({
+      const savedReturnId = retRec?.id;
+      if (!savedReturnId) {
+        throw new Error(retErr?.message || 'تعذر حفظ مستند المرتجع في قاعدة البيانات');
+      }
+
+      try {
+        // Attempt 1: full standard schema (with organization_id and unit_price)
+        const payload1 = activeReturns.map(it => ({
+          organization_id: orgId,
+          sales_return_id: savedReturnId,
+          product_id: it.product_id,
+          quantity: it.return_qty,
+          unit_price: it.unit_price,
+          total: it.total_price
+        }));
+        const { error: err1 } = await supabase.from('sales_return_items').insert(payload1);
+
+        if (err1) {
+          logger.warn('First insert to sales_return_items failed, trying minimal payload:', err1);
+          // Attempt 2: minimal valid schema preserving organization_id for branch reports & COGS reversal
+          const payload2 = activeReturns.map(it => ({
             organization_id: orgId,
-            sales_return_id: retRec.id,
+            sales_return_id: savedReturnId,
             product_id: it.product_id,
             quantity: it.return_qty,
-            unit_price: it.unit_price,
             total: it.total_price
           }));
-          const { error: err1 } = await supabase.from('sales_return_items').insert(payload1);
-
-          if (err1) {
-            logger.warn('First insert to sales_return_items failed, trying payload with price/total:', err1);
-            // Attempt 2: schema with price column instead of unit_price
-            const payload2 = activeReturns.map(it => ({
-              sales_return_id: retRec.id,
-              product_id: it.product_id,
-              quantity: it.return_qty,
-              price: it.unit_price,
-              total: it.total_price
-            }));
-            const { error: err2 } = await supabase.from('sales_return_items').insert(payload2);
-
-            if (err2) {
-              logger.warn('Second insert to sales_return_items failed, trying minimal payload:', err2);
-              // Attempt 3: minimal (sales_return_id, product_id, quantity, total)
-              const payload3 = activeReturns.map(it => ({
-                sales_return_id: retRec.id,
-                product_id: it.product_id,
-                quantity: it.return_qty,
-                total: it.total_price
-              }));
-              await supabase.from('sales_return_items').insert(payload3);
-            }
+          const { error: err2 } = await supabase.from('sales_return_items').insert(payload2);
+          if (err2) {
+            logger.warn('Fallback insert to sales_return_items failed:', err2);
           }
-        } catch (e) {
-          logger.warn('Could not insert sales_return_items:', e);
         }
+      } catch (e) {
+        logger.warn('Could not insert sales_return_items:', e);
       }
 
       // Restock inventory for returned items (overall + branch warehouse_stock)

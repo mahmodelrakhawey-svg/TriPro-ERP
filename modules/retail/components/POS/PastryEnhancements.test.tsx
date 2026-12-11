@@ -558,4 +558,60 @@ describe('Pastry POS Touch & Component Enhancements', () => {
       total_amount: 50,
     });
   });
+
+  it('PosReturnModal preserves warehouse_id in fallback and aborts restocking if sales_returns save fails', async () => {
+    const onSuccess = vi.fn();
+    const insertCalls: Array<Record<string, unknown>> = [];
+    (supabase.from as unknown as ReturnType<typeof vi.fn>).mockImplementation((table: string) => {
+      const chain: Record<string, unknown> = {
+        select: vi.fn(() => chain),
+        eq: vi.fn(() => chain),
+        or: vi.fn(() => chain),
+        like: vi.fn(() => chain),
+        ilike: vi.fn(() => chain),
+        order: vi.fn(() => chain),
+        limit: vi.fn(() => Promise.resolve({ data: [mockReturnOrder], error: null })),
+        maybeSingle: vi.fn().mockResolvedValue({ data: null, error: { message: 'DB write rejected' } }),
+        insert: vi.fn((payload: Record<string, unknown>) => {
+          if (table === 'sales_returns') {
+            insertCalls.push(payload);
+          }
+          return chain;
+        }),
+      };
+      return chain;
+    });
+
+    render(
+      <PosReturnModal
+        isOpen
+        onClose={vi.fn()}
+        onSuccess={onSuccess}
+        orgId="org-1"
+        cashierId="11111111-1111-1111-1111-111111111111"
+        cashierName="أحمد الكاشير"
+        shiftId="22222222-2222-2222-2222-222222222222"
+        warehouseId="33333333-3333-3333-3333-333333333333"
+      />
+    );
+
+    const searchInput = screen.getByPlaceholderText('امسح باركود الفاتورة أو أدخل رقم الفاتورة...');
+    fireEvent.change(searchInput, { target: { value: 'ORD-2026' } });
+    fireEvent.submit(searchInput.closest('form')!);
+
+    expect(await screen.findByText('كنافة بالمانجو (وزن)')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: '+' }));
+    fireEvent.click(screen.getByText('اعتماد المرتجع وطباعة الإيصال'));
+
+    await vi.waitFor(() => {
+      expect(insertCalls.length).toBe(2);
+    });
+
+    expect(insertCalls[1]).toMatchObject({
+      status: 'approved',
+      warehouse_id: '33333333-3333-3333-3333-333333333333',
+    });
+    expect(supabase.rpc).not.toHaveBeenCalledWith('restock_pos_return_item', expect.anything());
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
 });
