@@ -63,8 +63,24 @@ export const invalidateProducts = (orgId?: string | null) => {
   }
 };
 
+export const purgeRuntimeApiCache = () => {
+  try {
+    if (typeof caches !== 'undefined') {
+      void caches
+        .keys()
+        .then((keys) =>
+          Promise.all(keys.filter((k) => k.startsWith('tripro-runtime-')).map((k) => caches.delete(k)))
+        )
+        .catch(() => {});
+    }
+  } catch {
+    // Ignore CacheStorage unavailable errors
+  }
+};
+
 export const invalidateCustomers = (orgId?: string | null) => {
   invalidateBalanceCache(orgId || undefined);
+  purgeRuntimeApiCache();
   if (orgId) {
     queryClient.invalidateQueries({ queryKey: ['customers', orgId] });
   } else {
@@ -74,6 +90,7 @@ export const invalidateCustomers = (orgId?: string | null) => {
 
 export const invalidateSuppliers = (orgId?: string | null) => {
   invalidateBalanceCache(orgId || undefined);
+  purgeRuntimeApiCache();
   if (orgId) {
     queryClient.invalidateQueries({ queryKey: ['suppliers', orgId] });
   } else {
@@ -101,6 +118,7 @@ export const invalidateSalesInvoices = (orgId?: string | null) => {
 
 export const invalidateGeneralLedger = (orgId?: string | null) => {
   invalidateBalanceCache(orgId || undefined);
+  purgeRuntimeApiCache();
   if (orgId) {
     queryClient.invalidateQueries({ queryKey: ['general_ledger', orgId] });
   } else {

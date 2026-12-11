@@ -437,6 +437,7 @@ const GeneralJournal: React.FC = () => {
     pageSize,
     orderBy: 'transaction_date',
     ascending: false,
+    secondaryOrderBy: { column: 'created_at', ascending: false },
     organizationId: getActiveOrgIdSync(currentSelectedOrgId || (currentUser as any)?.organization_id) || currentSelectedOrgId || (currentUser as any)?.organization_id
   }, queryModifier);
 

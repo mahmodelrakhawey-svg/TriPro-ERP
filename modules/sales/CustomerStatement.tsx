@@ -11,6 +11,7 @@ import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantCon
 import { SalesInvoicePrint } from './SalesInvoicePrint';
 import { SalesReturnPrint } from './SalesReturnPrint';
 import { ReceiptVoucherPrint } from '../finance/reports/ReceiptVoucherPrint';
+import { buildArabicSearchVariants } from '../../utils/formatters';
 
 // 🚀 دالة مساعدة لتجزئة استعلامات المعرفات في Supabase وتنفيذها بتوازي محكوم لتجنب HTTP 414 وتسريع كشف الحساب
 async function fetchInChunks<T>(
@@ -428,7 +429,16 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
                : supabase.from('cheques').select('id, related_journal_entry_id').eq('party_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null),
              supabase.from('orders').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null),
              custName
-               ? supabase.from('journal_entries').select('id').eq('organization_id', userOrgId).eq('status', 'posted').ilike('description', `%${custName}%`)
+               ? (() => {
+                   const custOrFilter = buildArabicSearchVariants(custName)
+                     .map((v) => v.replace(/[,()]/g, ' ').trim())
+                     .filter(Boolean)
+                     .map((v) => `description.ilike.%${v}%`)
+                     .join(',');
+                   return custOrFilter
+                     ? supabase.from('journal_entries').select('id').eq('organization_id', userOrgId).eq('status', 'posted').or(custOrFilter)
+                     : Promise.resolve({ data: [] });
+                 })()
                : Promise.resolve({ data: [] }),
              SubledgerRegistry.fetchStatementCustomerEntryIds(userOrgId, selectedCustomerId, custName, allowedModules),
              // جلب مستندات وسندات العميل المباشرة لضمان عدم سقوط أي حركة في كشف الحساب

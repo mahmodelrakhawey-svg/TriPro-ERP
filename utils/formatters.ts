@@ -17,3 +17,26 @@ export const formatOptionalNumber = (value: number | null | undefined, options?:
   if (value === null || value === undefined || value === 0) return '-';
   return value.toLocaleString('en-US', options);
 };
+
+/**
+ * يُرجع تاريخ اليوم المحلي بصيغة YYYY-MM-DD لتجنب ترحيل التاريخ لليوم التالي بعد 10 مساءً بسبب UTC.
+ */
+export const getLocalDateString = (d: Date = new Date()): string => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+/**
+ * يبني صيغ الاسم العربي المحتملة (تطبيع ى/ي، أ/إ/آ/ا، ة/ه) لضمان مطابقة الأسماء في البحث وكشوف الحساب.
+ */
+export const buildArabicSearchVariants = (text: string): string[] => {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const normA = trimmed.replace(/ى/g, 'ي').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+  const normB = trimmed.replace(/ي/g, 'ى').replace(/ه/g, 'ة');
+  const normC = trimmed.replace(/ي/g, 'ى').replace(/ة/g, 'ه');
+  const normD = normA.replace(/ي/g, 'ى');
+  return Array.from(new Set([trimmed, normA, normB, normC, normD])).filter(Boolean);
+};

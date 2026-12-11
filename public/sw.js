@@ -3,7 +3,7 @@
 // High-performance Multi-Tier Asset & Offline Caching
 // ==============================================================================
 
-const CACHE_VERSION = 'tripro-pwa-v2.2.3';
+const CACHE_VERSION = 'tripro-pwa-v2.2.4';
 const STATIC_CACHE = `tripro-static-${CACHE_VERSION}`;
 const ASSETS_CACHE = `tripro-assets-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `tripro-runtime-${CACHE_VERSION}`;
@@ -149,7 +149,8 @@ self.addEventListener('fetch', (event) => {
   }
 
   // D. Dynamic API calls & Supabase queries
-  // Strategy: Network-First with quick timeout (3s) and runtime cache fallback
+  // Strategy: Strict Network-First while online (never substitute stale cached ledgers on slow networks;
+  // fallback to RUNTIME_CACHE only if the network request genuinely fails offline).
   if (url.origin.includes('supabase.co') || url.pathname.startsWith('/api/')) {
     // 🛡️ صمام أمان أمني: استثناء طلبات المصادقة والدوال التنفيذية من الكاش تماماً
     if (url.pathname.includes('/auth/v1/') || url.pathname.includes('/auth/') || url.pathname.includes('/rpc/') || request.method !== 'GET') {
@@ -157,36 +158,26 @@ self.addEventListener('fetch', (event) => {
     }
 
     event.respondWith(
-      new Promise((resolve) => {
-        const timeoutId = setTimeout(async () => {
+      fetch(request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            try {
+              const clone = response.clone();
+              caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, clone)).catch(() => {});
+            } catch (e) {}
+          }
+          return response;
+        })
+        .catch(async () => {
           const cached = await caches.match(request);
-          if (cached) resolve(cached);
-        }, 3000);
-
-        fetch(request)
-          .then((response) => {
-            clearTimeout(timeoutId);
-            if (response && response.status === 200) {
-              try {
-                const clone = response.clone();
-                caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, clone)).catch(() => {});
-              } catch (e) {}
-            }
-            resolve(response);
-          })
-          .catch(async () => {
-            clearTimeout(timeoutId);
-            const cached = await caches.match(request);
-            if (cached) {
-              resolve(cached);
-            } else {
-              resolve(new Response(JSON.stringify({ error: 'Network offline and no cached data available' }), {
-                status: 503,
-                headers: { 'Content-Type': 'application/json; charset=utf-8' }
-              }));
-            }
+          if (cached) {
+            return cached;
+          }
+          return new Response(JSON.stringify({ error: 'Network offline and no cached data available' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json; charset=utf-8' }
           });
-      })
+        })
     );
     return;
   }

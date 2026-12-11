@@ -8,6 +8,7 @@ export interface PaginationOptions {
   pageSize?: number;
   orderBy?: string;
   ascending?: boolean;
+  secondaryOrderBy?: { column: string; ascending?: boolean };
   organizationId?: string | null;
 }
 
@@ -42,8 +43,11 @@ export function usePagination<T>(
     pageSize = 10,
     orderBy = 'created_at',
     ascending = false,
+    secondaryOrderBy,
     organizationId
   } = options;
+  const secondaryOrderCol = secondaryOrderBy?.column;
+  const secondaryOrderAsc = secondaryOrderBy?.ascending ?? false;
 
   // تحديث المرجع عند تغيير الدالة وإعادة جلب البيانات مع ضبط الصفحة على الأولى
   useEffect(() => {
@@ -105,6 +109,9 @@ export function usePagination<T>(
       if (orderBy) {
         query = query.order(orderBy, { ascending });
       }
+      if (secondaryOrderCol) {
+        query = query.order(secondaryOrderCol, { ascending: secondaryOrderAsc });
+      }
 
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
@@ -129,7 +136,7 @@ export function usePagination<T>(
     } finally {
       setLoading(false);
     }
-  }, [tableName, select, pageSize, orderBy, ascending, page, refreshTrigger]);
+  }, [tableName, select, pageSize, orderBy, ascending, secondaryOrderCol, secondaryOrderAsc, page, refreshTrigger]);
 
   useEffect(() => {
     const controller = new AbortController();

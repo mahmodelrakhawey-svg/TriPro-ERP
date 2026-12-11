@@ -32,6 +32,8 @@ import { setActiveOrgId, getActiveOrgIdSync } from '../services/tenantContext';
 import { deleteOrganizationSafe } from '../services/organizationService';
 import { fetchCompleteDataset } from '../services/balanceService';
 import { fetchJournalEntriesWithLines } from '../utils/journalPagination';
+import { getLocalDateString } from '../utils/formatters';
+import { invalidateGeneralLedger, purgeRuntimeApiCache } from '../services/queryClient';
 import { normalizeCompanySettings, syncLenzaNegativeStockIfNeeded, resolveSystemAccount } from './domains/domainUtils';
 import {
   restoreRecycleItem,
@@ -809,7 +811,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [getEffectiveOrgId]);
 
   // --- تنفيذ الدوال الأساسية غير المنقولة للنطاقات ---
-  const clearCache = () => { window.location.reload(); };
+  const clearCache = () => {
+    purgeRuntimeApiCache();
+    window.location.reload();
+  };
   const getFinancialSummary = async () => { const { data } = await supabase.rpc('get_financial_summary', { p_org_id: currentSelectedOrgId }); return data; };
   const addEntry = async (entry: DynamicParam) => {
     const targetOrgId = entry.p_org_id || entry.organization_id || currentSelectedOrgId || currentUser?.organization_id;
@@ -832,7 +837,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     const payload: Record<string, any> = {
-      date: entry.date || new Date().toISOString().split('T')[0],
+      date: entry.date || getLocalDateString(),
       description: entry.description || null,
       reference: entry.reference || null,
       status: entry.status || 'posted',
@@ -856,6 +861,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const { error } = await supabase.rpc('add_journal_entry', payload);
     if (error) throw error;
     logActivity('إنشاء قيد يومية', `قيد مرجعي: ${payload.reference || 'عام'}`);
+    invalidateGeneralLedger(targetOrgId);
     await refreshAccountsAndLedger();
   };
   const getSystemAccount = useCallback(

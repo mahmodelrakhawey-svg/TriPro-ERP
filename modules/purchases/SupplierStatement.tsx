@@ -10,6 +10,7 @@ import SupplierSearchSelect from '../../components/SupplierSearchSelect';
 import { PurchaseInvoicePrint } from './PurchaseInvoicePrint';
 import { PaymentVoucherPrint } from '../finance/reports/PaymentVoucherPrint';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
+import { buildArabicSearchVariants } from '../../utils/formatters';
 
 // 🚀 أداة استعلام تجلب جميع السجلات بأمان متجاوزة سقف الـ 1000 في Supabase عبر التجزئة التتابعية
 async function fetchCompleteDataset<T>(
@@ -202,27 +203,41 @@ const SupplierStatement = () => {
             }
         }
 
+        const rawSupplierName = selectedSupplier?.name?.trim() || '';
+        const nameVariants = buildArabicSearchVariants(rawSupplierName)
+          .map((v) => v.replace(/[,()]/g, ' ').trim())
+          .filter(Boolean);
+        const nameOrFilter = nameVariants.map((v) => `description.ilike.%${v}%`).join(',');
+
         // 7. جلب القيود اليدوية والافتتاحية (التي تؤثر على حسابات الموردين)
         const [manualEntriesByNameData, allSupplierLinkedEntriesData] = await Promise.all([
-            // أ. قيود يدوية بدون معرف مستند ولكن مذكور فيها اسم المورد في البيان
-            fetchCompleteDataset<any>(async (from, to) =>
-              supabase.from('journal_lines')
-                .select('debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id), accounts!inner(code)')
-                .eq('journal_entries.status', 'posted')
-                .is('journal_entries.related_document_id', null)
-                .or('code.ilike.201%,code.ilike.221%', { foreignTable: 'accounts' })
-                .ilike('journal_entries.description', `%${selectedSupplier?.name?.trim() || ''}%`)
-                .range(from, to)
-            ),
+            // أ. قيود يدوية بدون معرف مستند ولكن مذكور فيها اسم المورد في البيان (مع تطبيع ى/ي و أ/ا و ة/ه)
+            nameOrFilter
+              ? fetchCompleteDataset<Record<string, unknown>>(async (from, to) => {
+                  let q = supabase.from('journal_lines')
+                    .select('debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, organization_id), accounts!inner(code)')
+                    .eq('journal_entries.status', 'posted')
+                    .is('journal_entries.related_document_id', null)
+                    .or('code.ilike.201%,code.ilike.221%', { foreignTable: 'accounts' })
+                    .or(nameOrFilter, { foreignTable: 'journal_entries' });
+                  if (userOrgId) {
+                    q = q.or(`organization_id.eq.${userOrgId},organization_id.is.null`);
+                  }
+                  return q.range(from, to);
+                })
+              : Promise.resolve([]),
             // ب. كافة قيود اليومية والتسويات والقيود الافتتاحية المربوطة مباشرة بهذا المورد
-            fetchCompleteDataset<any>(async (from, to) =>
-              supabase.from('journal_lines')
-                .select('debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type), accounts!inner(code)')
+            fetchCompleteDataset<Record<string, unknown>>(async (from, to) => {
+              let q = supabase.from('journal_lines')
+                .select('debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type, organization_id), accounts!inner(code)')
                 .eq('journal_entries.status', 'posted')
                 .eq('journal_entries.related_document_id', selectedSupplierId)
-                .or('code.ilike.201%,code.ilike.221%', { foreignTable: 'accounts' })
-                .range(from, to)
-            )
+                .or('code.ilike.201%,code.ilike.221%', { foreignTable: 'accounts' });
+              if (userOrgId) {
+                q = q.or(`organization_id.eq.${userOrgId},organization_id.is.null`);
+              }
+              return q.range(from, to);
+            })
         ]);
 
         const manualEntriesByNameRes = { data: manualEntriesByNameData };

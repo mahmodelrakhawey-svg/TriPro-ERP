@@ -12,9 +12,11 @@ import { JournalEntryLine, Account } from '../../types';
 import { createJournalEntrySchema } from '../../utils/validationSchemas';
 import { ApprovalWorkflowService } from '../../services/approvalWorkflowService';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
+import { getLocalDateString } from '../../utils/formatters';
+import { invalidateGeneralLedger } from '../../services/queryClient';
 const JournalEntryForm = () => {
   const { accounts, costCenters, addEntry, can, currentUser, refreshData } = useAccounting();
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(getLocalDateString());
   const [description, setDescription] = useState('');
   const [reference, setReference] = useState('');
   const [lines, setLines] = useState<Partial<JournalEntryLine>[]>([
@@ -67,7 +69,7 @@ const JournalEntryForm = () => {
     } else if (location.state?.entryToDuplicate) {
       const { entryToDuplicate } = location.state;
       setEditingId(null);
-      setDate(new Date().toISOString().split('T')[0]);
+      setDate(getLocalDateString());
       setDescription(entryToDuplicate.description || '');
       setReference('');
       setDuplicatedFromRef(entryToDuplicate.reference || 'قيد سابق');
@@ -136,7 +138,7 @@ const JournalEntryForm = () => {
 
   const handleSelectTemplate = (ent: Record<string, any>) => {
     setEditingId(null);
-    setDate(new Date().toISOString().split('T')[0]);
+    setDate(getLocalDateString());
     setDescription(ent.description || '');
     setReference('');
     setDuplicatedFromRef(ent.reference || 'قيد سابق');
@@ -322,6 +324,7 @@ const JournalEntryForm = () => {
           })),
         });
         if (rpcError) throw rpcError;
+        invalidateGeneralLedger(userOrgId);
         await refreshData?.();
 
         if (requiresApproval) {

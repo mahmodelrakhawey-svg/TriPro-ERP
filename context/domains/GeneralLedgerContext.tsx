@@ -19,6 +19,7 @@ import { logger } from '../../utils/logger';
 import { closeFinancialYearEngine, reopenFinancialYearEngine } from '../../services/financialYearService';
 import { validateEntryBalance } from '../../utils/financialSafety';
 import { fetchJournalEntriesWithLines } from '../../utils/journalPagination';
+import { getLocalDateString } from '../../utils/formatters';
 import { queryClient, QUERY_KEYS, invalidateGeneralLedger, STALE_TIMES } from '../../services/queryClient';
 import { resolveSystemAccount } from './domainUtils';
 
@@ -245,7 +246,7 @@ export const GeneralLedgerProvider: React.FC<GeneralLedgerProviderProps> = ({
     }
 
     const payload: Record<string, unknown> = {
-      date: entry.date || new Date().toISOString().split('T')[0],
+      date: entry.date || getLocalDateString(),
       description: entry.description || null,
       reference: entry.reference || null,
       status: entry.status || 'posted',
