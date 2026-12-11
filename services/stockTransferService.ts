@@ -162,6 +162,7 @@ export class StockTransferService {
       if (headErr) throw headErr;
 
       const itemsToInsert = items.map(it => ({
+        organization_id: validOrgId,
         stock_transfer_id: createdHeader.id,
         product_id: this.sanitizeUuid(it.product_id) || this.generateUuid(),
         quantity: Number(it.quantity) || 1,
@@ -172,7 +173,18 @@ export class StockTransferService {
         to_bin_id: this.sanitizeUuid(it.to_bin_id),
       }));
 
-      await supabase.from('stock_transfer_items').insert(itemsToInsert);
+      const { error: itemsErr } = await supabase.from('stock_transfer_items').insert(itemsToInsert);
+      if (itemsErr) throw itemsErr;
+
+      // تحديث أرصدة المستودعات (products.warehouse_stock) وإبطال كاش الكاشير المحلي فور تسجيل التحويل
+      try {
+        await supabase.rpc('recalculate_stock_rpc', { p_org_id: validOrgId });
+      } catch (rpcErr) {
+        logger.warn('recalculate_stock_rpc failed after createTransfer:', rpcErr);
+      }
+      try {
+        secureStorage.removeItem(`tripro_products_last_synced_${validOrgId}`);
+      } catch {}
 
       // خصم من مواقع الرفوف للمستودع المصدر إن وجدت
       for (const it of items) {
@@ -342,6 +354,18 @@ export class StockTransferService {
           transfer.id,
           `/inventory/in-transit-transfers`
         );
+      }
+
+      const orgToRecalc = this.sanitizeUuid(transfer.organization_id);
+      if (orgToRecalc) {
+        try {
+          await supabase.rpc('recalculate_stock_rpc', { p_org_id: orgToRecalc });
+        } catch (rpcErr) {
+          logger.warn('recalculate_stock_rpc failed after receiveTransfer:', rpcErr);
+        }
+        try {
+          secureStorage.removeItem(`tripro_products_last_synced_${orgToRecalc}`);
+        } catch {}
       }
 
       return { success: true };

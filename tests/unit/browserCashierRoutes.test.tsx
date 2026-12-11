@@ -1,10 +1,15 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { CommandPalette } from '../../components/CommandPalette';
 import { TopMenuBar } from '../../components/TopMenuBar';
 import { MobileBottomNav } from '../../components/MobileBottomNav';
+import { PosBackofficeGuard } from '../../components/AppGuardsAndLayout';
+import CashierShiftsHistory from '../../modules/retail/components/POS/CashierShiftsHistory';
+import CashierSalesItemsReport from '../../modules/retail/reports/CashierSalesItemsReport';
+import PermissionsManager from '../../modules/admin/PermissionsManager';
+import SecurityLogs from '../../components/SecurityLogs';
 import { useAuth } from '../../context/AuthContext';
 import { useAccounting } from '../../context/AccountingContext';
 import { evaluatePermission } from '../../utils/permissionEngine';
@@ -19,6 +24,10 @@ vi.mock('../../context/AccountingContext', () => ({
 
 vi.mock('../../utils/useNotifications', () => ({
   useNotifications: () => ({ unreadCount: 0 }),
+}));
+
+vi.mock('../../context/ToastContext', () => ({
+  useToast: () => ({ showToast: vi.fn() }),
 }));
 
 describe('Browser Frontline Cashier Isolation Guards', () => {
@@ -88,5 +97,66 @@ describe('Browser Frontline Cashier Isolation Guards', () => {
     expect(evaluatePermission('settings', 'view', 'bakery_cashier', perms, cashierUser)).toBe(false);
     expect(evaluatePermission('retail', 'view', 'bakery_cashier', perms, cashierUser)).toBe(true);
     expect(evaluatePermission('retail', 'pos', 'bakery_cashier', perms, cashierUser)).toBe(true);
+  });
+
+  it('blocks bakery_cashier from shifts history, cashier sales report, permissions manager, and security logs even on direct navigation', () => {
+    const cashierUser = {
+      id: 'u-lenza-cashier',
+      name: 'كاشير الجمهوريه صباحى',
+      username: 'cashier@lenza.test',
+      role: 'bakery_cashier' as const,
+      organization_id: 'org-lenza',
+      is_active: true,
+      can_view_dashboard: false,
+    };
+
+    (useAuth as ReturnType<typeof vi.fn>).mockReturnValue({
+      currentUser: cashierUser,
+      users: [],
+      can: (m: string, a: string) => m === 'sales' && a === 'view',
+      refreshPermissions: vi.fn(),
+      logout: vi.fn(),
+    });
+
+    (useAccounting as ReturnType<typeof vi.fn>).mockReturnValue({
+      currentUser: cashierUser,
+      organization: { id: 'org-lenza', name: 'حلواني لينزا', allowed_modules: ['retail', 'pos', 'sales', 'reports'] },
+      organizations: [],
+      currentSelectedOrgId: 'org-lenza',
+      effectiveOrgId: 'org-lenza',
+      settings: { currency: 'ج.م' },
+      categories: [],
+      products: [],
+      isLoading: false,
+      can: (m: string, a: string) => m === 'sales' && a === 'view',
+      setCurrentSelectedOrgId: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/pos/shifts-history']}>
+        <Routes>
+          <Route path="/" element={<div>POS_HOME_REDIRECT</div>} />
+          <Route
+            path="/pos/shifts-history"
+            element={
+              <PosBackofficeGuard>
+                <CashierShiftsHistory />
+              </PosBackofficeGuard>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.getByText('POS_HOME_REDIRECT')).toBeDefined();
+
+    render(
+      <MemoryRouter>
+        <CashierShiftsHistory />
+        <CashierSalesItemsReport />
+        <PermissionsManager />
+        <SecurityLogs />
+      </MemoryRouter>
+    );
+    expect(screen.getAllByText('غير مصرح لك بالوصول')).toHaveLength(4);
   });
 });

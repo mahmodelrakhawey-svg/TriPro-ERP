@@ -418,6 +418,11 @@ export async function fetchCashierSalesReportData(params: {
     const productId = String(row.product_id || '');
     const prod = productMap.get(productId);
     const categoryId = prod?.category_id || null;
+    const qty = Number(row.quantity || 0);
+    const unitPrice = Number(row.unit_price || 0);
+    const storedTotalPrice = Number(row.total_price || 0);
+    const resolvedTotalPrice =
+      storedTotalPrice > 0 ? storedTotalPrice : Number((qty * unitPrice).toFixed(2));
     const itemObj: CashierReportOrderItem = {
       id: String(row.id || `${orderId}-${productId}`),
       orderId,
@@ -427,9 +432,9 @@ export async function fetchCashierSalesReportData(params: {
       unitLabel: prod?.unitLabel || 'قطعة',
       categoryId,
       categoryPath: categoryId ? getCategoryPathLabel(categoryId, categories) || 'بدون تصنيف' : 'بدون تصنيف',
-      quantity: Number(row.quantity || 0),
-      unitPrice: Number(row.unit_price || 0),
-      totalPrice: Number(row.total_price || 0),
+      quantity: qty,
+      unitPrice,
+      totalPrice: resolvedTotalPrice,
       notes: String(row.notes || ''),
     };
     const list = itemsByOrder.get(orderId);

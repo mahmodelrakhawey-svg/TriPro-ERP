@@ -305,10 +305,28 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(() => {
-  // 🛡️ السماح فقط بالأذونات الضرورية لـ TriPro ERP (إشعارات، وسائط، نسخ ولصق) ورفض أي أذونات غير مصرح بها
+  // 🛡️ السماح فقط بالأذونات الضرورية لـ TriPro ERP (إشعارات، وسائط، نسخ ولصق، شاشة كاملة، ومنافذ الميزان التسلسلي) ورفض أي أذونات غير مصرح بها
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    const allowedPermissions = ['notifications', 'media', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen'];
+    const allowedPermissions = ['notifications', 'media', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'serial'];
     callback(allowedPermissions.includes(permission));
+  });
+
+  // ⚖️ دعم ربط الميزان الإلكتروني (Web Serial API) داخل تطبيق سطح المكتب للكاشير فقط من النطاق المحلي
+  session.defaultSession.setDevicePermissionHandler((details) => {
+    if (details.deviceType === 'serial') {
+      const origin = details.origin || '';
+      return origin.startsWith('http://127.0.0.1') || origin.startsWith('http://localhost');
+    }
+    return false;
+  });
+
+  session.defaultSession.on('select-serial-port', (event, portList, _webContents, callback) => {
+    event.preventDefault();
+    if (portList && portList.length > 0) {
+      callback(portList[0].portId);
+    } else {
+      callback('');
+    }
   });
 
   // 🖨️ جلب قائمة الطابعات المعرّفة في نظام التشغيل

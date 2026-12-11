@@ -1,5 +1,5 @@
-import React from 'react';
-import { ToggleRight, ToggleLeft, ChevronDown } from 'lucide-react';
+import React, { useState } from 'react';
+import { ToggleRight, ToggleLeft, ChevronDown, Eye, EyeOff } from 'lucide-react';
 import { SettingsFormData, CURRENCIES } from './types';
 
 interface FinancialSettingsTabProps {
@@ -17,6 +17,8 @@ export const FinancialSettingsTab: React.FC<FinancialSettingsTabProps> = ({
   warehouses,
   accounts,
 }) => {
+  const [showSupervisorPin, setShowSupervisorPin] = useState(false);
+
   return (
     <form onSubmit={handleSave} className="space-y-6 max-w-2xl animate-in fade-in" dir="rtl">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -136,6 +138,34 @@ export const FinancialSettingsTab: React.FC<FinancialSettingsTabProps> = ({
             />
           </div>
           <p className="text-xs text-slate-500 mt-1">لن يتمكن الموظف من إقفال الصندوق إذا تجاوز العجز هذا المبلغ.</p>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-1">كود تصريح المشرف لنقاط البيع (Supervisor PIN)</label>
+          <div className="relative">
+            <input
+              type={showSupervisorPin ? 'text' : 'password'}
+              inputMode="numeric"
+              maxLength={8}
+              autoComplete="new-password"
+              value={formData.posSupervisorPin || ''}
+              onChange={(e) => {
+                const digitsOnly = e.target.value.replace(/\D/g, '');
+                setFormData({ ...formData, posSupervisorPin: digitsOnly });
+              }}
+              placeholder="4 إلى 8 أرقام (مثال: 4829)"
+              className="w-full border border-slate-300 rounded-lg px-4 py-2.5 pl-10 focus:border-emerald-500 outline-none font-mono tracking-widest"
+            />
+            <button
+              type="button"
+              onClick={() => setShowSupervisorPin(prev => !prev)}
+              className="absolute left-3 top-2.5 text-slate-400 hover:text-slate-600"
+              title={showSupervisorPin ? 'إخفاء الرمز' : 'إظهار الرمز'}
+            >
+              {showSupervisorPin ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          </div>
+          <p className="text-xs text-slate-500 mt-1">يُطلب لإلغاء الأصناف وفتح شاشة المرتجعات وطباعة كارت المشرف في الكاشير.</p>
         </div>
 
         <div>

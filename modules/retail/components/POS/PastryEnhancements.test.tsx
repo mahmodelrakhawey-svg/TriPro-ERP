@@ -61,6 +61,8 @@ import { RetailPosShiftOpenView } from './RetailPosShiftOpenView';
 import SplitPaymentModal from './SplitPaymentModal';
 import PosReturnModal from './PosReturnModal';
 import RetailPosPrintReceipt from './RetailPosPrintReceipt';
+import SupervisorPinModal from './SupervisorPinModal';
+import { supabase } from '../../../../supabaseClient';
 
 describe('Pastry POS Touch & Component Enhancements', () => {
   beforeEach(() => {
@@ -450,5 +452,110 @@ describe('Pastry POS Touch & Component Enhancements', () => {
 
     fireEvent.click(within(subBar).getByText('تورت مقاس 12'));
     expect(screen.getByText('لا توجد أصناف بيع مطابقة في هذا القسم')).toBeDefined();
+  });
+
+  it('SupervisorPinModal strictly rejects default/bypass PINs when custom expectedPin is configured', () => {
+    const onSuccess = vi.fn();
+    const { rerender } = render(
+      <SupervisorPinModal
+        isOpen
+        onClose={vi.fn()}
+        onSuccess={onSuccess}
+        actionTitle="إلغاء صنف"
+        expectedPin="4829"
+      />
+    );
+
+    for (const bypass of ['1234', '9999', '0000']) {
+      for (const ch of bypass) {
+        fireEvent.click(screen.getByRole('button', { name: ch }));
+      }
+      fireEvent.click(screen.getByText('تأكيد الصلاحية'));
+      expect(onSuccess).not.toHaveBeenCalled();
+    }
+
+    for (const ch of '4829') {
+      fireEvent.click(screen.getByRole('button', { name: ch }));
+    }
+    fireEvent.click(screen.getByText('تأكيد الصلاحية'));
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+
+    // Even when fallback mode is active, 9999 and 0000 are never accepted
+    rerender(
+      <SupervisorPinModal
+        isOpen
+        onClose={vi.fn()}
+        onSuccess={onSuccess}
+        actionTitle="إلغاء صنف"
+      />
+    );
+    expect(screen.getByText(/رمز المشرف المخصص غير مضبوط/)).toBeDefined();
+    for (const ch of '9999') {
+      fireEvent.click(screen.getByRole('button', { name: ch }));
+    }
+    fireEvent.click(screen.getByText('تأكيد الصلاحية'));
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('PosReturnModal passes shift_id, refund_method, and warehouse_id to restock_pos_return_item', async () => {
+    const insertCalls: Array<Record<string, unknown>> = [];
+    (supabase.from as unknown as ReturnType<typeof vi.fn>).mockImplementation((table: string) => {
+      const chain: Record<string, unknown> = {
+        select: vi.fn(() => chain),
+        eq: vi.fn(() => chain),
+        or: vi.fn(() => chain),
+        like: vi.fn(() => chain),
+        ilike: vi.fn(() => chain),
+        order: vi.fn(() => chain),
+        limit: vi.fn(() => Promise.resolve({ data: [mockReturnOrder], error: null })),
+        maybeSingle: vi.fn().mockResolvedValue({ data: { ...mockReturnOrder, id: 'ret-created-1' }, error: null }),
+        insert: vi.fn((payload: Record<string, unknown>) => {
+          if (table === 'sales_returns') {
+            insertCalls.push(payload);
+          }
+          return chain;
+        }),
+      };
+      return chain;
+    });
+
+    render(
+      <PosReturnModal
+        isOpen
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+        orgId="org-1"
+        cashierId="11111111-1111-1111-1111-111111111111"
+        cashierName="أحمد الكاشير"
+        shiftId="22222222-2222-2222-2222-222222222222"
+        warehouseId="33333333-3333-3333-3333-333333333333"
+      />
+    );
+
+    const searchInput = screen.getByPlaceholderText('امسح باركود الفاتورة أو أدخل رقم الفاتورة...');
+    fireEvent.change(searchInput, { target: { value: 'ORD-2026' } });
+    fireEvent.submit(searchInput.closest('form')!);
+
+    expect(await screen.findByText('كنافة بالمانجو (وزن)')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: '+' }));
+    fireEvent.click(screen.getByText(/رصيد مشتريات للعميل/));
+    fireEvent.click(screen.getByText('اعتماد المرتجع وطباعة الإيصال'));
+
+    await vi.waitFor(() => {
+      expect(insertCalls.length).toBeGreaterThan(0);
+      expect(supabase.rpc).toHaveBeenCalledWith('restock_pos_return_item', {
+        p_product_id: 'w-cake-1',
+        p_quantity: 0.25,
+        p_warehouse_id: '33333333-3333-3333-3333-333333333333',
+      });
+    });
+
+    expect(insertCalls[0]).toMatchObject({
+      shift_id: '22222222-2222-2222-2222-222222222222',
+      refund_method: 'STORE_CREDIT',
+      cashier_id: '11111111-1111-1111-1111-111111111111',
+      warehouse_id: '33333333-3333-3333-3333-333333333333',
+      total_amount: 50,
+    });
   });
 });

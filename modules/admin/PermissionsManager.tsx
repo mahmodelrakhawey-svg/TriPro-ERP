@@ -11,6 +11,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import UserPermissionsEditor, { STANDARD_REPORTS_PERMISSIONS } from './UserPermissionsEditor';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
+import { POS_FRONTLINE_ROLES } from '../../utils/permissionEngine';
 
 // Types
 type Role = {
@@ -358,8 +359,13 @@ const rolePresets: Record<string, { name: string; description: string; matchActi
 };
 
 const PermissionsManager = () => {
-  const { refreshPermissions, currentUser } = useAuth();
+  const { refreshPermissions, currentUser, can } = useAuth();
   const { showToast } = useToast();
+
+  const normalizedRole = String(currentUser?.role || '').toLowerCase().trim();
+  const isAdminAuthorized =
+    !POS_FRONTLINE_ROLES.has(normalizedRole) &&
+    (['super_admin', 'admin', 'owner', 'manager', 'demo'].includes(normalizedRole) || can('admin', 'manage'));
 
   // State
   const [roles, setRoles] = useState<Role[]>([]);
@@ -394,6 +400,10 @@ const PermissionsManager = () => {
 
   // Fetch initial roles and permissions
   useEffect(() => {
+    if (!isAdminAuthorized) {
+      setLoading(false);
+      return;
+    }
     const orgId = currentUser?.organization_id || (currentUser as any)?.user_metadata?.org_id;
     if (!orgId) return;
 
@@ -475,10 +485,11 @@ const PermissionsManager = () => {
     };
 
     fetchData();
-  }, [currentUser]);
+  }, [currentUser, isAdminAuthorized]);
 
   // Fetch permissions for the selected role
   useEffect(() => {
+    if (!isAdminAuthorized) return;
     const orgId = currentUser?.organization_id || (currentUser as any)?.user_metadata?.org_id;
     if (!selectedRoleId || !orgId) return;
 
@@ -501,7 +512,7 @@ const PermissionsManager = () => {
     };
 
     fetchRolePermissions();
-  }, [selectedRoleId]);
+  }, [selectedRoleId, isAdminAuthorized]);
 
   // Handle single permission toggle
   const handleTogglePermission = (permId: string) => {
@@ -1036,6 +1047,16 @@ const PermissionsManager = () => {
   const coveragePercent = permissions.length > 0 
     ? Math.round((rolePermissions.size / permissions.length) * 100) 
     : 0;
+
+  if (!isAdminAuthorized) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center text-slate-600" dir="rtl">
+        <Lock size={44} className="mb-3 text-rose-500" />
+        <h2 className="text-xl font-black text-slate-900">غير مصرح لك بالوصول</h2>
+        <p className="text-sm text-slate-500 mt-1">إدارة الأدوار والصلاحيات مخصصة لمسؤولي النظام فقط.</p>
+      </div>
+    );
+  }
 
   if (loading) {
     return (

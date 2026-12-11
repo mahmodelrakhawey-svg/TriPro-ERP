@@ -3,7 +3,9 @@ import {
   isValidUUID,
   isValidNonNilUUID,
   offlineService,
+  db,
 } from '../../services/offlineService';
+import { supabase } from '../../supabaseClient';
 import { TEST_ORG_ID } from '../helpers/factories';
 
 const { mockRpc, storageMap } = vi.hoisted(() => ({
@@ -88,5 +90,82 @@ describe('📡 OfflineService — UUID Guards, Clock Calibration & Org Resolutio
 
     offlineService.invalidateProductsCache(TEST_ORG_ID);
     expect(storageMap.has(syncKey)).toBe(false);
+  });
+
+  it('يدمج الاستدعاءات المتزامنة لمزامنة الأصناف ويمنع تكرار المفاتيح (BulkError)', async () => {
+    const clearSpy = vi.spyOn(db.products, 'clear').mockResolvedValue(undefined);
+    const bulkPutSpy = vi.spyOn(db.products, 'bulkPut').mockResolvedValue('p-1');
+    const txSpy = vi.spyOn(db, 'transaction').mockImplementation((async (...args: unknown[]) => {
+      const cb = args[args.length - 1] as () => Promise<unknown>;
+      return cb();
+    }) as never);
+
+    (supabase.from as unknown as ReturnType<typeof vi.fn>).mockImplementation(() => ({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      is: vi.fn().mockReturnThis(),
+      range: vi.fn().mockResolvedValue({
+        data: [
+          { id: 'p-1', name: 'تورتة شوكولاتة', sales_price: 400, stock: 5, cost: 200 },
+          { id: 'p-1', name: 'تورتة شوكولاتة', sales_price: 400, stock: 5, cost: 200 },
+        ],
+        error: null,
+      }),
+    }));
+
+    await Promise.all([
+      offlineService.syncProductsLocally(TEST_ORG_ID),
+      offlineService.syncProductsLocally(TEST_ORG_ID),
+    ]);
+
+    expect(txSpy).toHaveBeenCalledTimes(1);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(bulkPutSpy).toHaveBeenCalledTimes(1);
+    expect(bulkPutSpy.mock.calls[0]?.[0]).toHaveLength(1);
+
+    txSpy.mockRestore();
+    clearSpy.mockRestore();
+    bulkPutSpy.mockRestore();
+  });
+
+  it('يُحدّث رصيد الصنف الإجمالي ومستودع الفرع محلياً في IndexedDB عند البيع والمرتجع', async () => {
+    const mockCachedProduct = {
+      id: 'cake-1',
+      name: 'تورتة مانجو',
+      barcode: '1001',
+      sku: 'CAKE-1',
+      sales_price: 350,
+      cost: 200,
+      category_id: null,
+      stock: 15,
+      warehouse_stock: { 'wh-factory': 10, 'wh-mansoura': 5 },
+      synced_at: new Date().toISOString(),
+    };
+    const bulkGetSpy = vi.spyOn(db.products, 'bulkGet').mockResolvedValue([mockCachedProduct]);
+    const bulkPutSpy = vi.spyOn(db.products, 'bulkPut').mockResolvedValue('cake-1');
+    const txSpy = vi.spyOn(db, 'transaction').mockImplementation((async (...args: unknown[]) => {
+      const cb = args[args.length - 1] as () => Promise<unknown>;
+      return cb();
+    }) as never);
+
+    // بيع وحدتين (بسطرين في السلة لنفس الصنف) من مستودع المنصورة
+    await offlineService.adjustLocalProductStock(
+      [
+        { productId: 'cake-1', quantityDelta: -1.5 },
+        { productId: 'cake-1', quantityDelta: -0.5 },
+      ],
+      'wh-mansoura'
+    );
+
+    expect(bulkGetSpy).toHaveBeenCalledWith(['cake-1']);
+    expect(bulkPutSpy).toHaveBeenCalledTimes(1);
+    const saved = bulkPutSpy.mock.calls[0]?.[0]?.[0];
+    expect(saved?.stock).toBe(13);
+    expect(saved?.warehouse_stock?.['wh-mansoura']).toBe(3);
+    expect(saved?.warehouse_stock?.['wh-factory']).toBe(10);
+
+    txSpy.mockRestore();
+    bulkGetSpy.mockRestore();
+    bulkPutSpy.mockRestore();
   });
 });

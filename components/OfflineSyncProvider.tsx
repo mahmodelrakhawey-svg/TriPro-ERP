@@ -85,7 +85,7 @@ export const OfflineSyncProvider = () => {
   }, [showToast, isSyncing]);
 
   const clearQueue = async () => {
-    if (window.confirm('⚠️ هل أنت متأكد من حذف العمليات الطبية والطلبات المعلقة؟\nسيتم حذفها نهائياً.')) {
+    if (window.confirm('⚠️ هل أنت متأكد من حذف جميع العمليات والطلبات المعلقة؟\nسيتم حذفها نهائياً.')) {
       try {
         await db.queuedOrders.clear();
         await db.queuedPatients.clear();

@@ -269,4 +269,51 @@ describe('🎂 Pastry Touch Mode & Touch-Only Controls (Lenza Bakery POS)', () =
       expect(mockShowToast).toHaveBeenCalledWith('تم إتمام العملية بنجاح. المتبقي للعميل: 50.00 ج.م', 'success');
     });
   });
+
+  it('rounds fractional weight+VAT totals to 2 decimals and supports instant CARD checkout', async () => {
+    (useAccounting as any).mockReturnValue({
+      currentUser: { id: 'bakery-user-1', name: 'كاشير لينزا', role: 'bakery_cashier', organization_id: 'org-lenza' },
+      organization: { id: 'org-lenza', name: 'مصنع حلويات لينزا', activity_type: 'bakery_confectionery' },
+      settings: { currency: 'ج.م', enable_tax: true, vat_rate: 0.14 },
+      menuCategories: [
+        { id: 'cat-torte', name: 'تورت وجاتوهات' },
+        { id: 'cat-oriental', name: 'حلويات شرقي' },
+      ],
+      refreshData: vi.fn(),
+    });
+
+    render(<RetailPosScreen />);
+    await waitFor(() => {
+      expect(screen.getByText('بسبوسة بالبندق')).toBeDefined();
+    });
+
+    // Weight 0.333 kg * 200 = 66.60, + 14% VAT (9.324 -> 9.32) => 75.92 (rounded cleanly)
+    fireEvent.click(screen.getByText('بسبوسة بالبندق'));
+    await waitFor(() => {
+      expect(screen.getByText(/تحديد وزن/)).toBeDefined();
+    });
+    for (const ch of ['0', '.', '3', '3', '3']) {
+      fireEvent.click(screen.getByRole('button', { name: ch }));
+    }
+    fireEvent.click(screen.getByText('تأكيد'));
+
+    await waitFor(() => {
+      expect(screen.getByText('75.92 ج.م')).toBeDefined();
+    });
+
+    // Switch to CARD payment -> checkout immediately without needing cash entry
+    fireEvent.click(screen.getByText(/بطاقة بنكية \(فيزا\)/));
+    expect(screen.getByText(/جاهز للتحصيل الفوري عبر جهاز الشبكة/)).toBeDefined();
+    fireEvent.click(screen.getByText('دفع وطباعة الفاتورة (F8)'));
+
+    await waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledWith(
+        'complete_pos_sale_atomic',
+        expect.objectContaining({
+          p_payment_method: 'CARD',
+          p_payment_amount: 75.92,
+        })
+      );
+    });
+  });
 });

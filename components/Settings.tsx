@@ -102,6 +102,41 @@ const Settings = () => {
     }
   };
 
+  const handleUpdateTerminal = async (
+    id: string,
+    updates: { name?: string; warehouseId: string | null; cashAccountId: string | null; status?: string }
+  ): Promise<boolean> => {
+    try {
+      const payload: {
+        warehouse_id: string | null;
+        cash_account_id: string | null;
+        name?: string;
+        status?: string;
+      } = {
+        warehouse_id: updates.warehouseId || null,
+        cash_account_id: updates.cashAccountId || null,
+      };
+      if (updates.name && updates.name.trim()) {
+        payload.name = updates.name.trim();
+      }
+      if (updates.status) {
+        payload.status = updates.status;
+      }
+      const { error } = await supabase
+        .from('pos_terminals')
+        .update(payload)
+        .eq('id', id);
+      if (error) throw error;
+      showToast('تم تحديث ربط نقطة البيع بالمستودع والخزينة بنجاح ✅', 'success');
+      fetchTerminals();
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'فشل تحديث بيانات نقطة البيع';
+      showToast(msg, 'error');
+      return false;
+    }
+  };
+
   const handleDeleteTerminal = async (id: string) => {
     if (!window.confirm('هل أنت متأكد من حذف جهاز الكاشير هذا؟')) return;
     try {
@@ -119,7 +154,7 @@ const Settings = () => {
 
   const [formData, setFormData] = useState<SettingsFormData>({ 
       companyName: '', taxNumber: '', phone: '', address: '', footerText: '', vatRate: 0.14, currency: '', logoUrl: '', 
-      enableTax: true, allowNegativeStock: false, preventPriceModification: false, maxCashDeficitLimit: 500, decimalPlaces: 2,
+      enableTax: true, allowNegativeStock: false, preventPriceModification: false, maxCashDeficitLimit: 500, posSupervisorPin: '', decimalPlaces: 2,
       enableServiceCharge: false, serviceChargeRate: 12,
       accountMappings: {} as Record<string, string>,
       defaultWarehouseId: '',
@@ -226,6 +261,7 @@ const Settings = () => {
                 allowNegativeStock: sData.allow_negative_stock !== undefined ? sData.allow_negative_stock : false,
                 preventPriceModification: sData.prevent_price_modification !== undefined ? sData.prevent_price_modification : false,
                 maxCashDeficitLimit: sData.max_cash_deficit_limit !== undefined ? sData.max_cash_deficit_limit : 500,
+                posSupervisorPin: String(sData.account_mappings?.POS_SUPERVISOR_PIN || sData.account_mappings?.pos_supervisor_pin || ''),
                 decimalPlaces: sData.decimal_places !== undefined ? sData.decimal_places : 2,
                 accountMappings: sData.account_mappings || {},
                 defaultWarehouseId: sData.default_warehouse_id || sData.account_mappings?.default_warehouse_id || '',
@@ -286,6 +322,10 @@ const Settings = () => {
           vatRate: z.coerce.number().min(0).max(100, 'نسبة الضريبة يجب أن تكون بين 0 و 100'),
           serviceChargeRate: z.coerce.number().min(0).max(100, 'نسبة الخدمة يجب أن تكون بين 0 و 100').optional(),
           maxCashDeficitLimit: z.coerce.number().min(0, 'الحد الأقصى للعجز يجب أن يكون 0 أو أكثر'),
+          posSupervisorPin: z.string().trim().optional().refine(
+              (val) => !val || /^\d{4,8}$/.test(val),
+              'كود تصريح المشرف يجب أن يتكون من 4 إلى 8 أرقام فقط'
+          ),
           decimalPlaces: z.coerce.number().min(0).max(4, 'عدد الكسور العشرية يجب أن يكون بين 0 و 4')
       });
 
@@ -318,6 +358,7 @@ const Settings = () => {
         const accountMappingsWithService = {
             ...(formData.accountMappings || {}),
             BANK: validBankId,
+            POS_SUPERVISOR_PIN: formData.posSupervisorPin ? formData.posSupervisorPin.trim() : null,
             enable_service_charge: formData.enableServiceCharge,
             service_charge_rate: (Number(formData.serviceChargeRate) || 0) / 100,
             default_warehouse_id: validDefaultWarehouseId,
@@ -419,6 +460,7 @@ const Settings = () => {
             allowNegativeStock: 'السماح بالبيع بالسالب',
             preventPriceModification: 'منع تعديل الأسعار',
             maxCashDeficitLimit: 'الحد الأقصى لعجز النقدية',
+            posSupervisorPin: 'كود تصريح المشرف (PIN)',
             decimalPlaces: 'الخانة العشرية',
             defaultWarehouseId: 'المخزن الافتراضي',
             defaultTreasuryId: 'الخزينة الافتراضية',
@@ -433,9 +475,10 @@ const Settings = () => {
                 const newValue = (formData as any)[key];
                 if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
                     const label = fieldLabels[key] || key;
+                    const maskSecret = key === 'posSupervisorPin' || key === 'etaClientSecret';
                     changes[label] = {
-                        from: oldValue === null || oldValue === undefined ? 'لا يوجد' : String(oldValue),
-                        to: newValue === null || newValue === undefined ? 'لا يوجد' : String(newValue)
+                        from: oldValue === null || oldValue === undefined || oldValue === '' ? 'لا يوجد' : (maskSecret ? '••••' : String(oldValue)),
+                        to: newValue === null || newValue === undefined || newValue === '' ? 'لا يوجد' : (maskSecret ? '••••' : String(newValue))
                     };
                 }
             });
@@ -1186,6 +1229,7 @@ const Settings = () => {
                       fetchTerminals={fetchTerminals}
                       isTerminalsLoading={isTerminalsLoading}
                       terminalsList={terminalsList}
+                      handleUpdateTerminal={handleUpdateTerminal}
                       handleDeleteTerminal={handleDeleteTerminal}
                   />
               )}

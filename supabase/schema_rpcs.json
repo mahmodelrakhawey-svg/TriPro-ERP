@@ -1166,6 +1166,11 @@
   "resolve_mfg_wip_account": [
     "p_org_id"
   ],
+  "restock_pos_return_item": [
+    "p_product_id",
+    "p_quantity",
+    "p_warehouse_id"
+  ],
   "restore_organization_backup": [
     "p_backup_data",
     "p_org_id"

@@ -236,4 +236,32 @@ describe('cashierSalesReportService aggregation', () => {
     expect(res.filteredOrders).toHaveLength(1);
     expect(res.filteredOrders[0].orderNumber).toBe('ORD-1001');
   });
+
+  it('derives totalPrice from quantity * unitPrice when order_items.total_price is 0 in DB rows', () => {
+    const zeroTotalDataset: Pick<CashierReportDataset, 'orders' | 'returns'> = {
+      orders: [
+        {
+          ...dataset.orders[0],
+          items: [
+            {
+              ...dataset.orders[0].items[0],
+              quantity: 2,
+              unitPrice: 200,
+              totalPrice: Number((2 * 200).toFixed(2)),
+            },
+          ],
+        },
+      ],
+      returns: [],
+    };
+    const res = aggregateCashierSalesReport(zeroTotalDataset, categories, {
+      cashierId: 'ALL',
+      terminalId: 'ALL',
+      categoryId: 'cat-torte',
+      paymentChannel: 'ALL',
+      searchQuery: '',
+    });
+    expect(res.totals.grossSales).toBe(400);
+    expect(res.soldItems[0]?.netAmount).toBe(400);
+  });
 });

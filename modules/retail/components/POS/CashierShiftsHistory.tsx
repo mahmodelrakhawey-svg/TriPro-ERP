@@ -6,6 +6,7 @@ import { useToast } from '../../../../context/ToastContext';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
 import { printHtmlDocument } from '../../../../utils/printHtml';
 import { getCategoryPathLabel } from '../../../../utils/categoryTree';
+import { POS_FRONTLINE_ROLES } from '../../../../utils/permissionEngine';
 import {
   Clock,
   Printer,
@@ -129,9 +130,23 @@ interface OrderRecord {
 }
 
 export default function CashierShiftsHistory() {
-  const { organization, currentUser, currentSelectedOrgId, currencySymbol = 'ج.م', categories = [], products = [] } = useAccounting() as any;
+  const { organization, currentUser, currentSelectedOrgId, currencySymbol = 'ج.م', categories = [], products = [], can } = useAccounting() as any;
   const { showToast } = useToast();
   const navigate = useNavigate();
+
+  const normalizedRole = String(currentUser?.role || '').toLowerCase().trim();
+  const isFrontlineCashier = POS_FRONTLINE_ROLES.has(normalizedRole);
+  const isPrivilegedBackoffice = ['super_admin', 'admin', 'owner', 'manager', 'demo'].includes(normalizedRole);
+  const hasShiftReportAccess =
+    !isFrontlineCashier &&
+    (isPrivilegedBackoffice ||
+      !can ||
+      can('retail', 'shifts_manage') ||
+      can('reports', 'view') ||
+      can('reports', 'general_view') ||
+      can('accounting', 'view') ||
+      can('restaurant', 'manage') ||
+      can('sales', 'view'));
 
   // 1. Data States
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
@@ -190,6 +205,7 @@ export default function CashierShiftsHistory() {
 
   // Load Branches & Cashiers lists
   useEffect(() => {
+    if (!hasShiftReportAccess) return;
     const loadMetadata = async () => {
       try {
         const [orgsRes, profilesRes, terminalsRes] = await Promise.allSettled([
@@ -205,7 +221,7 @@ export default function CashierShiftsHistory() {
       }
     };
     loadMetadata();
-  }, []);
+  }, [hasShiftReportAccess]);
 
   // Sync selected branch with global context if chosen
   useEffect(() => {
@@ -378,8 +394,12 @@ export default function CashierShiftsHistory() {
   }, [shifts]);
 
   useEffect(() => {
+    if (!hasShiftReportAccess) {
+      setLoading(false);
+      return;
+    }
     fetchShifts();
-  }, [selectedOrgId, selectedCashierId, startDate, endDate, shiftStatus]);
+  }, [hasShiftReportAccess, selectedOrgId, selectedCashierId, startDate, endDate, shiftStatus]);
 
   // Determine Morning vs Evening Shift
   const getShiftPeriodType = (startTimeStr: string): 'MORNING' | 'EVENING' => {
@@ -711,15 +731,20 @@ export default function CashierShiftsHistory() {
             const catPath = prodInfo?.categoryId
               ? getCategoryPathLabel(prodInfo.categoryId, categories || []) || 'بدون تصنيف'
               : 'بدون تصنيف';
+            const qty = Number(row.quantity || 0);
+            const unitPrice = Number(row.unit_price || 0);
+            const storedTotalPrice = Number(row.total_price || 0);
+            const resolvedTotalPrice =
+              storedTotalPrice > 0 ? storedTotalPrice : Number((qty * unitPrice).toFixed(2));
             const mappedItem: ShiftOrderItem = {
               productId: pid,
               productName: prodInfo?.name || 'صنف غير محدد',
               sku: prodInfo?.sku || '-',
               categoryName: catPath,
               unitLabel: prodInfo?.unitLabel || 'قطعة',
-              quantity: Number(row.quantity || 0),
-              unitPrice: Number(row.unit_price || 0),
-              totalPrice: Number(row.total_price || 0),
+              quantity: qty,
+              unitPrice,
+              totalPrice: resolvedTotalPrice,
               notes: row.notes ? String(row.notes) : '',
             };
             const list = orderItemsMap.get(oid);
@@ -1096,6 +1121,16 @@ export default function CashierShiftsHistory() {
     XLSX.writeFile(wb, `Cashier_Shifts_${startDate}_to_${endDate}.xlsx`);
     showToast('تم تصدير ملف الإكسل بنجاح 📊', 'success');
   };
+
+  if (!hasShiftReportAccess) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center text-slate-600" dir="rtl">
+        <Lock size={44} className="mb-3 text-rose-500" />
+        <h2 className="text-xl font-black text-slate-900">غير مصرح لك بالوصول</h2>
+        <p className="text-sm text-slate-500 mt-1">سجل الورديات ومطابقة المبيعات مخصص للمشرفين والمحاسبين فقط.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 p-4 sm:p-6 space-y-6" dir="rtl">

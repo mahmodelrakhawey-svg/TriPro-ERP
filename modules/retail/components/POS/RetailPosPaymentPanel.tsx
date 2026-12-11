@@ -245,65 +245,68 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
 
         <div className="pos-pay-card flex flex-col bg-slate-950 border border-slate-800 rounded-xl lg:rounded-2xl shadow-inner">
           {paymentMethod === 'CASH' ? (
-            <div>
-              <div className="flex items-center justify-between mb-1 gap-1.5">
-                <label className="block text-[11px] font-bold text-slate-500">المبلغ المستلم من العميل</label>
-                {onOpenTouchCashPad && (
-                  <button
-                    type="button"
-                    onClick={onOpenTouchCashPad}
-                    className="text-[10px] font-black text-amber-300 bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 px-2 py-0.5 rounded-lg flex items-center gap-1 transition-all shrink-0"
-                  >
-                    <Calculator size={12} />
-                    <span>لوحة أرقام التاتش</span>
-                  </button>
-                )}
+            <>
+              <div>
+                <div className="flex items-center justify-between mb-1 gap-1.5">
+                  <label className="block text-[11px] font-bold text-slate-500">المبلغ المستلم من العميل</label>
+                  {onOpenTouchCashPad && (
+                    <button
+                      type="button"
+                      onClick={onOpenTouchCashPad}
+                      className="text-[10px] font-black text-amber-300 bg-amber-950/60 hover:bg-amber-900/70 border border-amber-700/60 px-2 py-0.5 rounded-lg flex items-center gap-1 transition-all shrink-0"
+                    >
+                      <Calculator size={12} />
+                      <span>لوحة أرقام التاتش</span>
+                    </button>
+                  )}
+                </div>
+                <input 
+                  type="number" 
+                  value={amountPaid || ''} 
+                  onChange={e => setAmountPaid(Number(e.target.value))}
+                  className="pos-pay-amount-input w-full bg-slate-900 border border-slate-800 rounded-xl text-left font-black text-white font-mono focus:border-indigo-500 outline-none"
+                  placeholder={`0.00 ${currencySymbol}`}
+                />
               </div>
-              <input 
-                type="number" 
-                value={amountPaid || ''} 
-                onChange={e => setAmountPaid(Number(e.target.value))}
-                className="pos-pay-amount-input w-full bg-slate-900 border border-slate-800 rounded-xl text-left font-black text-white font-mono focus:border-indigo-500 outline-none"
-                placeholder={`0.00 ${currencySymbol}`}
-              />
-            </div>
+
+              {/* Quick cash adder buttons */}
+              <div className="grid grid-cols-4 gap-1.5">
+                {[5, 10, 50, 100, 200, 500].map(val => (
+                  <button 
+                    key={val}
+                    onClick={() => setAmountPaid(prev => Math.round(((prev + val) + Number.EPSILON) * 100) / 100)}
+                    className="pos-pay-quick-btn bg-slate-900 hover:bg-slate-800 font-bold rounded-xl border border-slate-800 transition-all text-slate-200"
+                  >
+                    +{val}
+                  </button>
+                ))}
+                <button 
+                  onClick={() => setAmountPaid(Math.round((total + Number.EPSILON) * 100) / 100)}
+                  className="pos-pay-quick-btn col-span-2 bg-indigo-950 hover:bg-indigo-900 border border-indigo-900 font-black rounded-xl transition-all text-indigo-400"
+                >
+                  المبلغ بالضبط
+                </button>
+              </div>
+
+              {/* Calculated change */}
+              {amountPaid > 0 && (
+                <div className={`pos-pay-change-box rounded-xl flex justify-between items-center gap-2 ${
+                  amountPaid >= total - 0.005 ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-900' : 'bg-red-950/80 text-red-400 border border-red-900'
+                }`}>
+                  <span className="font-bold text-[11px] sm:text-xs leading-tight">
+                    {amountPaid >= total - 0.005 ? 'المبلغ المتبقي للعميل (الفكة):' : 'المبلغ المتبقي غير كافٍ، ينقص:'}
+                  </span>
+                  <span className="text-base lg:text-xl font-black font-mono whitespace-nowrap">
+                    {Math.max(0, Math.abs(amountPaid - total)).toFixed(2)} {currencySymbol}
+                  </span>
+                </div>
+              )}
+            </>
           ) : (
-            <div className="bg-indigo-950/20 p-3 rounded-xl border border-indigo-900/30 text-center">
-              <span className="block text-[11px] text-indigo-400/80 mb-0.5">المبلغ المطلوب خصمه من البطاقة البنكية</span>
-              <span className="text-xl lg:text-2xl font-black font-mono text-indigo-400">{total.toFixed(2)} {currencySymbol}</span>
-            </div>
-          )}
-
-          {/* Quick cash adder buttons */}
-          <div className="grid grid-cols-4 gap-1.5">
-            {[5, 10, 50, 100, 200, 500].map(val => (
-              <button 
-                key={val}
-                onClick={() => setAmountPaid(prev => prev + val)}
-                className="pos-pay-quick-btn bg-slate-900 hover:bg-slate-800 font-bold rounded-xl border border-slate-800 transition-all text-slate-200"
-              >
-                +{val}
-              </button>
-            ))}
-            <button 
-              onClick={() => setAmountPaid(total)}
-              className="pos-pay-quick-btn col-span-2 bg-indigo-950 hover:bg-indigo-900 border border-indigo-900 font-black rounded-xl transition-all text-indigo-400"
-            >
-              المبلغ بالضبط
-            </button>
-          </div>
-
-          {/* Calculated change */}
-          {amountPaid > 0 && (
-            <div className={`pos-pay-change-box rounded-xl flex justify-between items-center gap-2 ${
-              amountPaid >= total ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-900' : 'bg-red-950/80 text-red-400 border border-red-900'
-            }`}>
-              <span className="font-bold text-[11px] sm:text-xs leading-tight">
-                {amountPaid >= total ? 'المبلغ المتبقي للعميل (الفكة):' : 'المبلغ المتبقي غير كافٍ، ينقص:'}
-              </span>
-              <span className="text-base lg:text-xl font-black font-mono whitespace-nowrap">
-                {Math.abs(amountPaid - total).toFixed(2)} {currencySymbol}
-              </span>
+            <div className="bg-indigo-950/20 p-3 rounded-xl border border-indigo-900/30 text-center space-y-1">
+              <span className="block text-[11px] text-indigo-400/80">المبلغ المطلوب خصمه من البطاقة البنكية</span>
+              <span className="block text-xl lg:text-2xl font-black font-mono text-indigo-400">{total.toFixed(2)} {currencySymbol}</span>
+              <span className="block text-[10px] text-emerald-400 font-bold">💳 جاهز للتحصيل الفوري عبر جهاز الشبكة</span>
             </div>
           )}
         </div>
@@ -312,7 +315,7 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
       {/* Direct Pay Action Button */}
       <div className="pos-pay-actions">
         <button 
-          disabled={isPrinting || cart.length === 0 || amountPaid < total}
+          disabled={isPrinting || cart.length === 0 || (paymentMethod === 'CASH' && amountPaid < total - 0.005)}
           onClick={onPayment}
           className="pos-pay-submit-btn w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black rounded-xl lg:rounded-2xl shadow-xl shadow-indigo-600/10 transition-all flex justify-center items-center gap-2"
         >

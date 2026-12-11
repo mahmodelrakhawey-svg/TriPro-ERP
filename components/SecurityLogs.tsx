@@ -2,6 +2,7 @@ import { logger } from '../utils/logger';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../supabaseClient';
+import { POS_FRONTLINE_ROLES } from '../utils/permissionEngine';
 import { 
   ShieldAlert, Search, Activity, Loader2, RefreshCw, Filter, Download, 
   Calendar, AlertCircle, AlertTriangle, Info, CheckCircle2, User, 
@@ -83,7 +84,12 @@ const inferLogMeta = (rawLog: Record<string, any>): { severity: 'critical' | 'wa
 };
 
 const SecurityLogs = () => {
-  const { currentUser, users: authUsers } = useAuth();
+  const { currentUser, users: authUsers, can } = useAuth();
+
+  const normalizedRole = String(currentUser?.role || '').toLowerCase().trim();
+  const isSecurityLogsAuthorized =
+    !POS_FRONTLINE_ROLES.has(normalizedRole) &&
+    (['super_admin', 'admin', 'owner', 'manager', 'demo'].includes(normalizedRole) || can('admin', 'logs') || can('admin', 'view'));
   
   // State
   const [logs, setLogs] = useState<SecurityLog[]>([]);
@@ -104,6 +110,7 @@ const SecurityLogs = () => {
 
   // Fetch and Sync Users List
   useEffect(() => {
+    if (!isSecurityLogsAuthorized) return;
     const fetchUsers = async () => {
       try {
         const { data: profiles } = await supabase.from('profiles').select('id, full_name, role');
@@ -136,10 +143,14 @@ const SecurityLogs = () => {
     };
 
     fetchUsers();
-  }, [authUsers]);
+  }, [authUsers, isSecurityLogsAuthorized]);
 
   // Fetch Logs
   useEffect(() => {
+    if (!isSecurityLogsAuthorized) {
+      setLoading(false);
+      return;
+    }
     const fetchLogs = async () => {
       setLoading(true);
 
@@ -282,7 +293,7 @@ const SecurityLogs = () => {
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [searchTerm, selectedUser, selectedSeverity, selectedModule, refreshKey, startDate, endDate]);
+  }, [isSecurityLogsAuthorized, searchTerm, selectedUser, selectedSeverity, selectedModule, refreshKey, startDate, endDate]);
 
   // KPI Statistics Calculation
   const kpiStats = useMemo(() => {
@@ -368,6 +379,16 @@ const SecurityLogs = () => {
         );
     }
   };
+
+  if (!isSecurityLogsAuthorized) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center text-slate-600" dir="rtl">
+        <Lock size={44} className="mb-3 text-rose-500" />
+        <h2 className="text-xl font-black text-slate-900">غير مصرح لك بالوصول</h2>
+        <p className="text-sm text-slate-500 mt-1">سجلات الأمان والمراجعة مخصصة لمسؤولي النظام فقط.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 max-w-7xl mx-auto animate-in fade-in space-y-6">

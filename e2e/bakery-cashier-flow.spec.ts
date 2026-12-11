@@ -300,6 +300,15 @@ test.describe('Lenza Bakery Cashier Browser Flow (كاشير الجمهوريه 
     await page.evaluate(() => { window.location.hash = '#/settings'; });
     await expect(page.getByText('بدء وردية الكاشير')).toBeVisible({ timeout: 10000 });
 
+    await page.evaluate(() => { window.location.hash = '#/pos/shifts-history'; });
+    await expect(page.getByText('بدء وردية الكاشير')).toBeVisible({ timeout: 10000 });
+
+    await page.evaluate(() => { window.location.hash = '#/reports/cashier-sales'; });
+    await expect(page.getByText('بدء وردية الكاشير')).toBeVisible({ timeout: 10000 });
+
+    await page.evaluate(() => { window.location.hash = '#/permissions'; });
+    await expect(page.getByText('بدء وردية الكاشير')).toBeVisible({ timeout: 10000 });
+
     // 3. Open shift
     await page.getByRole('button', { name: /فتح الدرج وبدء البيع/i }).click();
     await expect(page.getByPlaceholder('امسح باركود المنتج هنا مباشرة...')).toBeVisible({ timeout: 12000 });
@@ -311,7 +320,7 @@ test.describe('Lenza Bakery Cashier Browser Flow (كاشير الجمهوريه 
     const barcodeInput = page.getByPlaceholder('امسح باركود المنتج هنا مباشرة...');
     await barcodeInput.fill('622111100001');
     await barcodeInput.press('Enter');
-    await expect(page.getByText('تورتة شوكولاتة لينزا')).toBeVisible({ timeout: 8000 });
+    await expect(page.getByRole('region', { name: 'سلة المشتريات' }).getByText('تورتة شوكولاتة لينزا')).toBeVisible({ timeout: 8000 });
 
     await page.getByRole('button', { name: /المبلغ بالضبط/i }).click();
     await page.getByRole('button', { name: /دفع وطباعة الفاتورة/i }).click();

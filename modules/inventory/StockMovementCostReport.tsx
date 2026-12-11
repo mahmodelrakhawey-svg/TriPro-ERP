@@ -6,6 +6,12 @@ import { useToast } from '../../context/ToastContext';
 import { Package, Search, Printer, Loader2, Filter, Download, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { fetchCompleteDataset } from '../../services/balanceService';
+import {
+  POS_COMPLETED_ORDER_STATUSES,
+  POS_VALID_SALES_RETURN_STATUSES,
+  shouldDeductBomRawMaterialForPosItem,
+  shouldDeductFinishedPosItem,
+} from './utils/posStockReportUtils';
 
 interface Product {
   id: string;
@@ -102,7 +108,7 @@ const StockMovementCostReport = () => {
         .from('sales_return_items')
         .select('quantity, sales_returns!inner(return_date, return_number, status)') // Removed organization_id from inner select
         .eq('product_id', selectedProductId)
-        .eq('sales_returns.status', 'posted')
+        .in('sales_returns.status', POS_VALID_SALES_RETURN_STATUSES)
         .eq('organization_id', userOrgId);
 
       // 5. مرتجعات مشتريات (Purchase Returns) - صادر
@@ -149,30 +155,44 @@ const StockMovementCostReport = () => {
         .eq('stock_transfers.status', 'posted')
         .eq('organization_id', userOrgId);
 
-      // 9. مبيعات واستهلاك المطاعم (Restaurant)
+      // 9. مبيعات واستهلاك الكاشير والمطاعم (POS / Restaurant)
+      type CostBomRow = { product_id: string; raw_material_id: string; quantity_required: number };
+      const { data: bomRowsRaw } = await supabase
+        .from('bill_of_materials')
+        .select('product_id, raw_material_id, quantity_required')
+        .or(`product_id.eq.${selectedProductId},raw_material_id.eq.${selectedProductId}`);
+      const bomRows = (bomRowsRaw || []) as CostBomRow[];
+      const targetProdMeta = products.find((p) => p.id === selectedProductId);
+      const hasOwnBom = bomRows.some((b) => b.product_id === selectedProductId);
+      const bomParentSet = hasOwnBom ? new Set<string>([selectedProductId]) : new Set<string>();
+      const deductFinishedRestDirect = shouldDeductFinishedPosItem(
+        targetProdMeta,
+        bomParentSet,
+        selectedProductId
+      );
+
       let queryRestDirect = supabase
         .from('order_items')
         .select('quantity, unit_cost, orders!inner(id, created_at, order_number, status)') // Removed organization_id from inner select
         .eq('product_id', selectedProductId)
         .eq('organization_id', userOrgId)
-        .in('orders.status', ['COMPLETED', 'PAID']);
+        .in('orders.status', POS_COMPLETED_ORDER_STATUSES);
 
-      const { data: restBoms } = await supabase
-        .from('bill_of_materials')
-        .select('product_id, quantity_required')
-        .eq('raw_material_id', selectedProductId);
+      const restBoms = bomRows.filter(
+        (b) =>
+          b.raw_material_id === selectedProductId &&
+          shouldDeductBomRawMaterialForPosItem(products.find((p) => p.id === b.product_id))
+      );
       
-      let queryRestConsumption: Record<string, any> | null = null;
-      if (restBoms && restBoms.length > 0) {
-          const pIds = restBoms.map(b => b.product_id);
-          queryRestConsumption = supabase
-            .from('order_items') // 🛡️ إضافة id للجدول المرتبط
-            .select('quantity, product_id, orders!inner(id, created_at, order_number, status)')
-            .in('product_id', pIds)
-            .in('orders.status', ['COMPLETED', 'PAID']);
-          // Add organization_id filter to queryRestConsumption
-          queryRestConsumption = queryRestConsumption.eq('organization_id', userOrgId);
-      }
+      let queryRestConsumption =
+        restBoms.length > 0
+          ? supabase
+              .from('order_items') // 🛡️ إضافة id للجدول المرتبط
+              .select('quantity, product_id, orders!inner(id, created_at, order_number, status)')
+              .in('product_id', Array.from(new Set(restBoms.map(b => b.product_id))))
+              .in('orders.status', POS_COMPLETED_ORDER_STATUSES)
+              .eq('organization_id', userOrgId)
+          : null;
 
       // 10. حركات المستشفيات (Pharmacy/Surgery) - صادر (out)
       let queryHims = supabase
@@ -367,31 +387,35 @@ const StockMovementCostReport = () => {
         });
       });
 
-      // إضافة حركات المطعم
-      restDirect.data?.forEach((item: Record<string, any>) => {
-          allMovements.push({
-              date: item.orders.created_at,
-              type: 'out',
-              quantity: Number(item.quantity),
-              unitCost: Number(item.unit_cost || 0),
-              documentType: 'مبيعات مطعم',
-              documentNumber: item.orders.order_number
-          });
-      });
+      // إضافة حركات المطعم والكاشير
+      if (deductFinishedRestDirect) {
+        restDirect.data?.forEach((item: Record<string, unknown>) => {
+            const ord = (item.orders || {}) as { created_at?: string; order_number?: string };
+            allMovements.push({
+                date: String(ord.created_at || ''),
+                type: 'out',
+                quantity: Number(item.quantity),
+                unitCost: Number(item.unit_cost || 0),
+                documentType: 'مبيعات مطعم',
+                documentNumber: String(ord.order_number || '')
+            });
+        });
+      }
 
-      restConsumption.data?.forEach((po: Record<string, any>) => {
-          const bom = restBoms?.find(b => b.product_id === po.product_id);
-          if (bom) {
+      restConsumption.data?.forEach((po: Record<string, unknown>) => {
+          const ord = (po.orders || {}) as { created_at?: string; order_number?: string };
+          const matchingBoms = restBoms.filter(b => b.product_id === po.product_id);
+          matchingBoms.forEach((bom) => {
               const product = products.find(p => p.id === selectedProductId) as Product | undefined; // Raw material
               allMovements.push({
-                  date: po.orders.created_at,
+                  date: String(ord.created_at || ''),
                   type: 'out',
                   quantity: Number(po.quantity) * Number(bom.quantity_required),
-                  unitCost: Number((product as any)?.weighted_average_cost || product?.purchase_price || product?.cost || 0),
+                  unitCost: Number(product?.weighted_average_cost || product?.purchase_price || product?.cost || 0),
                   documentType: 'استهلاك مطعم',
-                  documentNumber: po.orders.order_number
+                  documentNumber: String(ord.order_number || '')
               });
-          }
+          });
       });
 
       hims.data?.forEach((item: Record<string, any>) => {

@@ -7,6 +7,7 @@ import {
   FileText,
   Filter,
   Loader2,
+  Lock,
   Package,
   Printer,
   Receipt,
@@ -23,6 +24,7 @@ import { flattenCategoryTree } from '../../../utils/categoryTree';
 import { escapeHtml } from '../../../utils/htmlSanitizer';
 import { printHtmlDocument } from '../../../utils/printHtml';
 import { safeJsonToSheet } from '../../../utils/excelSanitizer';
+import { POS_FRONTLINE_ROLES } from '../../../utils/permissionEngine';
 import { logger } from '../../../utils/logger';
 import {
   aggregateCashierSalesReport,
@@ -167,8 +169,23 @@ export default function CashierSalesItemsReport() {
     settings,
     categories,
     products,
+    can,
   } = useAccounting();
   const { showToast } = useToast();
+
+  const normalizedRole = String(currentUser?.role || '').toLowerCase().trim();
+  const isFrontlineCashier = POS_FRONTLINE_ROLES.has(normalizedRole);
+  const isPrivilegedBackoffice = ['super_admin', 'admin', 'owner', 'manager', 'demo'].includes(normalizedRole);
+  const hasCashierReportAccess =
+    !isFrontlineCashier &&
+    (isPrivilegedBackoffice ||
+      !can ||
+      can('retail', 'shifts_manage') ||
+      can('reports', 'view') ||
+      can('reports', 'general_view') ||
+      can('accounting', 'view') ||
+      can('restaurant', 'manage') ||
+      can('sales', 'view'));
 
   const currencySymbol = String(settings?.currency || 'ج.م');
   const targetOrgId =
@@ -204,6 +221,7 @@ export default function CashierSalesItemsReport() {
   showToastRef.current = showToast;
 
   const loadReport = useCallback(async () => {
+    if (!hasCashierReportAccess) return;
     if (startDate > endDate) {
       showToastRef.current('تاريخ البداية يجب أن يكون قبل أو مساوياً لتاريخ النهاية', 'warning');
       return;
@@ -235,7 +253,7 @@ export default function CashierSalesItemsReport() {
     } finally {
       setLoading(false);
     }
-  }, [startDate, endDate, currentUser?.role, targetOrgId]);
+  }, [hasCashierReportAccess, startDate, endDate, currentUser?.role, targetOrgId]);
 
   useEffect(() => {
     void loadReport();
@@ -449,6 +467,16 @@ export default function CashierSalesItemsReport() {
       showToast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
     }
   };
+
+  if (!hasCashierReportAccess) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center text-slate-600" dir="rtl">
+        <Lock size={44} className="mb-3 text-rose-500" />
+        <h2 className="text-xl font-black text-slate-900">غير مصرح لك بالوصول</h2>
+        <p className="text-sm text-slate-500 mt-1">تقرير مبيعات الكاشير والأصناف مخصص للمشرفين والإدارة فقط.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-in fade-in pb-12" dir="rtl">

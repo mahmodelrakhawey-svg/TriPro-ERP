@@ -84,7 +84,7 @@ export default function PosReturnModal({
     try {
       const { data, error } = await supabase
         .from('orders')
-        .select('id, order_number, grand_total, created_at, status')
+        .select('id, order_number, grand_total, created_at, status, order_items(id)')
         .eq('organization_id', orgId)
         .order('created_at', { ascending: false })
         .limit(6);
@@ -307,7 +307,19 @@ export default function PosReturnModal({
     });
   };
 
-  const totalRefund = itemsToReturn.reduce((sum, it) => sum + (it.return_qty * it.unit_price), 0);
+  const rawReturnSubtotal = itemsToReturn.reduce((sum, it) => sum + (it.return_qty * it.unit_price), 0);
+  const originalItemsRawTotal = itemsToReturn.reduce((sum, it) => sum + (it.sold_qty * it.unit_price), 0);
+  const originalGrandTotal = Number(originalInvoice?.grand_total ?? originalInvoice?.total_amount ?? originalItemsRawTotal);
+  const originalTaxTotal = Number(originalInvoice?.total_tax ?? originalInvoice?.tax ?? 0);
+  const refundMultiplier =
+    originalItemsRawTotal > 0 && originalGrandTotal > 0 && Math.abs(originalGrandTotal - originalItemsRawTotal) > 0.01
+      ? originalGrandTotal / originalItemsRawTotal
+      : 1;
+  const totalRefund = Math.round(((rawReturnSubtotal * refundMultiplier) + Number.EPSILON) * 100) / 100;
+  const proportionalTax =
+    originalItemsRawTotal > 0 && originalTaxTotal > 0
+      ? Math.round((((rawReturnSubtotal / originalItemsRawTotal) * originalTaxTotal) + Number.EPSILON) * 100) / 100
+      : 0;
   const totalReturnUnits = itemsToReturn.reduce((sum, it) => sum + it.return_qty, 0);
 
   const handleConfirmReturn = async () => {
@@ -323,18 +335,28 @@ export default function PosReturnModal({
       // Create return record in database
       const returnNumber = `RET-${Date.now().toString().slice(-6)}`;
       const effectiveWarehouseId = warehouseId || originalInvoice?.warehouse_id || null;
-      const returnPayload: Record<string, any> = {
+      const validShiftId = shiftId && isUUID(shiftId) ? shiftId : null;
+      const validCashierId = cashierId && isUUID(cashierId) ? cashierId : null;
+      const validWarehouseId = effectiveWarehouseId && isUUID(String(effectiveWarehouseId)) ? String(effectiveWarehouseId) : null;
+      const validCustomerId = originalInvoice?.customer_id && isUUID(String(originalInvoice.customer_id)) ? String(originalInvoice.customer_id) : null;
+
+      const returnPayload: Record<string, unknown> = {
         organization_id: orgId,
         return_number: returnNumber,
         original_invoice_id: originalInvoice.is_pos_order ? null : originalInvoice.id,
+        customer_id: validCustomerId,
+        shift_id: validShiftId,
+        refund_method: refundMethod,
+        cashier_id: validCashierId,
+        tax_amount: proportionalTax,
         total_amount: totalRefund,
         status: 'approved',
-        user_id: cashierId || null,
-        warehouse_id: effectiveWarehouseId,
+        user_id: validCashierId,
+        warehouse_id: validWarehouseId,
         notes: `مرتجع كاشير ${originalInvoice.is_pos_order ? 'لطلب' : 'لفاتورة'} ${originalInvoice.order_number} بواسطة ${cashierName} [السبب: ${returnReason}] - طريقة الاسترداد: ${refundMethod === 'CASH' ? 'نقدي' : 'رصيد عميل'}${shiftId ? ` [الوردية: ${shiftId}]` : ''}`
       };
 
-      let retRec: Record<string, any> | null = null;
+      let retRec: Record<string, unknown> | null = null;
       const { data: insertData, error: retErr } = await supabase
         .from('sales_returns')
         .insert(returnPayload)
@@ -350,8 +372,12 @@ export default function PosReturnModal({
           .insert({
             organization_id: orgId,
             return_number: returnNumber,
+            shift_id: validShiftId,
+            refund_method: refundMethod,
+            cashier_id: validCashierId,
+            tax_amount: proportionalTax,
             total_amount: totalRefund,
-            user_id: cashierId || null,
+            user_id: validCashierId,
             notes: returnPayload.notes
           })
           .select()
@@ -410,36 +436,72 @@ export default function PosReturnModal({
       for (const it of activeReturns) {
         let rpcRestocked = false;
         try {
-          const { error: stockRpcErr } = await supabase.rpc('adjust_product_stock', {
+          const { error: whRpcErr } = await supabase.rpc('restock_pos_return_item', {
             p_product_id: it.product_id,
-            p_quantity: it.return_qty
+            p_quantity: it.return_qty,
+            p_warehouse_id: validWarehouseId
           });
-          rpcRestocked = !stockRpcErr;
+          rpcRestocked = !whRpcErr;
         } catch {
           rpcRestocked = false;
         }
 
         if (!rpcRestocked) {
-          const { data: curProd } = await supabase
-            .from('products')
-            .select('stock, warehouse_stock')
-            .eq('id', it.product_id)
-            .maybeSingle();
-          if (curProd) {
-            const currentStock = Number(curProd.stock || 0);
-            const currentWhStock = (curProd.warehouse_stock && typeof curProd.warehouse_stock === 'object')
-              ? { ...(curProd.warehouse_stock as Record<string, number>) }
-              : {};
-            if (effectiveWarehouseId) {
-              currentWhStock[effectiveWarehouseId] = Number(currentWhStock[effectiveWarehouseId] || 0) + it.return_qty;
+          let baseRpcRestocked = false;
+          try {
+            const { error: stockRpcErr } = await supabase.rpc('adjust_product_stock', {
+              p_product_id: it.product_id,
+              p_quantity: it.return_qty
+            });
+            baseRpcRestocked = !stockRpcErr;
+          } catch {
+            baseRpcRestocked = false;
+          }
+
+          if (baseRpcRestocked) {
+            if (validWarehouseId) {
+              try {
+                const { data: curProd } = await supabase
+                  .from('products')
+                  .select('warehouse_stock')
+                  .eq('id', it.product_id)
+                  .maybeSingle();
+                if (curProd) {
+                  const currentWhStock = (curProd.warehouse_stock && typeof curProd.warehouse_stock === 'object')
+                    ? { ...(curProd.warehouse_stock as Record<string, number>) }
+                    : {};
+                  currentWhStock[validWarehouseId] = Number(currentWhStock[validWarehouseId] || 0) + it.return_qty;
+                  await supabase
+                    .from('products')
+                    .update({ warehouse_stock: currentWhStock })
+                    .eq('id', it.product_id);
+                }
+              } catch {
+                // ignore optional branch stock update if RLS prevents direct products update
+              }
             }
-            await supabase
+          } else {
+            const { data: curProd } = await supabase
               .from('products')
-              .update({
-                stock: currentStock + it.return_qty,
-                ...(effectiveWarehouseId ? { warehouse_stock: currentWhStock } : {}),
-              })
-              .eq('id', it.product_id);
+              .select('stock, warehouse_stock')
+              .eq('id', it.product_id)
+              .maybeSingle();
+            if (curProd) {
+              const currentStock = Number(curProd.stock || 0);
+              const currentWhStock = (curProd.warehouse_stock && typeof curProd.warehouse_stock === 'object')
+                ? { ...(curProd.warehouse_stock as Record<string, number>) }
+                : {};
+              if (validWarehouseId) {
+                currentWhStock[validWarehouseId] = Number(currentWhStock[validWarehouseId] || 0) + it.return_qty;
+              }
+              await supabase
+                .from('products')
+                .update({
+                  stock: currentStock + it.return_qty,
+                  ...(validWarehouseId ? { warehouse_stock: currentWhStock } : {}),
+                })
+                .eq('id', it.product_id);
+            }
           }
         }
       }
@@ -725,9 +787,16 @@ export default function PosReturnModal({
 
               {/* Total Refund Banner */}
               <div className="bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl p-3 flex items-center justify-between">
-                <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
-                  <PackageMinus size={20} className="text-emerald-600" />
-                  <span>إجمالي المبلغ المسترد للعميل:</span>
+                <div className="text-emerald-800">
+                  <div className="flex items-center gap-2 font-bold text-sm">
+                    <PackageMinus size={20} className="text-emerald-600" />
+                    <span>إجمالي المبلغ المسترد للعميل:</span>
+                  </div>
+                  {Math.abs(refundMultiplier - 1) > 0.001 && (
+                    <div className="text-[11px] text-emerald-700 mt-0.5">
+                      شامل التسوية التناسبية للضريبة/الخصم على الفاتورة الأصلية
+                    </div>
+                  )}
                 </div>
                 <div className="text-xl font-black text-emerald-700 font-mono">
                   {totalRefund.toFixed(2)} ج.م

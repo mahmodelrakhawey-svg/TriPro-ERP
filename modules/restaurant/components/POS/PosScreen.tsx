@@ -1677,6 +1677,7 @@ const PosScreen = () => {
         onSuccess={supervisorModalState.onSuccess}
         actionTitle={supervisorModalState.actionTitle}
         actionDescription={supervisorModalState.actionDescription}
+        expectedPin={String(((settings as { accountMappings?: Record<string, unknown>; account_mappings?: Record<string, unknown> } | undefined)?.accountMappings?.POS_SUPERVISOR_PIN ?? (settings as { accountMappings?: Record<string, unknown>; account_mappings?: Record<string, unknown> } | undefined)?.account_mappings?.POS_SUPERVISOR_PIN) || '').trim() || undefined}
         showPrintButton={['admin', 'manager', 'owner', 'super_admin', 'pos_supervisor', 'restaurant_supervisor'].includes(currentUser?.role || '')}
         orgName={organization?.name || settings?.company_name || 'مطعمنا'}
       />
@@ -1687,6 +1688,7 @@ const PosScreen = () => {
         onClose={() => setIsBadgePrintOpen(false)}
         orgName={organization?.name || settings?.company_name || 'مطعمنا'}
         supervisorName={(currentUser as any)?.full_name || (currentUser as any)?.name || 'مشرف الصالة'}
+        supervisorPin={String(((settings as { accountMappings?: Record<string, unknown>; account_mappings?: Record<string, unknown> } | undefined)?.accountMappings?.POS_SUPERVISOR_PIN ?? (settings as { accountMappings?: Record<string, unknown>; account_mappings?: Record<string, unknown> } | undefined)?.account_mappings?.POS_SUPERVISOR_PIN) || '').trim() || undefined}
       />
 
       {/* Hidden component for printing */}

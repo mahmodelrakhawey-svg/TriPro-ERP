@@ -154,6 +154,8 @@ try {
 
 export const db = new OfflineDB();
 
+const inFlightProductSyncs = new Map<string, Promise<void>>();
+
 export const offlineService = {
   /**
    * Retrieves the current calibrated server-time delta (in milliseconds).
@@ -495,12 +497,15 @@ export const offlineService = {
           }
         } catch {}
 
-        totalFallbackCogs += Number(i.quantity || 1) * unitCost;
+        const qtyNum = Number(i.quantity || 1);
+        const unitPriceNum = Number(i.unit_price || 0);
+        totalFallbackCogs += qtyNum * unitCost;
         orderItems.push({
           order_id: ord.id,
           product_id: i.product_id,
-          quantity: i.quantity,
-          unit_price: i.unit_price,
+          quantity: qtyNum,
+          unit_price: unitPriceNum,
+          total_price: Number((qtyNum * unitPriceNum).toFixed(2)),
           unit_cost: unitCost,
           uom_id: i.uom_id || null,
           notes: i.notes || null,
@@ -786,73 +791,162 @@ export const offlineService = {
   async syncProductsLocally(orgId: string, force: boolean = false): Promise<void> {
     if (!navigator.onLine || !orgId) return;
 
-    const SYNC_CACHE_KEY = `tripro_products_last_synced_${orgId}`;
-    const SYNC_VER_KEY = `tripro_products_cache_version_${orgId}`;
-    const SYNC_TTL_MS = 4 * 60 * 60 * 1000; // 4 ساعات كاش محلي آمن للأصناف في نقطة البيع
-    const lastSyncTimeStr = secureStorage.getItem<string>(SYNC_CACHE_KEY);
-    const cachedVersion = secureStorage.getItem<string>(SYNC_VER_KEY);
-    const lastSyncTime = lastSyncTimeStr ? parseInt(lastSyncTimeStr, 10) : 0;
-    const isFresh =
-      cachedVersion === POS_PRODUCT_CACHE_VERSION &&
-      lastSyncTime > 0 &&
-      (Date.now() - lastSyncTime < SYNC_TTL_MS);
-
-    if (!force && isFresh) {
+    const existingSync = inFlightProductSyncs.get(orgId);
+    if (existingSync) {
+      if (!force) {
+        return existingSync;
+      }
       try {
-        const localCount = await db.products.count();
-        if (localCount > 0) {
-          logger.log(`[offlineService] كاش المنتجات المحلي سليم ومحدث (${localCount} صنف، تم التحديث قبل ${Math.round((Date.now() - lastSyncTime) / 60000)} دقيقة). تم تخطي إعادة السحب عبر الشبكة.`);
-          return;
-        }
+        await existingSync;
       } catch {
-        // إذا فشل فحص قاعدة البيانات المحلية يتم المتابعة
+        // Proceed with forced sync after previous run settles
       }
     }
 
-    try {
-      let data: Array<Record<string, unknown>> | null = null;
-      const POS_CORE_COLUMNS = 'id, organization_id, name, barcode, sku, sales_price, cost, purchase_price, weighted_average_cost, manufacturing_cost, category_id, stock, image_url, is_scale_item, plu_number, scale_prefix, barcode2, age_restricted, tax_rate_override, unit_barcodes, offer_price, offer_start_date, offer_end_date, min_sales_price, max_stock_level, wholesale_price, half_wholesale_price, warehouse_stock, is_produced, is_active, track_inventory, uom, unit, product_type, item_type, mfg_type';
-      
-      // 1. مزامنة أعمدة البيع الأساسية المحددة لترشيد حزمة الشبكة Egress
-      try {
-        const allData = await fetchCompleteDataset<Record<string, unknown>>(async (from, to) =>
-          supabase
-            .from('products')
-            .select(POS_CORE_COLUMNS)
-            .eq('organization_id', orgId)
-            .is('deleted_at', null)
-            .range(from, to)
-        );
-        if (allData && allData.length > 0) {
-          data = allData;
+    const syncPromise = (async () => {
+      const SYNC_CACHE_KEY = `tripro_products_last_synced_${orgId}`;
+      const SYNC_VER_KEY = `tripro_products_cache_version_${orgId}`;
+      const SYNC_TTL_MS = 15 * 60 * 1000; // 15 دقيقة كاش محلي لضمان سرعة رصد التحويلات المخزنية في نقطة البيع
+      const lastSyncTimeStr = secureStorage.getItem<string>(SYNC_CACHE_KEY);
+      const cachedVersion = secureStorage.getItem<string>(SYNC_VER_KEY);
+      const lastSyncTime = lastSyncTimeStr ? parseInt(lastSyncTimeStr, 10) : 0;
+      const isFresh =
+        cachedVersion === POS_PRODUCT_CACHE_VERSION &&
+        lastSyncTime > 0 &&
+        (Date.now() - lastSyncTime < SYNC_TTL_MS);
+
+      if (!force && isFresh) {
+        try {
+          const localCount = await db.products.count();
+          if (localCount > 0) {
+            logger.log(`[offlineService] كاش المنتجات المحلي سليم ومحدث (${localCount} صنف، تم التحديث قبل ${Math.round((Date.now() - lastSyncTime) / 60000)} دقيقة). تم تخطي إعادة السحب عبر الشبكة.`);
+            return;
+          }
+        } catch {
+          // إذا فشل فحص قاعدة البيانات المحلية يتم المتابعة
         }
-      } catch (e) {
-        logger.warn('Offline product sync selective columns notice, attempting fallback columns:', e);
       }
 
-      if (!data || data.length === 0) {
-        // Fallback: fetch with safe core columns while still preserving type/unit/cost filtering fields
-        const fallbackData = await fetchCompleteDataset<Record<string, unknown>>(async (from, to) =>
-          supabase
-            .from('products')
-            .select('id, name, barcode, sku, sales_price, cost, purchase_price, weighted_average_cost, manufacturing_cost, category_id, stock, image_url, is_active, product_type, item_type, mfg_type, is_scale_item, unit, uom')
-            .eq('organization_id', orgId)
-            .is('deleted_at', null)
-            .range(from, to)
-        );
-        data = fallbackData || [];
+      try {
+        let data: Array<Record<string, unknown>> | null = null;
+        const POS_CORE_COLUMNS = 'id, organization_id, name, barcode, sku, sales_price, cost, purchase_price, weighted_average_cost, manufacturing_cost, category_id, stock, image_url, is_scale_item, plu_number, scale_prefix, barcode2, age_restricted, tax_rate_override, unit_barcodes, offer_price, offer_start_date, offer_end_date, min_sales_price, max_stock_level, wholesale_price, half_wholesale_price, warehouse_stock, is_produced, is_active, track_inventory, uom, unit, product_type, item_type, mfg_type';
+        
+        // 1. مزامنة أعمدة البيع الأساسية المحددة لترشيد حزمة الشبكة Egress
+        try {
+          const allData = await fetchCompleteDataset<Record<string, unknown>>(async (from, to) =>
+            supabase
+              .from('products')
+              .select(POS_CORE_COLUMNS)
+              .eq('organization_id', orgId)
+              .is('deleted_at', null)
+              .range(from, to)
+          );
+          if (allData && allData.length > 0) {
+            data = allData;
+          }
+        } catch (e) {
+          logger.warn('Offline product sync selective columns notice, attempting fallback columns:', e);
+        }
+
+        if (!data || data.length === 0) {
+          // Fallback: fetch with safe core columns while still preserving type/unit/cost filtering fields
+          const fallbackData = await fetchCompleteDataset<Record<string, unknown>>(async (from, to) =>
+            supabase
+              .from('products')
+              .select('id, name, barcode, sku, sales_price, cost, purchase_price, weighted_average_cost, manufacturing_cost, category_id, stock, image_url, is_active, product_type, item_type, mfg_type, is_scale_item, unit, uom')
+              .eq('organization_id', orgId)
+              .is('deleted_at', null)
+              .range(from, to)
+          );
+          data = fallbackData || [];
+        }
+        
+        if (data && data.length > 0) {
+          const uniqueMap = new Map<string, CachedProduct>();
+          for (const rec of data) {
+            const mapped = mapRecordToCachedProduct(rec);
+            if (mapped.id) {
+              uniqueMap.set(mapped.id, mapped);
+            }
+          }
+          const productsToCache = Array.from(uniqueMap.values());
+          await db.transaction('rw', db.products, async () => {
+            await db.products.clear();
+            await db.products.bulkPut(productsToCache);
+          });
+          secureStorage.setItem(SYNC_CACHE_KEY, Date.now().toString());
+          secureStorage.setItem(SYNC_VER_KEY, POS_PRODUCT_CACHE_VERSION);
+          logger.log(`Synced ${productsToCache.length} products locally.`);
+        }
+      } catch (error) {
+        logger.error('Failed to sync products locally:', error);
       }
-      
-      if (data && data.length > 0) {
-        await db.products.clear();
-        const productsToCache: CachedProduct[] = data.map(mapRecordToCachedProduct);
-        await db.products.bulkAdd(productsToCache);
-        secureStorage.setItem(SYNC_CACHE_KEY, Date.now().toString());
-        secureStorage.setItem(SYNC_VER_KEY, POS_PRODUCT_CACHE_VERSION);
-        logger.log(`Synced ${productsToCache.length} products locally.`);
+    })();
+
+    inFlightProductSyncs.set(orgId, syncPromise);
+    try {
+      await syncPromise;
+    } finally {
+      if (inFlightProductSyncs.get(orgId) === syncPromise) {
+        inFlightProductSyncs.delete(orgId);
       }
-    } catch (error) {
-      logger.error('Failed to sync products locally:', error);
+    }
+  },
+
+  /**
+   * تعديل رصيد الأصناف في IndexedDB المحلي (الإجمالي + مستودع الفرع المرتبط بالكاشير)
+   * مباشرة بعد البيع أو المرتجع دون انتظار دورة المزامنة الكاملة.
+   */
+  async adjustLocalProductStock(
+    deltas: Array<{ productId: string; quantityDelta: number }>,
+    warehouseId?: string | null
+  ): Promise<void> {
+    if (!Array.isArray(deltas) || deltas.length === 0) return;
+
+    const mergedDeltas = new Map<string, number>();
+    for (const entry of deltas) {
+      if (!entry?.productId) continue;
+      const delta = Number(entry.quantityDelta);
+      if (!Number.isFinite(delta) || delta === 0) continue;
+      mergedDeltas.set(entry.productId, (mergedDeltas.get(entry.productId) ?? 0) + delta);
+    }
+    if (mergedDeltas.size === 0) return;
+
+    try {
+      const productIds = Array.from(mergedDeltas.keys());
+      await db.transaction('rw', db.products, async () => {
+        const existing = await db.products.bulkGet(productIds);
+        const updatedProducts: CachedProduct[] = [];
+
+        for (const item of existing) {
+          if (!item) continue;
+          const delta = mergedDeltas.get(item.id) ?? 0;
+          if (delta === 0) continue;
+
+          const nextStock = Number((Number(item.stock ?? 0) + delta).toFixed(4));
+          const nextWhStock: Record<string, number> =
+            item.warehouse_stock && typeof item.warehouse_stock === 'object'
+              ? { ...item.warehouse_stock }
+              : {};
+
+          if (warehouseId) {
+            const currentWhStock = Number(nextWhStock[warehouseId] ?? 0);
+            nextWhStock[warehouseId] = Number((currentWhStock + delta).toFixed(4));
+          }
+
+          updatedProducts.push({
+            ...item,
+            stock: nextStock,
+            warehouse_stock: nextWhStock,
+          });
+        }
+
+        if (updatedProducts.length > 0) {
+          await db.products.bulkPut(updatedProducts);
+        }
+      });
+    } catch (err) {
+      logger.warn('Failed to adjust local Dexie product stock:', err);
     }
   },
 
@@ -1390,17 +1484,20 @@ export const offlineService = {
    * Seeds offline fallback products into IndexedDB if empty.
    */
   async seedFallbackProducts(productsList: Array<Partial<CachedProduct> & { id: string; name: string }>): Promise<void> {
+    if (inFlightProductSyncs.size > 0) return;
     try {
-      const count = await db.products.count();
-      if (count === 0 && productsList && productsList.length > 0) {
-        const toCache: CachedProduct[] = productsList
-          .filter(p => !p.deleted_at)
-          .map(mapRecordToCachedProduct);
-        if (toCache.length > 0) {
-          await db.products.bulkPut(toCache);
-          logger.log(`Seeded ${toCache.length} fallback products into IndexedDB for offline POS.`);
+      await db.transaction('rw', db.products, async () => {
+        const count = await db.products.count();
+        if (count === 0 && productsList && productsList.length > 0) {
+          const toCache: CachedProduct[] = productsList
+            .filter(p => !p.deleted_at)
+            .map(mapRecordToCachedProduct);
+          if (toCache.length > 0) {
+            await db.products.bulkPut(toCache);
+            logger.log(`Seeded ${toCache.length} fallback products into IndexedDB for offline POS.`);
+          }
         }
-      }
+      });
     } catch (e) {
       logger.warn('Failed to seed fallback products:', e);
     }

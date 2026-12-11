@@ -15,7 +15,7 @@ import { useAccounting } from '../context/AccountingContext';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../supabaseClient';
 import { ErrorBoundary } from './ErrorBoundary';
-import { isModuleAllowedForOrganization } from '../utils/permissionEngine';
+import { isModuleAllowedForOrganization, POS_FRONTLINE_ROLES } from '../utils/permissionEngine';
 
 export { ErrorBoundary };
 
@@ -215,6 +215,9 @@ export const ModuleGuard = ({
         (module === 'accounting' && (
           can('accounting', 'view') ||
           can('reports', 'financial_statements')
+        )) ||
+        (module === 'admin' && (
+          can('admin', 'logs')
         ))
       )
     ) : true;
@@ -250,6 +253,41 @@ export const ModuleGuard = ({
 
     return (
         <ErrorBoundary moduleName={module}>
+            {children}
+        </ErrorBoundary>
+    );
+};
+
+export const PosBackofficeGuard = ({ children }: { children: React.ReactNode }) => {
+    const { organization, currentUser, isLoading, can } = useAccounting();
+
+    if (isLoading && !currentUser) {
+        return <LazyLoadingFallback />;
+    }
+
+    const role = String(currentUser?.role || '').toLowerCase().trim();
+    if (POS_FRONTLINE_ROLES.has(role)) {
+        return <Navigate to="/" replace />;
+    }
+
+    const isSuperAdminPlatform = role === 'super_admin';
+    const isPrivileged = ['super_admin', 'admin', 'owner', 'manager', 'demo'].includes(role);
+    const isAllowedByOrg = isModuleAllowedForOrganization('retail', organization, role);
+    const hasBackofficePerm = can
+        ? can('retail', 'shifts_manage') ||
+          can('reports', 'view') ||
+          can('reports', 'general_view') ||
+          can('accounting', 'view') ||
+          can('restaurant', 'manage') ||
+          can('sales', 'view')
+        : true;
+
+    if (!isSuperAdminPlatform && (!isAllowedByOrg || (!isPrivileged && !hasBackofficePerm))) {
+        return <Navigate to="/" replace />;
+    }
+
+    return (
+        <ErrorBoundary moduleName="retail-reports">
             {children}
         </ErrorBoundary>
     );

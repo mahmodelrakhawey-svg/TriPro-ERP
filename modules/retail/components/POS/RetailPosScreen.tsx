@@ -115,6 +115,18 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   const [activeShift, setActiveShift] = useState<any>(null);
   const [isLoadingTerminals, setIsLoadingTerminals] = useState(true);
 
+  const activeWarehouseId: string | null =
+    selectedTerminal?.warehouse_id ||
+    settings?.defaultWarehouseId ||
+    settings?.default_warehouse_id ||
+    (warehouses && warehouses[0]?.id) ||
+    null;
+  const hasExplicitTerminalWarehouse = Boolean(selectedTerminal?.warehouse_id);
+  const activeWarehouseObj = Array.isArray(warehouses)
+    ? warehouses.find((w: { id?: string; name?: string }) => w?.id === activeWarehouseId)
+    : null;
+  const activeWarehouseName: string | null = activeWarehouseObj?.name || null;
+
   // Opening Shift Dialog State
   const [openingBalance, setOpeningBalance] = useState<number>(0);
   const [isOpeningShift, setIsOpeningShift] = useState(false);
@@ -289,6 +301,14 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
   // 🪪 Supervisor Badge Print State (طباعة شارة باركود المشرف)
   const [isBadgePrintOpen, setIsBadgePrintOpen] = useState(false);
+
+  const accountMappingsRecord = (settings?.accountMappings || (settings as Record<string, unknown> | undefined)?.account_mappings) as Record<string, unknown> | undefined;
+  const configuredSupervisorPin = String(
+    accountMappingsRecord?.POS_SUPERVISOR_PIN ||
+    accountMappingsRecord?.pos_supervisor_pin ||
+    ''
+  ).trim() || undefined;
+  const canPrintSupervisorBadge = ['admin', 'manager', 'owner', 'super_admin', 'pos_supervisor', 'retail_supervisor', 'bakery_branch_supervisor'].includes(currentUser?.role || '');
 
   // فتح شاشة المرتجعات بتصريح كارت المشرف
   const handleOpenReturnModalWithSupervisorCheck = () => {
@@ -524,14 +544,15 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   };
 
   // Calculations & Promotions Evaluation
+  const roundMoney = (val: number): number => Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
   const isTaxEnabled = settings?.enable_tax !== false;
   const vatRate = isTaxEnabled ? (settings?.vat_rate !== undefined ? Number(settings.vat_rate) : 0.14) : 0;
 
-  const subtotal = cart.reduce((sum, item) => {
+  const subtotal = roundMoney(cart.reduce((sum, item) => {
     const price = getItemEffectivePrice(item.product, item.customPrice);
     const qty = item.weight !== undefined ? item.weight : item.quantity;
     return sum + (price * qty);
-  }, 0);
+  }, 0));
 
   const { totalPromoDiscount, appliedPromotions } = evaluatePromotions(
     cart.map(it => {
@@ -550,10 +571,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     promotions
   );
 
-  const totalDiscount = totalPromoDiscount + couponDiscount;
-  const subtotalAfterPromo = Math.max(0, subtotal - totalDiscount);
-  const tax = calculateCartTax(cart, subtotal, totalDiscount, vatRate, isTaxEnabled, pricingTier);
-  const total = subtotalAfterPromo + tax;
+  const roundedPromoDiscount = roundMoney(totalPromoDiscount);
+  const totalDiscount = roundMoney(roundedPromoDiscount + couponDiscount);
+  const subtotalAfterPromo = Math.max(0, roundMoney(subtotal - totalDiscount));
+  const tax = roundMoney(calculateCartTax(cart, subtotal, totalDiscount, vatRate, isTaxEnabled, pricingTier));
+  const total = roundMoney(subtotalAfterPromo + tax);
 
   // 📺 Broadcast to Dual-Screen Customer Display (/retail/customer-display)
   useEffect(() => {
@@ -766,11 +788,12 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       // F8: Pay
       if (e.key === 'F8') {
         e.preventDefault();
-        if (cart.length > 0 && amountPaid >= total && !isPrinting) {
+        const hasSufficientPayment = paymentMethod === 'CARD' || amountPaid >= total - 0.005;
+        if (cart.length > 0 && hasSufficientPayment && !isPrinting) {
           handlePayment();
         } else if (cart.length === 0) {
           showToast('سلة التسوق فارغة!', 'error');
-        } else if (amountPaid < total) {
+        } else if (!hasSufficientPayment) {
           showToast('المبلغ المدفوع أقل من إجمالي الفاتورة', 'error');
         }
       }
@@ -855,6 +878,14 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           if (!isValidUUID(defaultCashId)) {
             defaultCashId = null;
           }
+          let defaultWarehouseId =
+            settings?.defaultWarehouseId ||
+            settings?.default_warehouse_id ||
+            (warehouses && warehouses[0]?.id) ||
+            null;
+          if (!isValidUUID(defaultWarehouseId)) {
+            defaultWarehouseId = null;
+          }
 
           const { data: insertedTerm, error: insErr } = await supabase
             .from('pos_terminals')
@@ -862,6 +893,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               name: 'الكاشير الرئيسي 1',
               organization_id: targetOrg,
               cash_account_id: defaultCashId,
+              warehouse_id: defaultWarehouseId,
               status: 'ACTIVE'
             })
             .select('*')
@@ -997,6 +1029,13 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       }
 
       const targetOrg = effectiveOrgId || (currentUser?.organization_id && isValidUUID(currentUser.organization_id) ? currentUser.organization_id : null);
+
+      // 🔄 سحب أحدث أرصدة المخازن والتحويلات عند بدء/استئناف الوردية
+      if (navigator.onLine && currentUser?.role !== 'demo' && targetOrg && typeof offlineService.syncProductsLocally === 'function') {
+        void Promise.resolve(offlineService.syncProductsLocally(targetOrg, true))
+          .then(() => loadCatalogProducts())
+          .catch(() => undefined);
+      }
 
       // 🛡️ 1. فحص إذا كان هناك وردية مفتوحة بالفعل في قاعدة البيانات لاستئنافها مباشرة
       try {
@@ -1413,22 +1452,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       return;
     }
 
-    const effectivePaid = splitData 
-      ? (splitData.cashReceived + splitData.card + splitData.credit + splitData.loyalty + (splitData.couponDiscount || 0))
-      : amountPaid;
-
-    if (!splitData && effectivePaid < total) {
+    const effectiveDirectPaid = paymentMethod === 'CARD' ? total : amountPaid;
+    if (!splitData && paymentMethod !== 'CARD' && effectiveDirectPaid < total - 0.005) {
       showToast('المبلغ المدفوع أقل من إجمالي الفاتورة', 'error');
       return;
     }
-
-    const change = splitData 
-      ? Math.max(0, splitData.cashReceived - splitData.cash)
-      : Math.max(0, amountPaid - total);
-
-    const effectiveMethod = splitData 
-      ? ((splitData.card > 0 && splitData.cash > 0) ? 'SPLIT' : (splitData.card > 0 ? 'CARD' : 'CASH'))
-      : paymentMethod;
 
     isSubmittingRef.current = true;
     setIsPrinting(true);
@@ -1443,12 +1471,12 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         selectedCustomer,
         paymentMethod,
         splitData,
-        amountPaid,
+        amountPaid: splitData ? amountPaid : effectiveDirectPaid,
         total,
         subtotal,
         tax,
         totalDiscount,
-        totalPromoDiscount,
+        totalPromoDiscount: roundedPromoDiscount,
         appliedPromotions,
         appliedCoupon,
         couponDiscount,
@@ -1458,6 +1486,18 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         getItemEffectivePrice,
         isItemOfferActive
       });
+
+      const soldDeltas = cart
+        .filter((it) => it?.product?.id)
+        .map((it) => ({
+          productId: it.product.id,
+          quantityDelta: -Number(it.weight !== undefined ? it.weight : it.quantity || 0),
+        }));
+      if (soldDeltas.length > 0 && typeof offlineService.adjustLocalProductStock === 'function') {
+        void Promise.resolve(offlineService.adjustLocalProductStock(soldDeltas, activeWarehouseId))
+          .then(() => loadCatalogProducts())
+          .catch(() => undefined);
+      }
 
       setReceiptOrder(checkoutResult.receiptOrder);
       showToast(`تم إتمام العملية بنجاح. المتبقي للعميل: ${checkoutResult.change.toFixed(2)} ${currencySymbol}`, 'success');
@@ -1510,12 +1550,6 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   };
 
   const cashierDisplayName = currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير';
-  const activeWarehouseId =
-    selectedTerminal?.warehouse_id ||
-    settings?.defaultWarehouseId ||
-    settings?.default_warehouse_id ||
-    (warehouses && warehouses[0]?.id) ||
-    null;
 
   return (
     <div className="pos-shell bg-slate-900 print:bg-white text-slate-100 font-sans select-none" dir="rtl">
@@ -1527,10 +1561,16 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         activeShift={activeShift}
         currentUser={currentUser}
         selectedTerminal={selectedTerminal}
+        activeWarehouseName={activeWarehouseName}
+        hasExplicitTerminalWarehouse={hasExplicitTerminalWarehouse}
         shiftFinancials={shiftFinancials}
         currencySymbol={currencySymbol}
         onOpenReturnModal={handleOpenReturnModalWithSupervisorCheck}
-        onOpenBadgePrint={() => setIsBadgePrintOpen(true)}
+        onOpenBadgePrint={() => {
+          if (canPrintSupervisorBadge) {
+            setIsBadgePrintOpen(true);
+          }
+        }}
         onOpenCashDrop={() => setIsCashDropOpen(true)}
         onOpenHeldModal={() => setIsHeldModalOpen(true)}
         heldOrdersCount={heldOrders.length}
@@ -1793,7 +1833,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         onSuccess={supervisorModalState.onSuccess}
         actionTitle={supervisorModalState.actionTitle}
         actionDescription={supervisorModalState.actionDescription}
-        showPrintButton={['admin', 'manager', 'owner', 'super_admin', 'pos_supervisor', 'retail_supervisor', 'bakery_branch_supervisor'].includes(currentUser?.role || '')}
+        expectedPin={configuredSupervisorPin}
+        showPrintButton={canPrintSupervisorBadge}
         orgName={organization?.name || (isBakeryContext ? 'TriPro Bakery' : 'TriPro Hypermarket')}
       />
 
@@ -1837,6 +1878,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             setCashDrops(prev => [newDrop, ...prev]);
           }
 
+          let recordedViaRpc = false;
           try {
             if (activeShift?.id && isValidUUID(activeShift.id)) {
               const resolvedAccountId = payoutType === 'EXPENSE' ? expenseAccountId : targetAccountId;
@@ -1861,31 +1903,37 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               });
               if (drawerErr) {
                 logger.warn('Error recording drawer transaction via RPC:', drawerErr);
+              } else {
+                recordedViaRpc = true;
               }
             }
           } catch (drawerErr) {
             logger.warn('Error recording drawer transaction via RPC:', drawerErr);
           }
-          try {
-            const resolvedAccountId = payoutType === 'EXPENSE' ? expenseAccountId : targetAccountId;
-            const cleanAccountId = (resolvedAccountId && typeof resolvedAccountId === 'string' && resolvedAccountId.trim() !== '') ? resolvedAccountId.trim() : null;
 
-            const { error: dropErr } = await supabase.from('pos_petty_cash_payouts').insert({
-              organization_id: currentSelectedOrgId || currentUser?.organization_id,
-              public_shift_id: (activeShift?.id && isValidUUID(activeShift.id)) ? activeShift.id : null,
-              cashier_id: currentUser?.id,
-              amount: amt,
-              payout_type: (payoutType === 'PAID_IN' || isDeposit) ? 'PAID_IN' : (payoutType === 'EXPENSE' ? 'EXPENSE' : 'SAFE_DROP'),
-              reason: reason || payoutType,
-              expense_account_id: payoutType === 'EXPENSE' ? cleanAccountId : null,
-              target_account_id: payoutType !== 'EXPENSE' ? cleanAccountId : null,
-              custodian_name: (payoutType === 'CUSTODIAN' || isDeposit || isRefund) ? (receiver || null) : null,
-            });
-            if (dropErr) {
+          // Fallback ONLY when RPC was unavailable, and ONLY for cash drawer flows so non-cash deposits never inflate cash totals
+          if (!recordedViaRpc && isCashFlow) {
+            try {
+              const resolvedAccountId = payoutType === 'EXPENSE' ? expenseAccountId : targetAccountId;
+              const cleanAccountId = (resolvedAccountId && typeof resolvedAccountId === 'string' && resolvedAccountId.trim() !== '') ? resolvedAccountId.trim() : null;
+
+              const { error: dropErr } = await supabase.from('pos_petty_cash_payouts').insert({
+                organization_id: currentSelectedOrgId || currentUser?.organization_id,
+                public_shift_id: (activeShift?.id && isValidUUID(activeShift.id)) ? activeShift.id : null,
+                cashier_id: currentUser?.id,
+                amount: amt,
+                payout_type: (payoutType === 'PAID_IN' || isDeposit) ? 'PAID_IN' : (payoutType === 'EXPENSE' ? 'EXPENSE' : 'SAFE_DROP'),
+                reason: reason || payoutType,
+                expense_account_id: payoutType === 'EXPENSE' ? cleanAccountId : null,
+                target_account_id: payoutType !== 'EXPENSE' ? cleanAccountId : null,
+                custodian_name: (payoutType === 'CUSTODIAN' || isDeposit || isRefund) ? (receiver || null) : null,
+              });
+              if (dropErr) {
+                logger.warn('Could not persist cash drop to pos_petty_cash_payouts:', dropErr);
+              }
+            } catch (dropErr) {
               logger.warn('Could not persist cash drop to pos_petty_cash_payouts:', dropErr);
             }
-          } catch (dropErr) {
-            logger.warn('Could not persist cash drop to pos_petty_cash_payouts:', dropErr);
           }
 
           if (activeShift) {
@@ -1903,8 +1951,21 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         isOpen={isReturnModalOpen}
         onClose={() => setIsReturnModalOpen(false)}
         shiftId={activeShift?.id}
-        warehouseId={selectedTerminal?.warehouse_id || warehouses?.[0]?.id}
+        warehouseId={activeWarehouseId || undefined}
         onSuccess={(returnSummary) => {
+          const returnItems = Array.isArray(returnSummary.items)
+            ? (returnSummary.items as Array<{ product_id?: string; return_qty?: number }>)
+                .filter((it) => it?.product_id && Number(it.return_qty) > 0)
+                .map((it) => ({
+                  productId: String(it.product_id),
+                  quantityDelta: Number(it.return_qty),
+                }))
+            : [];
+          if (returnItems.length > 0 && typeof offlineService.adjustLocalProductStock === 'function') {
+            void Promise.resolve(offlineService.adjustLocalProductStock(returnItems, activeWarehouseId))
+              .then(() => loadCatalogProducts())
+              .catch(() => undefined);
+          }
           showToast(`تم تسجيل المرتجع (${returnSummary.returnNumber}) بمبلغ ${returnSummary.totalRefund.toFixed(2)} ${currencySymbol} بنجاح`, 'success');
           if (activeShift) {
             refreshShiftFinancials(activeShift);
@@ -1917,10 +1978,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
       {/* 🪪 Supervisor Badge Print Modal */}
       <SupervisorBadgePrintModal
-        isOpen={isBadgePrintOpen}
+        isOpen={isBadgePrintOpen && canPrintSupervisorBadge}
         onClose={() => setIsBadgePrintOpen(false)}
         orgName={organization?.name || 'TriPro Hypermarket'}
         supervisorName={cashierDisplayName}
+        supervisorPin={configuredSupervisorPin}
       />
 
       {/* 🔄 Split Payment Modal (تعدد طرق الدفع) */}

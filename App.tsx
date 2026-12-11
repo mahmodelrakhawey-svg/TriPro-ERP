@@ -328,6 +328,7 @@ import {
   DemoWatermark,
   SuspendedScreen,
   ModuleGuard,
+  PosBackofficeGuard,
   LazyLoadingFallback,
   ErrorBoundary
 } from './components/AppGuardsAndLayout';
@@ -823,9 +824,9 @@ const MainLayout = () => {
                 <Route path="/reports/sales-by-user" element={<ModuleGuard module="restaurant"><SalesByUserReport /></ModuleGuard>} />
                 <Route path="/reports/wastage-analysis" element={<ModuleGuard module="restaurant"><WastageAnalysisReport /></ModuleGuard>} />
                 <Route path="/reports/restaurant-profit" element={<ModuleGuard module="restaurant"><RestaurantProfitReport /></ModuleGuard>} />
-                <Route path="/users" element={<UserManager />} />
-                <Route path="/security-logs" element={<SecurityLogs />} /> 
-                <Route path="/permissions" element={<PermissionsManager />} />
+                <Route path="/users" element={<ModuleGuard module="admin"><UserManager /></ModuleGuard>} />
+                <Route path="/security-logs" element={<ModuleGuard module="admin"><SecurityLogs /></ModuleGuard>} /> 
+                <Route path="/permissions" element={<ModuleGuard module="admin"><PermissionsManager /></ModuleGuard>} />
                 <Route path="/recycle-bin" element={<RecycleBin />} />
                 <Route path="/data-migration" element={<DataMigrationCenter />} />
                 <Route path="/stress-test" element={<SystemStressTest />} />
@@ -865,9 +866,9 @@ const MainLayout = () => {
                 <Route path="/retail/pos" element={<Navigate to="/retail-pos" replace />} />
                 <Route path="/retail-pos" element={<ModuleGuard module="retail"><RetailPosScreen /></ModuleGuard>} /> 
                 <Route path="/bakery-pos" element={<ModuleGuard module="retail"><RetailPosScreen defaultLayoutMode="pastry_touch" /></ModuleGuard>} />
-                <Route path="/pos/shifts-history" element={<CashierShiftsHistory />} /> 
-                <Route path="/reports/shifts" element={<CashierShiftsHistory />} /> 
-                <Route path="/reports/cashier-sales" element={<CashierSalesItemsReport />} />
+                <Route path="/pos/shifts-history" element={<PosBackofficeGuard><CashierShiftsHistory /></PosBackofficeGuard>} /> 
+                <Route path="/reports/shifts" element={<PosBackofficeGuard><CashierShiftsHistory /></PosBackofficeGuard>} /> 
+                <Route path="/reports/cashier-sales" element={<PosBackofficeGuard><CashierSalesItemsReport /></PosBackofficeGuard>} />
                 <Route path="/retail/price-checker" element={<ModuleGuard module="retail"><PriceCheckerKiosk /></ModuleGuard>} /> 
                 <Route path="/retail/customer-display" element={<CustomerFacingScreen />} />
                 <Route path="/retail/promotions" element={<ModuleGuard module="retail"><PromotionsManager /></ModuleGuard>} />

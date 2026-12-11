@@ -301,30 +301,33 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     // Persist line-level cake/pastry notes onto order_items when present
     if (orderId && cart.some(i => i.note && i.note.trim())) {
       try {
-        const { data: createdRows } = await supabase
+        const baseQuery = supabase
           .from('order_items')
           .select('id, product_id, uom_id, notes')
-          .eq('order_id', orderId)
-          .order('created_at', { ascending: true });
+          .eq('order_id', orderId);
+        const orderedQuery =
+          baseQuery && typeof (baseQuery as unknown as { order?: unknown }).order === 'function'
+            ? baseQuery.order('created_at', { ascending: true })
+            : baseQuery;
+        const { data: createdRows } = await orderedQuery;
 
         if (createdRows && createdRows.length > 0) {
           const usedRowIds = new Set<string>();
           for (const item of cart) {
-            const noteText = item.note?.trim();
-            if (!noteText) continue;
             const matchingRow = createdRows.find(
               row =>
                 !usedRowIds.has(row.id) &&
                 row.product_id === item.product.id &&
                 (row.uom_id || null) === (item.uomId || null)
             );
-            if (matchingRow) {
-              usedRowIds.add(matchingRow.id);
-              await supabase
-                .from('order_items')
-                .update({ notes: noteText })
-                .eq('id', matchingRow.id);
-            }
+            if (!matchingRow) continue;
+            usedRowIds.add(matchingRow.id);
+            const noteText = item.note?.trim();
+            if (!noteText || matchingRow.notes === noteText) continue;
+            await supabase
+              .from('order_items')
+              .update({ notes: noteText })
+              .eq('id', matchingRow.id);
           }
         }
       } catch (noteSyncErr) {

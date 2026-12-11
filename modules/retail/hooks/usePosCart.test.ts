@@ -133,6 +133,7 @@ describe('Pastry POS Product Filtering, Cart Lines, Tax & Offline Checkout', () 
       expect(getProductAvailableStock(prod, 'wh-branch-1')).toBe(12);
       expect(getProductAvailableStock(prod, 'wh-branch-2')).toBe(0);
       expect(getProductAvailableStock(prod, 'wh-missing')).toBe(50);
+      expect(getProductAvailableStock(prod, 'wh-missing', true)).toBe(0);
     });
   });
 

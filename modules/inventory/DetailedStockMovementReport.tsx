@@ -7,6 +7,12 @@ import * as XLSX from 'xlsx';
 import ReportHeader from '../../components/ReportHeader';
 import ProductSearchSelect from '../../components/ProductSearchSelect';
 import { fetchCompleteDataset } from '../../services/balanceService';
+import {
+  POS_COMPLETED_ORDER_STATUSES,
+  POS_VALID_SALES_RETURN_STATUSES,
+  shouldDeductBomRawMaterialForPosItem,
+  shouldDeductFinishedPosItem,
+} from './utils/posStockReportUtils';
 
 type StockMovement = {
   id: string;
@@ -186,7 +192,7 @@ const DetailedStockMovementReport = () => {
         .from('sales_return_items')
         .select('quantity, uom_id, product_id, products(name, base_uom_id, unit), sales_returns!inner(id, return_number, return_date, warehouse_id, warehouses(name), notes, status)')
         .eq('organization_id', userOrgId)
-        .eq('sales_returns.status', 'posted')
+        .in('sales_returns.status', POS_VALID_SALES_RETURN_STATUSES)
         .gte('sales_returns.return_date', startDate)
         .lte('sales_returns.return_date', endDate);
 
@@ -522,22 +528,73 @@ const DetailedStockMovementReport = () => {
           }
       });
 
-      // 9. مبيعات واستهلاك المطاعم (Restaurant)
-      // أ. مبيعات مطعم مباشرة
+      // 9. مبيعات واستهلاك الكاشير والمطاعم (POS / Restaurant)
+      type DetailedBomRow = {
+        product_id: string;
+        raw_material_id: string;
+        quantity_required: number;
+        uom_id?: string | null;
+      };
+      type DetailedRestDirectRow = {
+        quantity: number;
+        uom_id?: string | null;
+        product_id: string;
+        products?: {
+          name?: string;
+          base_uom_id?: string | null;
+          unit?: string;
+          product_type?: string | null;
+          item_type?: string | null;
+          mfg_type?: string | null;
+        } | null;
+        orders: { created_at: string; order_number: string; status: string; warehouse_id?: string | null };
+      };
+      type DetailedRestConsRow = {
+        id: string;
+        product_id: string;
+        quantity: number;
+        uom_id?: string | null;
+        orders: {
+          id: string;
+          order_number: string;
+          created_at: string;
+          status: string;
+          order_type?: string | null;
+          warehouse_id?: string | null;
+        };
+      };
+
+      // جلب وصفات التصنيع أولاً للتمييز بين الصنف التام المُصنّع مسبقاً والوجبة الفورية
+      let bomQuery = supabase
+        .from('bill_of_materials')
+        .select('product_id, raw_material_id, quantity_required, uom_id');
+
+      if (selectedProduct) {
+        bomQuery = bomQuery.or(`product_id.eq.${selectedProduct},raw_material_id.eq.${selectedProduct}`);
+      }
+      const { data: bomRowsRaw } = await bomQuery;
+      const allBomRows = (bomRowsRaw || []) as DetailedBomRow[];
+      const bomParentProductSet = new Set<string>(allBomRows.map((b) => b.product_id));
+
+      // أ. مبيعات كاشير / مطعم مباشرة (للأصناف المُصنّعة مسبقاً أو بدون وصفة BOM)
       let restDirectQuery = supabase
         .from('order_items')
-        .select('quantity, uom_id, product_id, products(name, base_uom_id, unit), orders!inner(created_at, order_number, status, warehouse_id)')
+        .select('quantity, uom_id, product_id, products(name, base_uom_id, unit, product_type, item_type, mfg_type), orders!inner(created_at, order_number, status, warehouse_id)')
         .eq('orders.organization_id', userOrgId)
         .gte('orders.created_at', `${startDate}T00:00:00`)
         .lte('orders.created_at', `${endDate}T23:59:59`)
-        .in('orders.status', ['COMPLETED', 'PAID']);
+        .in('orders.status', POS_COMPLETED_ORDER_STATUSES);
 
       if (selectedProduct) restDirectQuery = restDirectQuery.eq('product_id', selectedProduct);
       if (selectedWarehouse) restDirectQuery = restDirectQuery.eq('orders.warehouse_id', selectedWarehouse);
 
-      const restDirect = await fetchCompleteDataset<any>((from, to) => restDirectQuery.range(from, to));
+      const restDirect = await fetchCompleteDataset<DetailedRestDirectRow>((from, to) => restDirectQuery.range(from, to));
 
-      restDirect?.forEach((item: Record<string, any>) => {
+      restDirect?.forEach((item) => {
+          const prodInfo = products.find((p) => p.id === item.product_id) || item.products;
+          if (!shouldDeductFinishedPosItem(prodInfo, bomParentProductSet, item.product_id)) {
+              return;
+          }
           allMovements.push({
               id: `REST-SALE-${item.orders.order_number}-${item.product_id}`,
               date: item.orders.created_at.split('T')[0],
@@ -546,34 +603,31 @@ const DetailedStockMovementReport = () => {
               docType: 'مبيعات مطعم',
               docNumber: item.orders.order_number,
               productId: item.product_id,
-              productName: item.products?.name,
+              productName: item.products?.name || prodInfo?.name || '',
               quantity: item.quantity,
               uomId: item.uom_id,
               baseUomId: item.products?.base_uom_id,
               baseUnitName: item.products?.unit,
-              warehouseName: getWName(item.orders.warehouse_id),
-              notes: 'بيع مباشر'
+              warehouseName: getWName(item.orders.warehouse_id || ''),
+              notes: 'بيع مباشر (نقطة بيع / مطعم)'
           });
       });
 
-      // ب. استهلاك المواد الخام في وجبات المطعم (Restaurant BOM Consumptions)
-      let bomQuery = supabase
-        .from('bill_of_materials')
-        .select('product_id, raw_material_id, quantity_required, uom_id');
-      
-      if (selectedProduct) {
-        bomQuery = bomQuery.eq('raw_material_id', selectedProduct);
-      }
-      const { data: boms } = await bomQuery;
+      // ب. استهلاك المواد الخام في وجبات المطعم الفورية فقط (تُستثنى المنتجات المصنعة مسبقاً)
+      const boms = allBomRows.filter((b) => {
+        if (selectedProduct && b.raw_material_id !== selectedProduct) return false;
+        const parentProd = products.find((p) => p.id === b.product_id);
+        return shouldDeductBomRawMaterialForPosItem(parentProd);
+      });
 
-      if (boms && boms.length > 0) {
-        const parentMealIds = Array.from(new Set(boms.map((b: Record<string, any>) => b.product_id)));
+      if (boms.length > 0) {
+        const parentMealIds = Array.from(new Set(boms.map((b) => b.product_id)));
         let restConsQuery = supabase
           .from('order_items')
           .select('id, product_id, quantity, uom_id, orders!inner(id, order_number, created_at, status, order_type, warehouse_id)')
           .eq('orders.organization_id', userOrgId)
           .in('product_id', parentMealIds)
-          .in('orders.status', ['COMPLETED', 'PAID'])
+          .in('orders.status', POS_COMPLETED_ORDER_STATUSES)
           .gte('orders.created_at', `${startDate}T00:00:00`)
           .lte('orders.created_at', `${endDate}T23:59:59`);
 
@@ -581,10 +635,10 @@ const DetailedStockMovementReport = () => {
           restConsQuery = restConsQuery.eq('orders.warehouse_id', selectedWarehouse);
         }
 
-        const restConsData = await fetchCompleteDataset<any>((from, to) => restConsQuery.range(from, to));
-        restConsData?.forEach((item: Record<string, any>) => {
-          const matchingBoms = boms.filter((b: Record<string, any>) => b.product_id === item.product_id && (!selectedProduct || b.raw_material_id === selectedProduct));
-          matchingBoms.forEach((bom: Record<string, any>) => {
+        const restConsData = await fetchCompleteDataset<DetailedRestConsRow>((from, to) => restConsQuery.range(from, to));
+        restConsData?.forEach((item) => {
+          const matchingBoms = boms.filter((b) => b.product_id === item.product_id && (!selectedProduct || b.raw_material_id === selectedProduct));
+          matchingBoms.forEach((bom) => {
             const consumedQty = Number(item.quantity) * Number(bom.quantity_required);
             const rawProd = products.find(p => p.id === bom.raw_material_id);
             allMovements.push({
@@ -600,7 +654,7 @@ const DetailedStockMovementReport = () => {
               uomId: bom.uom_id || null,
               baseUomId: rawProd?.base_uom_id,
               baseUnitName: rawProd?.unit || 'قطعة',
-              warehouseName: getWName(item.orders.warehouse_id),
+              warehouseName: getWName(item.orders.warehouse_id || ''),
               notes: 'استهلاك في وجبة (BOM)'
             });
           });

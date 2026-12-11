@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
-import { ShieldCheck, Printer, X, Download, RefreshCw, Lock, Sparkles, CreditCard } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ShieldCheck, Printer, X, CreditCard } from 'lucide-react';
 import { generateCode128Svg } from '../../utils/barcodeSvg';
+import { printHtmlDocument } from '../../../../utils/printHtml';
+import { escapeHtml } from '../../../../utils/htmlSanitizer';
+import { useToast } from '../../../../context/ToastContext';
 
 interface SupervisorBadgePrintModalProps {
   isOpen: boolean;
@@ -16,21 +19,71 @@ export default function SupervisorBadgePrintModal({
   onClose,
   orgName = 'TriPro Hypermarket',
   supervisorName = 'مشرف الوردية الرئيسي',
-  supervisorPin = '1234',
-  supervisorId = 'SUP-001'
+  supervisorPin = '',
 }: SupervisorBadgePrintModalProps) {
+  const { showToast } = useToast();
   const [customName, setCustomName] = useState(supervisorName);
   const [customPin, setCustomPin] = useState(supervisorPin);
   const [printFormat, setPrintFormat] = useState<'CARD' | 'RECEIPT'>('CARD');
 
+  useEffect(() => {
+    if (isOpen) {
+      setCustomName(supervisorName);
+      setCustomPin(supervisorPin);
+    }
+  }, [isOpen, supervisorName, supervisorPin]);
+
   if (!isOpen) return null;
 
-  // The barcode payload scanned by barcode reader: SUP-1234 or direct PIN
-  const barcodeValue = `SUP-${customPin}`;
+  const effectiveBadgePin = customPin.trim() || '1234';
+  // The barcode payload scanned by barcode reader: SUP-<PIN>
+  const barcodeValue = `SUP-${effectiveBadgePin}`;
   const barcodeSvg = generateCode128Svg(barcodeValue, { height: 45, barWidth: 2, showText: true });
 
   const handlePrint = () => {
-    window.print();
+    const widthCss = printFormat === 'CARD' ? '85mm' : '74mm';
+    const html = `
+      <!DOCTYPE html>
+      <html dir="rtl" lang="ar">
+      <head>
+        <meta charset="UTF-8" />
+        <title>شارة تصريح المشرف - ${escapeHtml(customName)}</title>
+        <style>
+          @page { size: ${printFormat === 'CARD' ? '90mm 60mm' : '80mm auto'}; margin: 2mm; }
+          body { font-family: 'Segoe UI', Tahoma, Arial, sans-serif; margin: 0; padding: 6px; background: #fff; color: #0f172a; }
+          .badge { width: ${widthCss}; margin: 0 auto; border: 2px solid #1e1b4b; border-radius: 10px; padding: 10px; box-sizing: border-box; text-align: center; }
+          .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px; margin-bottom: 8px; text-align: right; }
+          .org { font-size: 13px; font-weight: 900; color: #312e81; }
+          .sub { font-size: 9px; color: #475569; font-weight: 700; }
+          .name { font-size: 14px; font-weight: 900; margin-bottom: 4px; }
+          .role { display: inline-block; background: #e0e7ff; color: #3730a3; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 99px; margin-bottom: 8px; }
+          .bc-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px; background: #f8fafc; }
+          .bc-code { font-family: monospace; font-size: 9px; color: #475569; margin-top: 3px; }
+          .warn { font-size: 8px; font-weight: 700; color: #64748b; border-top: 1px dashed #cbd5e1; margin-top: 8px; padding-top: 5px; }
+        </style>
+      </head>
+      <body>
+        <div class="badge">
+          <div class="hdr">
+            <div>
+              <div class="org">${escapeHtml(orgName)}</div>
+              <div class="sub">بطاقة اعتماد وصلاحيات كاشير</div>
+            </div>
+          </div>
+          <div class="name">${escapeHtml(customName)}</div>
+          <div class="role">مشرف وردية معتمد (Head Cashier)</div>
+          <div class="bc-box">
+            ${barcodeSvg}
+            <div class="bc-code">كود التصريح السريع: ${escapeHtml(barcodeValue)}</div>
+          </div>
+          <div class="warn">سري ومخصص للاستخدام الإشرافي فقط • يمنع تداول الكارت</div>
+        </div>
+      </body>
+      </html>
+    `;
+    if (!printHtmlDocument(html, { windowFeatures: 'width=420,height=520', delayMs: 250 })) {
+      showToast('تعذر فتح نافذة الطباعة. يرجى السماح بالنوافذ المنبثقة.', 'warning');
+    }
   };
 
   return (
@@ -167,30 +220,6 @@ export default function SupervisorBadgePrintModal({
             </button>
           </div>
         </div>
-
-        {/* Print Layout CSS */}
-        <style>{`
-          @media print {
-            body * {
-              visibility: hidden;
-            }
-            .no-print {
-              display: none !important;
-            }
-            #supervisor-badge-card, #supervisor-badge-card * {
-              visibility: visible;
-            }
-            #supervisor-badge-card {
-              position: fixed;
-              left: 50%;
-              top: 50%;
-              transform: translate(-50%, -50%);
-              width: 85mm;
-              box-shadow: none;
-              border: 2px solid #000;
-            }
-          }
-        `}</style>
 
       </div>
     </div>

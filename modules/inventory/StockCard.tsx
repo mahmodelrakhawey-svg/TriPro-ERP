@@ -12,6 +12,12 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { stockCardProductUpdateSchema, stockCardOpeningBalanceUpdateSchema } from '../../utils/validationSchemas';
 import { fetchCompleteDataset } from '../../services/balanceService';
 import { escapeHtml } from '../../utils/htmlSanitizer';
+import {
+  POS_COMPLETED_ORDER_STATUSES,
+  POS_VALID_SALES_RETURN_STATUSES,
+  shouldDeductBomRawMaterialForPosItem,
+  shouldDeductFinishedPosItem,
+} from './utils/posStockReportUtils';
 
 interface Product {
   id: string;
@@ -150,10 +156,10 @@ const StockCard = () => {
       // بناء الاستعلامات لجلب الحركات من جداول مختلفة
       let querySales = supabase.from('invoice_items').select('quantity, uom_id, invoices!inner(id, invoice_date, invoice_number, warehouse_id, created_at, notes, status)').eq('product_id', selectedProductId).neq('invoices.status', 'draft').neq('invoices.status', 'cancelled');
       let queryPurchases = supabase.from('purchase_invoice_items').select('quantity, uom_id, purchase_invoices!purchase_invoice_items_purchase_invoice_id_fkey!inner(id, invoice_date, invoice_number, warehouse_id, created_at, notes, status)').eq('product_id', selectedProductId).in('purchase_invoices.status', ['posted', 'paid']);
-      let querySalesReturns = supabase.from('sales_return_items').select('quantity, uom_id, sales_returns!inner(id, return_date, return_number, warehouse_id, created_at, notes, status)').eq('product_id', selectedProductId).eq('sales_returns.status', 'posted');
+      let querySalesReturns = supabase.from('sales_return_items').select('quantity, uom_id, sales_returns!inner(id, return_date, return_number, warehouse_id, created_at, notes, status)').eq('product_id', selectedProductId).in('sales_returns.status', POS_VALID_SALES_RETURN_STATUSES);
       let queryPurchaseReturns = supabase.from('purchase_return_items').select('quantity, uom_id, purchase_returns!purchase_return_items_purchase_return_id_fkey!inner(id, return_date, return_number, warehouse_id, created_at, notes, status)').eq('product_id', selectedProductId).eq('purchase_returns.status', 'posted');
       let queryAdjustments = supabase.from('stock_adjustment_items').select('quantity, uom_id, stock_adjustments!inner(id, adjustment_date, adjustment_number, warehouse_id, created_at, reason, status)').eq('product_id', selectedProductId).neq('stock_adjustments.status', 'draft').neq('stock_adjustments.status', 'cancelled');
-      let queryTransfers = supabase.from('stock_transfer_items').select('quantity, uom_id, stock_transfers!inner(id, transfer_date, transfer_number, from_warehouse_id, to_warehouse_id, created_at, notes, status)').eq('product_id', selectedProductId).neq('stock_transfers.status', 'draft').neq('stock_transfers.status', 'cancelled');
+      let queryTransfers = supabase.from('stock_transfer_items').select('quantity, uom_id, stock_transfers!inner(id, transfer_date, transfer_number, from_warehouse_id, to_warehouse_id, created_at, notes, status)').eq('product_id', selectedProductId).eq('stock_transfers.status', 'posted');
       // إضافة استعلام الرصيد الافتتاحي
       let queryOpening = supabase.from('opening_inventories').select('id, quantity, uom_id, warehouse_id, created_at').eq('product_id', selectedProductId);
       // إضافة استعلامات مديول التصنيع
@@ -196,26 +202,45 @@ const StockCard = () => {
         `)
         .eq('raw_material_id', selectedProductId);
 
-      // --- حركات المطعم ---
-      // 1. مبيعات المطعم (بيع مباشر للصنف)
-      let queryRestDirect = supabase.from('order_items')
-        .select('id, quantity, unit_cost, uom_id, orders!inner(id, order_number, created_at, status, order_type, warehouse_id)')
-        .eq('product_id', selectedProductId)
-        .in('orders.status', ['COMPLETED', 'PAID']);
+      // --- حركات الكاشير والمطعم ---
+      type CardBomRow = { product_id: string; raw_material_id: string; quantity_required: number; uom_id?: string | null };
+      const { data: bomRowsRaw } = await supabase
+        .from('bill_of_materials')
+        .select('product_id, raw_material_id, quantity_required, uom_id')
+        .or(`product_id.eq.${selectedProductId},raw_material_id.eq.${selectedProductId}`);
+      const bomRows = (bomRowsRaw || []) as CardBomRow[];
+      const targetProdMeta = products.find((p) => p.id === selectedProductId);
+      const hasOwnBom = bomRows.some((b) => b.product_id === selectedProductId);
+      const bomParentSet = hasOwnBom ? new Set<string>([selectedProductId]) : new Set<string>();
+      const deductFinishedRestDirect = shouldDeductFinishedPosItem(
+        targetProdMeta,
+        bomParentSet,
+        selectedProductId
+      );
 
-      // 2. استهلاك المطعم (إذا كان الصنف مادة خام)
-      const { data: boms } = await supabase.from('bill_of_materials')
-        .select('product_id, quantity_required')
-        .eq('raw_material_id', selectedProductId);
+      // 1. مبيعات الكاشير والمطعم (بيع مباشر للصنف)
+      let queryRestDirect = supabase.from('order_items')
+        .select('id, quantity, unit_cost, uom_id, orders!inner(id, order_number, created_at, status, order_type, warehouse_id, organization_id)')
+        .eq('product_id', selectedProductId)
+        .eq('orders.organization_id', userOrgId)
+        .in('orders.status', POS_COMPLETED_ORDER_STATUSES);
+
+      // 2. استهلاك المطعم (فقط إذا كان الصنف مادة خام لوجبة فورية وليست مُصنّعة مسبقاً)
+      const boms = bomRows.filter(
+        (b) =>
+          b.raw_material_id === selectedProductId &&
+          shouldDeductBomRawMaterialForPosItem(products.find((p) => p.id === b.product_id))
+      );
       
-      let queryRestConsumption: Record<string, any> | null = null;
-      if (boms && boms.length > 0) {
-          const parentIds = boms.map(b => b.product_id);
-          queryRestConsumption = supabase.from('order_items')
-            .select('id, product_id, quantity, uom_id, orders!inner(id, order_number, created_at, status, order_type, warehouse_id)')
-            .in('product_id', parentIds)
-            .in('orders.status', ['COMPLETED', 'PAID']);
-      }
+      let queryRestConsumption =
+        boms.length > 0
+          ? supabase
+              .from('order_items')
+              .select('id, product_id, quantity, uom_id, orders!inner(id, order_number, created_at, status, order_type, warehouse_id, organization_id)')
+              .in('product_id', Array.from(new Set(boms.map(b => b.product_id))))
+              .eq('orders.organization_id', userOrgId)
+              .in('orders.status', POS_COMPLETED_ORDER_STATUSES)
+          : null;
 
       // تطبيق فلتر المستودع إذا تم اختياره
       if (selectedWarehouseId) {
@@ -589,40 +614,44 @@ const StockCard = () => {
         });
       }
 
-      // معالجة مبيعات المطعم المباشرة
-      restDirect.data?.forEach((item: Record<string, any>) => {
-          allTxns.push({
-              id: `REST-SALE-${item.id}`,
-              date: item.orders.created_at,
-              type: 'OUT',
-              quantity: item.quantity,
-              uomId: item.uom_id,
-              documentType: 'مبيعات مطعم',
-              documentNumber: item.orders.order_number,
-              warehouseName: getWName(item.orders.warehouse_id),
-              createdAt: item.orders.created_at,
-              notes: `بيع مباشر (${item.orders.order_type === 'DINE_IN' ? 'محلي' : item.orders.order_type === 'DELIVERY' ? 'توصيل' : 'سفري'})`
-          });
-      });
+      // معالجة مبيعات الكاشير والمطعم المباشرة (فقط للأصناف المصنعة مسبقاً أو التي لا تتبع BOM فوري)
+      if (deductFinishedRestDirect) {
+        restDirect.data?.forEach((item: Record<string, unknown>) => {
+            const ord = (item.orders || {}) as { order_number?: string; created_at?: string; order_type?: string; warehouse_id?: string | null };
+            allTxns.push({
+                id: `REST-SALE-${String(item.id)}`,
+                date: String(ord.created_at || ''),
+                type: 'OUT',
+                quantity: Number(item.quantity || 0),
+                uomId: (item.uom_id as string | null | undefined) ?? null,
+                documentType: 'مبيعات مطعم',
+                documentNumber: String(ord.order_number || ''),
+                warehouseName: getWName(ord.warehouse_id || ''),
+                createdAt: String(ord.created_at || ''),
+                notes: `بيع مباشر (${ord.order_type === 'DINE_IN' ? 'محلي' : ord.order_type === 'DELIVERY' ? 'توصيل' : 'سفري'})`
+            });
+        });
+      }
 
-      // معالجة استهلاك المواد الخام في المطعم
-      restConsumption.data?.forEach((item: Record<string, any>) => {
-          const bom = boms?.find(b => b.product_id === item.product_id);
-          if (bom) {
-              const consumedQty = item.quantity * bom.quantity_required;
+      // معالجة استهلاك المواد الخام في المطعم (مع احترام وحدة قياس الوصفة uom_id)
+      restConsumption.data?.forEach((item: Record<string, unknown>) => {
+          const ord = (item.orders || {}) as { order_number?: string; created_at?: string; warehouse_id?: string | null };
+          const matchingBoms = boms.filter(b => b.product_id === item.product_id);
+          matchingBoms.forEach((bom) => {
+              const consumedQty = Number(item.quantity || 0) * Number(bom.quantity_required || 0);
               allTxns.push({
-                  id: `REST-CONS-${item.id}-${selectedProductId}`,
-                  date: item.orders.created_at,
+                  id: `REST-CONS-${String(item.id)}-${selectedProductId}`,
+                  date: String(ord.created_at || ''),
                   type: 'OUT',
                   quantity: consumedQty,
-                  uomId: null,
+                  uomId: bom.uom_id || null,
                   documentType: 'استهلاك مطعم',
-                  documentNumber: item.orders.order_number,
-                  warehouseName: getWName(item.orders.warehouse_id),
-                  createdAt: item.orders.created_at,
-                  notes: `استهلاك في وجبة (BOM)`
+                  documentNumber: String(ord.order_number || ''),
+                  warehouseName: getWName(ord.warehouse_id || ''),
+                  createdAt: String(ord.created_at || ''),
+                  notes: 'استهلاك في وجبة (BOM)'
               });
-          }
+          });
       });
 
       // معالجة حركات المستشفى (صادر)

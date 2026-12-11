@@ -18,6 +18,7 @@ export interface SettingsFormData {
   allowNegativeStock: boolean;
   preventPriceModification: boolean;
   maxCashDeficitLimit: number;
+  posSupervisorPin?: string;
   decimalPlaces: number;
   enableServiceCharge: boolean;
   serviceChargeRate: number;

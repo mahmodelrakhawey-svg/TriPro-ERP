@@ -201,12 +201,12 @@ function printReport() {
   console.log('\n' + '='.repeat(60));
   console.log(`Total Issues: ${total}`);
   
-  if (ISSUES.critical.length === 0) {
-    console.log('\n✅ No critical security issues found!');
-    console.log(`   (${ISSUES.high.length} high, ${ISSUES.medium.length} medium issues to review)\n`);
-    return 0; // Allow build to continue
+  if (ISSUES.critical.length === 0 && ISSUES.high.length === 0 && ISSUES.medium.length === 0) {
+    console.log('\n✅ No critical, high, or medium security issues found!');
+    console.log('   (0 critical, 0 high, 0 medium issues)\n');
+    return 0; // Allow build to continue only when 0 critical, 0 high, 0 medium
   } else {
-    console.log('\n❌ Critical security issues found!');
+    console.log('\n❌ Security issues found (critical/high/medium must all be 0)!');
     return 1;
   }
 }

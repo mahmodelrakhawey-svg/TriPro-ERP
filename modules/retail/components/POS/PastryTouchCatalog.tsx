@@ -398,10 +398,11 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
               const price = getItemEffectivePrice(product, undefined, pricingTier);
               const weighed = isWeightProduct(product);
               const unitLabel = getDisplayUnitLabel(product);
-              const hasStockData =
-                product.stock !== undefined ||
-                (warehouseId && product.warehouse_stock && product.warehouse_stock[warehouseId] !== undefined);
-              const availableStock = getProductAvailableStock(product, warehouseId);
+              const hasWarehouseMap = Boolean(
+                warehouseId && product.warehouse_stock && Object.keys(product.warehouse_stock).length > 0
+              );
+              const hasStockData = product.stock !== undefined || hasWarehouseMap;
+              const availableStock = getProductAvailableStock(product, warehouseId, true);
               const isStopped86 = Boolean((product as any).is_86);
               const isLowStock = hasStockData && availableStock > 0 && availableStock <= 5;
               const isOutOfStock = hasStockData && availableStock <= 0;

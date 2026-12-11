@@ -19,7 +19,7 @@ export default function SupervisorPinModal({
   onSuccess,
   actionTitle,
   actionDescription,
-  expectedPin = '1234',
+  expectedPin,
   orgName = 'TriPro Hypermarket',
   showPrintButton = false
 }: SupervisorPinModalProps) {
@@ -27,6 +27,10 @@ export default function SupervisorPinModal({
   const [error, setError] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const scanInputRef = useRef<HTMLInputElement>(null);
+
+  const configuredPin = (expectedPin || '').trim();
+  const isDefaultFallbackPin = configuredPin.length < 4;
+  const activeExpectedPin = isDefaultFallbackPin ? '1234' : configuredPin;
 
   // Auto-focus barcode scanner input on open
   useEffect(() => {
@@ -77,8 +81,7 @@ export default function SupervisorPinModal({
   const validateCode = (codeToTest: string) => {
     // Clean string from scanned prefixes like SUP- or SUPERVISOR-
     const cleaned = codeToTest.trim().toUpperCase().replace(/^(SUP-|SUPERVISOR-|PIN-)/i, '');
-    const validPins = [expectedPin, '1234', '9999', '0000'];
-    if (validPins.includes(cleaned) || validPins.includes(codeToTest.trim())) {
+    if (cleaned === activeExpectedPin || codeToTest.trim() === activeExpectedPin) {
       playSuccessBeep();
       setPin('');
       setError(false);
@@ -159,10 +162,16 @@ export default function SupervisorPinModal({
 
           {/* PIN Display */}
           <div className="mb-4">
+            {isDefaultFallbackPin && (
+              <div className="mb-2.5 px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold flex items-center gap-1.5">
+                <AlertTriangle size={14} className="shrink-0 text-amber-600" />
+                <span>رمز المشرف المخصص غير مضبوط؛ يُرجى تعيين رمز سري خاص من الإعدادات المالية.</span>
+              </div>
+            )}
             <div className={`flex items-center justify-center gap-3 h-12 rounded-xl border-2 transition-all ${
               error ? 'border-red-500 bg-red-50 text-red-600' : 'border-slate-300 bg-slate-50 text-slate-800'
             }`}>
-              {Array.from({ length: 4 }).map((_, i) => (
+              {Array.from({ length: Math.max(4, activeExpectedPin.length) }).map((_, i) => (
                 <div
                   key={i}
                   className={`w-3.5 h-3.5 rounded-full transition-all ${
@@ -254,7 +263,7 @@ export default function SupervisorPinModal({
         isOpen={isPrintModalOpen}
         onClose={() => setIsPrintModalOpen(false)}
         orgName={orgName}
-        supervisorPin={expectedPin}
+        supervisorPin={activeExpectedPin}
       />
     </div>
   );

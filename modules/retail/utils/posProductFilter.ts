@@ -178,15 +178,25 @@ export function getDisplayUnitLabel(product: Record<string, any> | null | undefi
 /**
  * حساب الرصيد المتاح للصنف في مستودع الفرع المحدد أو الإجمالي العام كبديل
  */
+export interface StockAwareProduct {
+  stock?: number | string | null;
+  warehouse_stock?: Record<string, number | string | null | undefined> | null;
+}
+
 export function getProductAvailableStock(
-  product: Record<string, any> | null | undefined,
-  warehouseId?: string | null
+  product: StockAwareProduct | null | undefined,
+  warehouseId?: string | null,
+  strictWarehouse: boolean = false
 ): number {
   if (!product) return 0;
   if (warehouseId && product.warehouse_stock && typeof product.warehouse_stock === 'object') {
-    const whMap = product.warehouse_stock as Record<string, unknown>;
+    const whMap = product.warehouse_stock;
     if (Object.prototype.hasOwnProperty.call(whMap, warehouseId)) {
       return Number(whMap[warehouseId] ?? 0);
+    }
+    // في الكاشير، إذا كان للصنف أرصدة مستودعات مسجلة ولا يوجد سجل لفرع الكاشير الحالي، فرَصيده في هذا الفرع 0 وليس الإجمالي العام
+    if (strictWarehouse && Object.keys(whMap).length > 0) {
+      return 0;
     }
   }
   return Number(product.stock ?? 0);

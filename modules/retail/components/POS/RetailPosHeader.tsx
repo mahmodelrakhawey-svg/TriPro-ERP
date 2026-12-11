@@ -17,7 +17,8 @@ import {
   Utensils,
   LogOut,
   Cake,
-  LayoutGrid
+  LayoutGrid,
+  Warehouse
 } from 'lucide-react';
 import './retailPosLayout.css';
 
@@ -40,6 +41,8 @@ export interface RetailPosHeaderProps {
   onOpenCloseShiftModal: () => void;
   isPastryTouchMode?: boolean;
   onTogglePastryTouchMode?: () => void;
+  activeWarehouseName?: string | null;
+  hasExplicitTerminalWarehouse?: boolean;
 }
 
 export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
@@ -60,7 +63,9 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
   isSyncingProducts,
   onOpenCloseShiftModal,
   isPastryTouchMode,
-  onTogglePastryTouchMode
+  onTogglePastryTouchMode,
+  activeWarehouseName,
+  hasExplicitTerminalWarehouse = false
 }) => {
   const { logout } = useAuth();
   const [confirmingLogout, setConfirmingLogout] = React.useState(false);
@@ -170,6 +175,23 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             </span>
             <span className="pos-header-identity text-indigo-400 font-black truncate" title={selectedTerminal?.name}>
               {selectedTerminal?.name}
+            </span>
+            <span
+              className={`pos-header-btn flex items-center gap-1 rounded-lg font-bold border text-[11px] truncate max-w-[165px] ${
+                activeWarehouseName && hasExplicitTerminalWarehouse
+                  ? 'bg-cyan-950/80 border-cyan-800/70 text-cyan-300'
+                  : 'bg-amber-950/80 border-amber-700/70 text-amber-300'
+              }`}
+              title={
+                activeWarehouseName
+                  ? hasExplicitTerminalWarehouse
+                    ? `المستودع المرتبط بنقطة البيع: ${activeWarehouseName}`
+                    : `تنبيه: نقطة البيع تستخدم المستودع الافتراضي (${activeWarehouseName}) — يُفضل ربط المستودع المخصص لها من الإعدادات`
+                  : 'تنبيه: لا يوجد مستودع مرتبط بنقطة البيع'
+              }
+            >
+              <Warehouse size={12} className="shrink-0" />
+              <span className="truncate">{activeWarehouseName || 'بدون مستودع'}</span>
             </span>
             <span className="h-3.5 w-px bg-slate-800 shrink-0" />
 
