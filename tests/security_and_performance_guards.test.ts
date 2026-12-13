@@ -64,4 +64,29 @@ describe('🛡️ Security & Performance Regression Guards', () => {
     expect(read('modules/stadium/components/StadiumDashboard.tsx')).toContain('monthOffsets.map');
     expect(read('modules/hr/components/AttendanceManager.tsx')).toContain('UPDATE_CONCURRENCY');
   });
+
+  it('CISA Security Hardening: barcode print XSS escaping, upload validation, ETA server settings, and consolidated SQL guards', () => {
+    const barcodeUtils = read('modules/inventory/utils/productBarcodeUtils.ts');
+    expect(barcodeUtils).not.toContain('${item.name}');
+    expect(barcodeUtils).not.toContain("${item.sku || ''}");
+    expect(barcodeUtils).toContain('escapeHtml(item.sku');
+
+    expect(read('services/voucherAttachmentService.ts')).toContain('validateFileUpload');
+    expect(read('services/voucherAttachmentService.ts')).toContain('insertError');
+    expect(read('components/Settings.tsx')).toContain('validateFileUpload');
+    expect(read('components/UserProfile.tsx')).toContain('validateFileUpload');
+    expect(read('modules/stadium/stadiumHelpers.ts')).toContain('validateFileUpload');
+
+    const etaApi = read('api/eta-submit.ts');
+    expect(etaApi).not.toContain('...clientSettings');
+    expect(etaApi).not.toMatch(/'Access-Control-Allow-Origin'\s*,\s*'\*'/);
+
+    const approvalSvc = read('services/approvalWorkflowService.ts');
+    expect(approvalSvc).not.toMatch(/getLocalRequests\(params\.orgId\);\s*const isLocallyApproved/);
+
+    const sqlPatch = read('sql_updates/2026-12-13_cisa_security_concurrency_and_financial_hardening.sql');
+    expect(sqlPatch).toContain('allow_negative_stock');
+    expect(sqlPatch).toContain('FOR UPDATE');
+    expect(sqlPatch).toContain('validate_tenant_access');
+  });
 });

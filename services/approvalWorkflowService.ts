@@ -318,20 +318,7 @@ export class ApprovalWorkflowService {
       logger.warn('Pre-check for approved document failed, continuing:', checkErr);
     }
 
-    // 2. فحص الكاش المحلي إذا كان المستند معتمداً
-    const curRequests = getLocalRequests(params.orgId);
-    const isLocallyApproved = curRequests.some(r => 
-      (r.document_id === params.docId || (params.docRef && r.document_reference === params.docRef)) &&
-      r.status === 'APPROVED'
-    );
-    if (isLocallyApproved) {
-      return {
-        requires_approval: false,
-        status: 'AUTO_APPROVED',
-        message: 'المستند معتمد مسبقاً وجاهز للتنفيذ.'
-      };
-    }
-
+    // 2. استدعاء دالة الخادم الموثوقة للتحقق من مسار الاعتماد (دون الاعتماد على localStorage قبل الخادم)
     try {
       const { data, error } = await supabase.rpc('fn_check_approval_requirement', {
         p_org_id: params.orgId,
@@ -347,20 +334,9 @@ export class ApprovalWorkflowService {
       }
       if (error) throw error;
     } catch (err) {
-      logger.warn('Remote check approval failed, checking local workflows:', err);
-      // فحص المسارات المحلية كخطة طوارئ
+      logger.warn('Remote check approval failed, checking local pending/workflows:', err);
+      // فحص الطلبات المعلقة والمسارات المحلية دون قبول APPROVED من localStorage كبديل عن الخادم
       const curRequests = getLocalRequests(params.orgId);
-      const isLocallyApproved = curRequests.some(r => 
-        (r.document_id === params.docId || (params.docRef && r.document_reference === params.docRef)) &&
-        r.status === 'APPROVED'
-      );
-      if (isLocallyApproved) {
-        return {
-          requires_approval: false,
-          status: 'AUTO_APPROVED',
-          message: 'المستند معتمد مسبقاً وجاهز للتنفيذ.'
-        };
-      }
 
       const isLocallyPending = curRequests.find(r => 
         (r.document_id === params.docId || (params.docRef && r.document_reference === params.docRef)) &&

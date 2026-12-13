@@ -48,13 +48,13 @@ export const printOfferBarcode = (item: Item) => {
       <body>
         <div class="label">
           <div class="tag">عرض خاص 🔥</div>
-          <div class="title">${item.name}</div>
+          <div class="title">${safeName}</div>
           <div class="prices">
-            <span class="old-price">${item.sales_price.toLocaleString()}</span>
-            <span class="new-price">${item.offer_price?.toLocaleString()}</span>
+            <span class="old-price">${escapeHtml(item.sales_price.toLocaleString())}</span>
+            <span class="new-price">${escapeHtml(item.offer_price?.toLocaleString() ?? '')}</span>
           </div>
-          <div class="barcode">*${item.sku || '0000'}*</div>
-          <div style="font-size: 10px; margin-top: 5px;">${item.sku || ''}</div>
+          <div class="barcode">*${escapeHtml(item.sku || '0000')}*</div>
+          <div style="font-size: 10px; margin-top: 5px;">${escapeHtml(item.sku || '')}</div>
         </div>
         <script>window.onload = function() { window.print(); }</script>
       </body>
@@ -101,10 +101,10 @@ export const printBarcode = (item: Item) => {
       </head>
       <body>
         <div class="label">
-          <div class="title">${item.name}</div>
-          <div class="barcode">*${item.sku || '0000'}*</div>
-          <div style="font-size: 8px;">${item.sku || ''}</div>
-          <div class="price">${item.sales_price?.toLocaleString()}</div>
+          <div class="title">${safeName}</div>
+          <div class="barcode">*${escapeHtml(item.sku || '0000')}*</div>
+          <div style="font-size: 8px;">${escapeHtml(item.sku || '')}</div>
+          <div class="price">${escapeHtml(item.sales_price?.toLocaleString() ?? '')}</div>
         </div>
         <script>window.onload = function() { window.print(); }</script>
       </body>
@@ -162,10 +162,10 @@ export const printBulkBarcodes = (selectedItems: Item[]) => {
         <div class="grid">
           ${selectedItems.map(item => `
             <div class="label">
-              <div class="title">${item.name}</div>
-              <div class="barcode">*${item.sku || '0000'}*</div>
-              <div style="font-size: 8px;">${item.sku || ''}</div>
-              <div class="price">${item.sales_price?.toLocaleString()}</div>
+              <div class="title">${escapeHtml(item.name)}</div>
+              <div class="barcode">*${escapeHtml(item.sku || '0000')}*</div>
+              <div style="font-size: 8px;">${escapeHtml(item.sku || '')}</div>
+              <div class="price">${escapeHtml(item.sales_price?.toLocaleString() ?? '')}</div>
             </div>
           `).join('')}
         </div>

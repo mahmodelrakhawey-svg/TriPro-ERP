@@ -5,6 +5,7 @@ import { User, Mail, Lock, Save, Loader2, Shield, Eye, EyeOff, Activity, Clock, 
 import { useAccounting } from '../context/AccountingContext'; // Removed z import
 import { useToast } from '../context/ToastContext';
 import { updateUserProfileSchema } from '../utils/validationSchemas';
+import { validateFileUpload } from '../utils/fileValidation';
 
 const UserProfile = () => {
   const { activityLog } = useAccounting();
@@ -61,12 +62,17 @@ const UserProfile = () => {
     }
 
     if (!e.target.files || e.target.files.length === 0) return;
-    
+    const file = e.target.files[0];
+    const validation = validateFileUpload(file, { maxSizeMb: 5, allowOnlyImages: true });
+    if (!validation.valid) {
+      showToast(validation.error || 'صورة غير صالحة', 'error');
+      return;
+    }
+
     try {
       setUploading(true);
-      const file = e.target.files[0];
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${user.id}-${Math.random()}.${fileExt}`;
+      const fileExt = (validation.cleanName || file.name).split('.').pop()?.toLowerCase() || 'png';
+      const fileName = `${user.id}-${Date.now()}-${Math.random().toString(36).slice(2)}.${fileExt}`;
       const filePath = `${fileName}`;
 
       const { error: uploadError } = await supabase.storage

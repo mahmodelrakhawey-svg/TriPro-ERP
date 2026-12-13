@@ -1,5 +1,6 @@
 import { supabase } from '../supabaseClient';
 import { logger } from '../utils/logger';
+import { validateFileUpload } from '../utils/fileValidation';
 
 export type VoucherAttachmentTable = 'payment_voucher_attachments' | 'receipt_voucher_attachments';
 
@@ -22,8 +23,18 @@ export async function uploadVoucherAttachments(
 
   const uploadResults = await Promise.all(
     attachments.map(async (file) => {
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${voucherId}-${Date.now()}-${Math.random()}.${fileExt}`;
+      const validation = validateFileUpload(file, { maxSizeMb: 20 });
+      if (!validation.valid) {
+        return {
+          ok: false as const,
+          name: file.name,
+          error: validation.error || 'نوع الملف أو حجمه غير مسموح به',
+        };
+      }
+
+      const safeName = validation.cleanName || `file_${Date.now()}.pdf`;
+      const fileExt = safeName.split('.').pop() || 'pdf';
+      const fileName = `${voucherId}-${Date.now()}-${Math.random().toString(36).slice(2)}.${fileExt}`;
       const filePath = `vouchers/${fileName}`;
 
       const { error: uploadError } = await supabase.storage
@@ -40,7 +51,7 @@ export async function uploadVoucherAttachments(
         row: {
           voucher_id: voucherId,
           file_path: filePath,
-          file_name: file.name,
+          file_name: safeName,
           file_type: file.type,
           file_size: file.size,
         },
@@ -65,9 +76,18 @@ export async function uploadVoucherAttachments(
     }
   }
 
+  let uploadedCount = 0;
   if (rowsToInsert.length > 0) {
-    await supabase.from(table).insert(rowsToInsert);
+    const { error: insertError } = await supabase.from(table).insert(rowsToInsert);
+    if (insertError) {
+      logger.error('Failed to insert attachment metadata:', insertError);
+      for (const row of rowsToInsert) {
+        failedFiles.push({ name: row.file_name, error: insertError.message });
+      }
+    } else {
+      uploadedCount = rowsToInsert.length;
+    }
   }
 
-  return { uploadedCount: rowsToInsert.length, failedFiles };
+  return { uploadedCount, failedFiles };
 }

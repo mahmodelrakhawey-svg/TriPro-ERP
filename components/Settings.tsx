@@ -13,6 +13,7 @@ import { runRestaurantModuleTest } from '../modules/restaurant/utils/runRestaura
 import { etaService } from '../services/etaService';
 import { isValidUUID } from '../services/offlineService';
 import { deriveAccountMappings } from '../utils/financialSafety';
+import { validateFileUpload } from '../utils/fileValidation';
 import {
   SettingsFormData,
   CloudBackup,
@@ -514,8 +515,13 @@ const Settings = () => {
     }
     
     const file = e.target.files[0];
-    const fileExt = file.name.split('.').pop();
-    const fileName = `company-logo-${Math.random()}.${fileExt}`;
+    const validation = validateFileUpload(file, { maxSizeMb: 5, allowOnlyImages: true });
+    if (!validation.valid) {
+      showToast(validation.error || 'ملف الشعار غير مدعوم', 'error');
+      return;
+    }
+    const fileExt = (validation.cleanName || file.name).split('.').pop()?.toLowerCase() || 'png';
+    const fileName = `company-logo-${Date.now()}-${Math.random().toString(36).slice(2)}.${fileExt}`;
     const filePath = `${fileName}`;
 
     try {

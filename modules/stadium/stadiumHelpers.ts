@@ -11,6 +11,7 @@
 
 import { supabase } from '@/supabaseClient';
 import { logger } from '../../utils/logger';
+import { validateFileUpload } from '../../utils/fileValidation';
 import type {
   JournalEntryResult,
   StadiumAccountingConfig,
@@ -633,13 +634,13 @@ export async function uploadStadiumImage(
   file: File,
   folder: 'members' | 'facilities' | 'coaches'
 ): Promise<string | null> {
-  // التحقق من الحجم — 5MB كحد أقصى للحفاظ على حصة Storage المجانية
-  const MAX_SIZE = 5 * 1024 * 1024; // 5MB
-  if (file.size > MAX_SIZE) {
-    throw new Error('حجم الصورة يتجاوز 5MB — يرجى ضغط الصورة أولاً');
+  // التحقق الأمني من الامتداد والحجم (5MB كحد أقصى للصور المسموحة فقط)
+  const validation = validateFileUpload(file, { maxSizeMb: 5, allowOnlyImages: true });
+  if (!validation.valid) {
+    throw new Error(validation.error || 'ملف الصورة غير صالح أو غير مسموح به');
   }
 
-  const ext = file.name.split('.').pop()?.toLowerCase() ?? 'jpg';
+  const ext = (validation.cleanName || file.name).split('.').pop()?.toLowerCase() ?? 'jpg';
   const fileName = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
 
   const { error } = await supabase.storage

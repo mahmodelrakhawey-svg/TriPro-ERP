@@ -15,8 +15,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (origin && isAllowedOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-  } else if (!origin) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
   res.setHeader(
@@ -62,12 +60,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const { action = 'submit', document, settings: clientSettings = {}, uuid } = req.body || {};
-    let resolvedSettings = { ...clientSettings };
+    const { action = 'submit', document, uuid } = req.body || {};
+    let resolvedSettings: {
+      eta_client_id?: string;
+      eta_client_secret?: string;
+      eta_environment?: string;
+    } = { eta_environment: 'sandbox' };
 
-    // Prefer server-side ETA credentials via service_role to avoid trusting client-sent secrets
+    // Load ETA credentials strictly from DB via service_role (never trust client-sent secrets/environment)
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (serviceRoleKey && profile?.organization_id) {
+    if (!serviceRoleKey) {
+      return res.status(500).json({ success: false, error: 'إعدادات خادم التكامل الضريبي غير مكتملة.' });
+    }
+    if (profile?.organization_id) {
       const adminClient = createClient(supabaseUrl, serviceRoleKey);
       const { data: dbSettings } = await adminClient
         .from('company_settings')
@@ -76,10 +81,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .maybeSingle();
       if (dbSettings) {
         resolvedSettings = {
-          ...resolvedSettings,
-          eta_client_id: dbSettings.eta_client_id || resolvedSettings.eta_client_id,
-          eta_client_secret: dbSettings.eta_client_secret || resolvedSettings.eta_client_secret,
-          eta_environment: dbSettings.eta_environment || resolvedSettings.eta_environment,
+          eta_client_id: dbSettings.eta_client_id || '',
+          eta_client_secret: dbSettings.eta_client_secret || '',
+          eta_environment: dbSettings.eta_environment || 'sandbox',
         };
       }
     }
@@ -166,8 +170,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
 
         if (!tokenResponse.ok) {
-          const errText = await tokenResponse.text();
-          throw new Error(`فشل المصادقة مع مصلحة الضرائب المصرية: ${tokenResponse.status} ${errText}`);
+          throw new Error(`فشل المصادقة مع مصلحة الضرائب المصرية (${tokenResponse.status})`);
         }
 
         const tokenData = await tokenResponse.json();
@@ -219,7 +222,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (process.env.NODE_ENV !== 'production') console.error('ETA Live Submission Failed:', liveErr);
         return res.status(502).json({
           success: false,
-          error: liveErrMsg
+          error: process.env.NODE_ENV !== 'production' ? liveErrMsg : 'تعذر إرسال المستند إلى مصلحة الضرائب المصرية.'
         });
       }
     }
@@ -245,7 +248,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (process.env.NODE_ENV !== 'production') console.error('ETA Serverless Handler Error:', globalErr);
     return res.status(500).json({
       success: false,
-      error: globalErrMsg
+      error: process.env.NODE_ENV !== 'production' ? globalErrMsg : 'خطأ داخلي في معالجة طلب الضرائب.'
     });
   }
 }

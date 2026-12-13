@@ -299,7 +299,10 @@ const JournalEntryForm = () => {
         requiresApproval = Boolean(approval.requires_approval);
         workflowName = approval.workflow_name || '';
       } catch (appErr) {
-        logger.warn('Approval workflow check notice for journal entry:', appErr);
+        logger.warn('Approval workflow check failed for journal entry:', appErr);
+        if (currentUser?.role !== 'demo') {
+          throw new Error('تعذر التحقق من صلاحية ومسار الاعتماد للقيد على الخادم.');
+        }
       }
 
       const targetStatus: 'draft' | 'posted' = requiresApproval ? 'draft' : 'posted';
