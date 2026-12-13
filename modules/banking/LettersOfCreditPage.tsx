@@ -4,6 +4,7 @@ import { useAccounting } from '../../context/AccountingContext';
 import { useToast } from '../../context/ToastContext';
 import { fetchCompleteDataset } from '../../services/balanceService';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
+import { getLocalDateString } from '../../utils/formatters';
 import { 
   Landmark, Plus, Edit, Trash2, Calendar, Search, Filter, 
   ArrowUpRight, RefreshCw, AlertTriangle, FileText, CheckCircle, Ban, 
@@ -425,15 +426,22 @@ export default function LettersOfCreditPage() {
         return;
       }
 
-      // 1. Update LC status to 'closed'
-      const { error: lcError } = await supabase.from('letters_of_credit')
-        .update({ status: 'closed' })
-        .eq('id', selectedLc.id);
-      if (lcError) throw lcError;
-
       const targetWarehouse = receivingWarehouseId || (warehouses && warehouses[0]?.id) || null;
-      const { data: { session } } = await supabase.auth.getSession();
-      const userOrgId = selectedLc.organization_id || session?.user?.user_metadata?.org_id || currentUser?.organization_id;
+      const userOrgId =
+        selectedLc.organization_id ||
+        getActiveOrgIdSync(currentUser?.organization_id) ||
+        (await resolveActiveOrgId(currentUser?.organization_id));
+      if (!userOrgId) {
+        throw new Error('تعذر تحديد المنظمة النشطة لإغلاق الاعتماد المستندي.');
+      }
+
+      // 1. Update LC status to 'closed' scoped by orgId
+      const { error: lcError } = await supabase
+        .from('letters_of_credit')
+        .update({ status: 'closed' })
+        .eq('id', selectedLc.id)
+        .eq('organization_id', userOrgId);
+      if (lcError) throw lcError;
 
       // 2. Loop through items and update their cost and inventory
       for (const item of closingItems) {
@@ -442,11 +450,13 @@ export default function LettersOfCreditPage() {
         const addCost = Number(item.final_unit_cost) || 0;
 
         // Fetch current product stock and cost
-        const { data: prod } = await supabase
+        const { data: prod, error: prodFetchErr } = await supabase
           .from('products')
           .select('id, stock, cost, weighted_average_cost, purchase_price, warehouse_stock')
           .eq('id', item.item_id)
+          .eq('organization_id', userOrgId)
           .single();
+        if (prodFetchErr) throw prodFetchErr;
 
         if (prod) {
           const currentStock = Number(prod.stock) || 0;
@@ -464,7 +474,7 @@ export default function LettersOfCreditPage() {
             newWStock[targetWarehouse] = (Number(newWStock[targetWarehouse]) || 0) + addQty;
           }
 
-          await supabase
+          const { error: prodUpdateErr } = await supabase
             .from('products')
             .update({
               stock: newStock,
@@ -474,10 +484,12 @@ export default function LettersOfCreditPage() {
               purchase_price: addCost > 0 ? addCost : prod.purchase_price,
               updated_at: new Date().toISOString()
             })
-            .eq('id', item.item_id);
+            .eq('id', item.item_id)
+            .eq('organization_id', userOrgId);
+          if (prodUpdateErr) throw prodUpdateErr;
 
-          // تسجيل حركة استلام وتوريد بضاعة الاعتماد المستندي
-          await supabase.from('lc_receipt_items').insert({
+          // تسجيل حركة استلام وتوريد بضاعة الاعتماد المستندي (المعتمدة في recalculate_stock)
+          const { error: lcRecErr } = await supabase.from('lc_receipt_items').insert({
             organization_id: userOrgId,
             lc_id: selectedLc.id,
             product_id: item.item_id,
@@ -486,9 +498,10 @@ export default function LettersOfCreditPage() {
             unit_price: Number(item.original_price) || 0,
             allocated_expense: Number(item.allocated_cost) || 0,
             final_unit_cost: addCost,
-            receipt_date: new Date().toISOString().split('T')[0],
+            receipt_date: getLocalDateString(),
             notes: `استلام بضاعة شحنة الاعتماد المستندي رقم ${selectedLc.lc_number}`
           });
+          if (lcRecErr) throw lcRecErr;
         }
       }
 
@@ -496,7 +509,7 @@ export default function LettersOfCreditPage() {
       const rawMaterialsAcc = getSystemAccount('INVENTORY_RAW_MATERIALS')?.id || allAccounts.find(a => a.code === '10301')?.id;
       if (rawMaterialsAcc) {
         await addEntry({
-          date: new Date().toISOString().split('T')[0],
+          date: getLocalDateString(),
           reference: `LC-CLOSE-${selectedLc.lc_number}`,
           description: `إغلاق وتصفية الاعتماد رقم ${selectedLc.lc_number} وتوريد البضاعة للمخازن`,
           lines: [

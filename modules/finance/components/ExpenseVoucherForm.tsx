@@ -263,6 +263,7 @@ const ExpenseVoucherForm = () => {
 
         showToast('تم حفظ سند المصروف بنجاح (محاكاة)', 'success');
         handleNew();
+        isSubmittingRef.current = false;
         setLoading(false);
         return;
     }
@@ -280,6 +281,9 @@ const ExpenseVoucherForm = () => {
           (await supabase.from('organizations').select('id').limit(1).single()).data?.id;
 
         if (isEditing && currentVoucherId) {
+            if (!orgId) {
+                throw new Error('تعذر تحديد المنظمة النشطة لتعديل سند المصروف.');
+            }
             // 1. تحديث السند في قاعدة البيانات وجلب معرف القيد المرتبط
             const { data: voucherData, error: vErr } = await supabase
                 .from('payment_vouchers')
@@ -292,20 +296,22 @@ const ExpenseVoucherForm = () => {
                     recipient_name: formData.recipientName
                 })
                 .eq('id', currentVoucherId)
+                .eq('organization_id', orgId)
                 .select()
                 .single();
 
             if (vErr) throw vErr;
 
-            // تحديث القيد المحاسبي المرتبط عبر RPC المعتمد لضمان التزامن المحاسبي وحماية القيود
-            try {
-                const { error: rpcErr } = await supabase.rpc('approve_payment_voucher', { 
-                    p_voucher_id: currentVoucherId, 
-                    p_debit_account_id: formData.expenseAccountId 
-                });
-                if (rpcErr) throw rpcErr;
-            } catch (editRpcErr) {
-                logger.warn("RPC approve_payment_voucher failed during edit, falling back to manual entry:", editRpcErr);
+            // تحديث القيد المحاسبي المرتبط عبر RPC المعتمد لمنع تكرار القيود عند التعديل
+            const { error: rpcErr } = await supabase.rpc('approve_payment_voucher', {
+                p_voucher_id: currentVoucherId,
+                p_debit_account_id: formData.expenseAccountId
+            });
+            if (rpcErr) {
+                if (voucherData?.related_journal_entry_id) {
+                    throw new Error('تعذر تحديث القيد المحاسبي للسند عبر الخادم: ' + rpcErr.message);
+                }
+                logger.warn("RPC approve_payment_voucher failed on unlinked expense voucher, creating entry:", rpcErr);
                 await addEntry({
                     date: formData.date,
                     reference: voucherData?.voucher_number || formData.voucherNumber || `EXP-${Date.now().toString().slice(-6)}`,
@@ -372,6 +378,7 @@ const ExpenseVoucherForm = () => {
                   const { data: createdJe } = await supabase
                     .from('journal_entries')
                     .select('id')
+                    .eq('organization_id', orgId)
                     .eq('reference', voucherNumber)
                     .order('created_at', { ascending: false })
                     .limit(1)
@@ -381,7 +388,8 @@ const ExpenseVoucherForm = () => {
                     await supabase
                       .from('payment_vouchers')
                       .update({ related_journal_entry_id: createdJe.id })
-                      .eq('id', voucherData.id);
+                      .eq('id', voucherData.id)
+                      .eq('organization_id', orgId);
                   }
                 } catch (linkErr) {
                   logger.warn("Non-blocking voucher journal link error:", linkErr);

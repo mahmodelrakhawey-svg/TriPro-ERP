@@ -91,7 +91,12 @@ export const himsService = {
       p_new_bed_id: newBedId,
       p_reason: reason
     });
-    if (error) throw error;
+    if (error) {
+      if (error.code === 'PGRST202') {
+        throw new Error('دالة نقل المريض (hims_transfer_patient) غير مفعّلة في قاعدة البيانات بعد.');
+      }
+      throw error;
+    }
     return data;
   },
 
@@ -181,14 +186,12 @@ export const himsService = {
 
   // 19. جلب قائمة المتبرعين بالدم
   async getDonors(orgId?: string) {
-    let query = supabase
+    if (!orgId) return [];
+    const { data, error } = await supabase
       .from('hims_blood_donors')
       .select('*')
+      .eq('organization_id', orgId)
       .order('full_name', { ascending: true });
-    if (orgId) {
-      query = query.or(`organization_id.eq.${orgId},organization_id.is.null`);
-    }
-    const { data, error } = await query;
     if (error) throw error;
     return data;
   },

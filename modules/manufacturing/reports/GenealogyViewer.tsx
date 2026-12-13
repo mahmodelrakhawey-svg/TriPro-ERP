@@ -186,10 +186,10 @@ const GenealogyViewer = () => {
             </head>
             <body>
                 <div class="label">
-                    <div class="title">${name}</div>
-                    <div class="serial-barcode">*${serial_number}*</div>
-                    <div class="serial-text">${serial_number}</div>
-                    <div style="font-size: 10px; margin-top: 5px;">رقم الدفعة: ${batch_number}</div>
+                    <div class="title">${escapeHtml(name)}</div>
+                    <div class="serial-barcode">*${escapeHtml(serial_number)}*</div>
+                    <div class="serial-text">${escapeHtml(serial_number)}</div>
+                    <div style="font-size: 10px; margin-top: 5px;">رقم الدفعة: ${escapeHtml(batch_number || '-')}</div>
                 </div>
                 <script>window.onload = function() { window.print(); window.close(); }</script>
             </body>

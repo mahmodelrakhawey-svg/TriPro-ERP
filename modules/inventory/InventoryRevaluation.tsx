@@ -7,6 +7,7 @@ import { useToast } from '../../context/ToastContext';
 // import { useClickOutside } from '../hooks/useClickOutside'; // افترض وجود هذا الهوك
 import { Loader2, Save, Search, X, CircleDollarSign } from 'lucide-react'; // Removed z import
 import { revaluationSchema } from '../../utils/validationSchemas';
+import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
 
 interface Product {
   id: string;
@@ -66,10 +67,34 @@ const InventoryRevaluation = () => {
         return;
     }
     try {
-      const userOrgId = (currentUser as any)?.organization_id || (currentUser as any)?.user_metadata?.org_id;
+      const explicitOrgId = (currentUser as any)?.organization_id;
+      const userOrgId = getActiveOrgIdSync(explicitOrgId) || (await resolveActiveOrgId(explicitOrgId));
+      if (!userOrgId) {
+        throw new Error('تعذر تحديد المنظمة النشطة لإعادة التقييم.');
+      }
       const newCostValue = parseFloat(newCost);
 
-      // 1. تحديث تكلفة الصنف في قاعدة البيانات مباشرة لتجاوز خطأ الدالة المفقودة
+      // التحقق من وجود الحسابات المحاسبية قبل تعديل التكلفة لضمان عدم فصل التكلفة عن القيد
+      let inventoryAcc: { id: string } | undefined;
+      let revalAcc: { id: string } | undefined;
+      if (Math.abs(valueDifference) > 0.01) {
+        inventoryAcc =
+          getSystemAccount('INVENTORY_FINISHED_GOODS') ||
+          getSystemAccount('INVENTORY') ||
+          accounts.find(a => a.code === '10302' || a.code === '122');
+        revalAcc =
+          getSystemAccount('INVENTORY_REVALUATION') ||
+          (valueDifference > 0
+            ? (getSystemAccount('REVENUE_OTHER') || accounts.find(a => (a.code === '421' || a.name?.includes('إيرادات متنوعة')) && !a.name?.includes('ضريب')))
+            : (getSystemAccount('INVENTORY_ADJUSTMENTS') || accounts.find(a => (a.code === '512' || a.code === '5121' || a.name?.includes('تسويات الجرد') || a.name?.includes('عجز المخزون')) && !a.name?.includes('ضريب')))) ||
+          accounts.find(a => a.name?.includes('تقييم') && !a.name?.includes('ضريب'));
+
+        if (!inventoryAcc || !revalAcc) {
+          throw new Error('لم يتم العثور على حسابات المخزون أو إعادة التقييم في دليل الحسابات. يرجى ضبط ربط الحسابات أولاً.');
+        }
+      }
+
+      // 1. تحديث تكلفة الصنف في قاعدة البيانات مع عزل المنظمة
       const { error: updateError } = await supabase
         .from('products')
         .update({
@@ -77,37 +102,29 @@ const InventoryRevaluation = () => {
           purchase_price: newCostValue,
           cost: newCostValue
         })
-        .eq('id', selectedProductId);
+        .eq('id', selectedProductId)
+        .eq('organization_id', userOrgId);
 
       if (updateError) throw updateError;
 
       // 2. إنشاء القيد المحاسبي لتسوية فرق القيمة المخزنية (إثبات الربح أو الخسارة الناتجة عن التقييم)
-      if (Math.abs(valueDifference) > 0.01) {
-          const inventoryAcc = getSystemAccount('INVENTORY_FINISHED_GOODS') || getSystemAccount('INVENTORY') || accounts.find(a => a.code === '10302' || a.code === '122');
-          let revalAcc = getSystemAccount('INVENTORY_REVALUATION') || 
-                         (valueDifference > 0 
-                            ? (getSystemAccount('REVENUE_OTHER') || accounts.find(a => (a.code === '421' || a.name?.includes('إيرادات متنوعة')) && !a.name?.includes('ضريب')))
-                            : (getSystemAccount('INVENTORY_ADJUSTMENTS') || accounts.find(a => (a.code === '512' || a.code === '5121' || a.name?.includes('تسويات الجرد') || a.name?.includes('عجز المخزون')) && !a.name?.includes('ضريب')))) ||
-                         accounts.find(a => a.name?.includes('تقييم') && !a.name?.includes('ضريب'));
-
-          if (inventoryAcc && revalAcc) {
-              const lines: any[] = [];
-              if (valueDifference > 0) {
-                  lines.push({ accountId: inventoryAcc.id, debit: valueDifference, credit: 0, description: 'أرباح إعادة تقييم مخزون' });
-                  lines.push({ accountId: revalAcc.id, debit: 0, credit: valueDifference, description: 'زيادة قيمة المخزون الدفتري' });
-              } else {
-                  lines.push({ accountId: revalAcc.id, debit: Math.abs(valueDifference), credit: 0, description: 'خسائر إعادة تقييم مخزون' });
-                  lines.push({ accountId: inventoryAcc.id, debit: 0, credit: Math.abs(valueDifference), description: 'تخفيض قيمة المخزون الدفتري' });
-              }
-
-              await addEntry({
-                  date: revaluationDate,
-                  description: `قيد إعادة تقييم صنف: ${selectedProduct?.name} - ${notes || 'تعديل يدوي للقيم'}`,
-                  reference: `REV-${Date.now().toString().slice(-6)}`,
-                  status: 'posted',
-                  lines: lines
-              });
+      if (Math.abs(valueDifference) > 0.01 && inventoryAcc && revalAcc) {
+          const lines: any[] = [];
+          if (valueDifference > 0) {
+              lines.push({ accountId: inventoryAcc.id, debit: valueDifference, credit: 0, description: 'أرباح إعادة تقييم مخزون' });
+              lines.push({ accountId: revalAcc.id, debit: 0, credit: valueDifference, description: 'زيادة قيمة المخزون الدفتري' });
+          } else {
+              lines.push({ accountId: revalAcc.id, debit: Math.abs(valueDifference), credit: 0, description: 'خسائر إعادة تقييم مخزون' });
+              lines.push({ accountId: inventoryAcc.id, debit: 0, credit: Math.abs(valueDifference), description: 'تخفيض قيمة المخزون الدفتري' });
           }
+
+          await addEntry({
+              date: revaluationDate,
+              description: `قيد إعادة تقييم صنف: ${selectedProduct?.name} - ${notes || 'تعديل يدوي للقيم'}`,
+              reference: `REV-${Date.now().toString().slice(-6)}`,
+              status: 'posted',
+              lines: lines
+          });
       }
 
       // 3. تحديث الأرصدة والواجهة

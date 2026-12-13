@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { normalizeArabic } from '../../components/ProductSearchSelect';
 import { fetchCompleteDataset } from '../../services/balanceService';
+import { getLocalDateString } from '../../utils/formatters';
 import { Product } from '../../types';
 
 // =========================================================================
@@ -657,14 +658,17 @@ const InventoryCountList = () => {
         return;
       }
 
+      const activeOrgId = currentSelectedOrgId || (currentUser as any)?.organization_id || updatedCount.organization_id;
       // 1. تحديث رأس الجرد (التاريخ والملاحظات)
-      const { error: headerErr } = await supabase
+      let headerQuery = supabase
         .from('inventory_counts')
         .update({
           count_date: updatedCount.count_date,
           notes: updatedCount.notes,
         })
         .eq('id', updatedCount.id);
+      if (activeOrgId) headerQuery = headerQuery.eq('organization_id', activeOrgId);
+      const { error: headerErr } = await headerQuery;
 
       if (headerErr) throw headerErr;
 
@@ -673,27 +677,34 @@ const InventoryCountList = () => {
         // حذف الأصناف المستبعدة إن وجدت
         const keptIds = updatedItems.map(i => i.id).filter(Boolean);
         if (keptIds.length > 0) {
-          await supabase
+          let delItemsQ = supabase
             .from('inventory_count_items')
             .delete()
             .eq('inventory_count_id', updatedCount.id)
             .not('id', 'in', `(${keptIds.join(',')})`);
+          if (activeOrgId) delItemsQ = delItemsQ.eq('organization_id', activeOrgId);
+          const { error: delItemsErr } = await delItemsQ;
+          if (delItemsErr) throw delItemsErr;
         }
 
-        // تحديث كل سطر بالكميات والفرق الجديد بالتوازي
+        // تحديث كل سطر بالكميات والفرق الجديد بالتوازي مع التحقق من أخطاء كل عملية
         const itemUpdates = updatedItems
           .filter(item => item.id)
-          .map(item =>
-            supabase
+          .map(item => {
+            let itemQ = supabase
               .from('inventory_count_items')
               .update({
                 counted_quantity: Number(item.counted_quantity || 0),
                 difference: Number(item.difference || 0),
               })
-              .eq('id', item.id)
-          );
+              .eq('id', item.id);
+            if (activeOrgId) itemQ = itemQ.eq('organization_id', activeOrgId);
+            return itemQ;
+          });
         if (itemUpdates.length > 0) {
-          await Promise.all(itemUpdates);
+          const results = await Promise.all(itemUpdates);
+          const firstErr = results.find(r => r.error)?.error;
+          if (firstErr) throw firstErr;
         }
       }
 
@@ -733,6 +744,8 @@ const InventoryCountList = () => {
         return;
       }
 
+      const activeOrgId = currentSelectedOrgId || count.organization_id || (currentUser as any)?.organization_id;
+
       // إذا كان مرحلاً، نبحث عن التسوية المخزنية والقيود المحاسبية المرتبطة ونحذفها بأمان
       if (isPosted) {
         // 🚀 1. المحاولة المركزية الأولى: استدعاء دالة السيرفر الذرية المعتمدة RPC (تتجاوز حارس الحصانة بأمان)
@@ -752,45 +765,66 @@ const InventoryCountList = () => {
         // 2. المسار البديل فقط في حال عدم توفر الدالة على السيرفر (PGRST202)
         const adjNumber = `ADJ-CNT-${count.count_number}`;
 
-        const { data: adjs } = await supabase
+        let adjQ = supabase
           .from('stock_adjustments')
           .select('id')
           .eq('adjustment_number', adjNumber);
+        if (activeOrgId) adjQ = adjQ.eq('organization_id', activeOrgId);
+        const { data: adjs } = await adjQ;
 
         if (adjs && adjs.length > 0) {
           for (const adj of adjs) {
-            const { data: jes } = await supabase
+            let jeQ = supabase
               .from('journal_entries')
               .select('id')
               .or(`reference.eq.${adjNumber},related_document_id.eq.${adj.id}`);
+            if (activeOrgId) jeQ = jeQ.eq('organization_id', activeOrgId);
+            const { data: jes } = await jeQ;
 
             if (jes && jes.length > 0) {
               for (const je of jes) {
                 // إلغاء ترحيل القيد أولاً لتفادي قيود مشغلات RLS ثم حذف الأسطر والرأس
-                await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).eq('id', je.id);
-                await supabase.from('journal_lines').delete().eq('journal_entry_id', je.id);
-                await supabase.from('journal_entries').delete().eq('id', je.id);
+                let unpostQ = supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).eq('id', je.id);
+                if (activeOrgId) unpostQ = unpostQ.eq('organization_id', activeOrgId);
+                const { error: unpostErr } = await unpostQ;
+                if (unpostErr) throw unpostErr;
+
+                const { error: jlDelErr } = await supabase.from('journal_lines').delete().eq('journal_entry_id', je.id);
+                if (jlDelErr) throw jlDelErr;
+
+                let jeDelQ = supabase.from('journal_entries').delete().eq('id', je.id);
+                if (activeOrgId) jeDelQ = jeDelQ.eq('organization_id', activeOrgId);
+                const { error: jeDelErr } = await jeDelQ;
+                if (jeDelErr) throw jeDelErr;
               }
             }
 
-            await supabase.from('stock_adjustment_items').delete().eq('stock_adjustment_id', adj.id);
-            await supabase.from('stock_adjustments').delete().eq('id', adj.id);
+            const { error: adjItemsDelErr } = await supabase.from('stock_adjustment_items').delete().eq('stock_adjustment_id', adj.id);
+            if (adjItemsDelErr) throw adjItemsDelErr;
+            let adjDelQ = supabase.from('stock_adjustments').delete().eq('id', adj.id);
+            if (activeOrgId) adjDelQ = adjDelQ.eq('organization_id', activeOrgId);
+            const { error: adjDelErr } = await adjDelQ;
+            if (adjDelErr) throw adjDelErr;
           }
         }
       }
 
       // حذف أسطر كشف الجرد
-      const { error: itemsDelError } = await supabase
+      let itemsDelQ = supabase
         .from('inventory_count_items')
         .delete()
         .eq('inventory_count_id', count.id);
+      if (activeOrgId) itemsDelQ = itemsDelQ.eq('organization_id', activeOrgId);
+      const { error: itemsDelError } = await itemsDelQ;
       if (itemsDelError) throw itemsDelError;
 
       // حذف رأس كشف الجرد
-      const { error: countDelError } = await supabase
+      let countDelQ = supabase
         .from('inventory_counts')
         .delete()
         .eq('id', count.id);
+      if (activeOrgId) countDelQ = countDelQ.eq('organization_id', activeOrgId);
+      const { error: countDelError } = await countDelQ;
       if (countDelError) throw countDelError;
 
       // إذا كان مرحلاً، نعيد احتساب المخزون
@@ -898,7 +932,7 @@ const InventoryCountList = () => {
         .from('stock_adjustments')
         .insert({
           warehouse_id: count.warehouse_id,
-          adjustment_date: new Date().toISOString().split('T')[0],
+          adjustment_date: getLocalDateString(),
           adjustment_number: revAdjNo,
           reason: `تسوية عكسية شاملة لتصحيح كشف الجرد رقم: ${count.count_number} (${diffItems.length} صنف)`,
           status: 'posted',
@@ -975,7 +1009,7 @@ const InventoryCountList = () => {
             const { data: je, error: jeErr } = await supabase
               .from('journal_entries')
               .insert({
-                transaction_date: new Date().toISOString().split('T')[0],
+                transaction_date: getLocalDateString(),
                 description: `قيد تسوية عكسية لإلغاء أثر جرد رقم ${count.count_number}`,
                 reference: revAdjNo,
                 status: 'posted',
@@ -997,7 +1031,8 @@ const InventoryCountList = () => {
                     { journal_entry_id: je.id, account_id: adjAccId, debit: Math.abs(revVal), credit: 0, organization_id: userOrgId },
                     { journal_entry_id: je.id, account_id: invAccId, debit: 0, credit: Math.abs(revVal), organization_id: userOrgId }
                   ];
-              await supabase.from('journal_lines').insert(lines);
+              const { error: jlInsertErr } = await supabase.from('journal_lines').insert(lines);
+              if (jlInsertErr) throw jlInsertErr;
             }
           }
         } catch (jeErr) {
@@ -1006,12 +1041,14 @@ const InventoryCountList = () => {
       }
 
       // 5. تحديث ملاحظات الجرد للإشارة بأنه تم عكسه
-      await supabase
+      const { error: noteUpdErr } = await supabase
         .from('inventory_counts')
         .update({
           notes: `${count.notes || ''} [تمت استعادة الأصناف وعكس أثره بتسوية عكسية رقم ${revAdjNo}]`.trim()
         })
-        .eq('id', count.id);
+        .eq('id', count.id)
+        .eq('organization_id', userOrgId);
+      if (noteUpdErr) throw noteUpdErr;
 
       // 6. إعادة احتساب المخزون الشامل فورياً
       await recalculateStock();

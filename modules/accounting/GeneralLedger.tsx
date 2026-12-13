@@ -145,21 +145,21 @@ const GeneralLedger = () => {
       // --- منطق فلترة العميل ---
       let customerEntryIds: string[] | null = null;
       if (selectedCustomerId) {
-        // جلب معرفات القيود المرتبطة بكافة مستندات هذا العميل
-        const [inv, rec, ret, cn, restOrders] = await Promise.all([
-          supabase.from('invoices').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null),
-          supabase.from('receipt_vouchers').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null),
-          supabase.from('sales_returns').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null),
-          supabase.from('credit_notes').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null),
-          supabase.from('orders').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null) // إضافة طلبات المطعم
+        // جلب معرفات القيود المرتبطة بكافة مستندات هذا العميل مع عزل المنظمة وتجاوز حد الـ 1000 صف
+        const [invData, recData, retData, cnData, restOrdersData] = await Promise.all([
+          fetchCompleteDataset<any>((from, to) => supabase.from('invoices').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to)),
+          fetchCompleteDataset<any>((from, to) => supabase.from('receipt_vouchers').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to)),
+          fetchCompleteDataset<any>((from, to) => supabase.from('sales_returns').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to)),
+          fetchCompleteDataset<any>((from, to) => supabase.from('credit_notes').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to)),
+          fetchCompleteDataset<any>((from, to) => supabase.from('orders').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to))
         ]);
 
         customerEntryIds = Array.from(new Set([
-          ...(inv.data?.map(i => i.related_journal_entry_id) || []),
-          ...(rec.data?.map(r => r.related_journal_entry_id) || []),
-          ...(ret.data?.map(r => r.related_journal_entry_id) || []),
-          ...(cn.data?.map(c => c.related_journal_entry_id) || []),
-          ...(restOrders.data?.map(o => o.related_journal_entry_id) || [])
+          ...(invData.map(i => i.related_journal_entry_id)),
+          ...(recData.map(r => r.related_journal_entry_id)),
+          ...(retData.map(r => r.related_journal_entry_id)),
+          ...(cnData.map(c => c.related_journal_entry_id)),
+          ...(restOrdersData.map(o => o.related_journal_entry_id))
         ]));
 
         if (customerEntryIds.length === 0) {
@@ -378,20 +378,20 @@ const GeneralLedger = () => {
         // قيود العميل إن كانت محددة
         let customerEntryIds = searchParamsState?.customerEntryIds || null;
         if (selectedCustomerId && !customerEntryIds) {
-          const [inv, rec, ret, cn, restOrders] = await Promise.all([
-            supabase.from('invoices').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null),
-            supabase.from('receipt_vouchers').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null),
-            supabase.from('sales_returns').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null),
-            supabase.from('credit_notes').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null),
-            supabase.from('orders').select('related_journal_entry_id').eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null)
+          const [invData, recData, retData, cnData, restOrdersData] = await Promise.all([
+            fetchCompleteDataset<any>((from, to) => supabase.from('invoices').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to)),
+            fetchCompleteDataset<any>((from, to) => supabase.from('receipt_vouchers').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to)),
+            fetchCompleteDataset<any>((from, to) => supabase.from('sales_returns').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to)),
+            fetchCompleteDataset<any>((from, to) => supabase.from('credit_notes').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to)),
+            fetchCompleteDataset<any>((from, to) => supabase.from('orders').select('related_journal_entry_id').eq('organization_id', userOrgId).eq('customer_id', selectedCustomerId).not('related_journal_entry_id', 'is', null).range(from, to))
           ]);
 
           customerEntryIds = Array.from(new Set([
-            ...(inv.data?.map(i => i.related_journal_entry_id) || []),
-            ...(rec.data?.map(r => r.related_journal_entry_id) || []),
-            ...(ret.data?.map(r => r.related_journal_entry_id) || []),
-            ...(cn.data?.map(c => c.related_journal_entry_id) || []),
-            ...(restOrders.data?.map(o => o.related_journal_entry_id) || [])
+            ...(invData.map(i => i.related_journal_entry_id)),
+            ...(recData.map(r => r.related_journal_entry_id)),
+            ...(retData.map(r => r.related_journal_entry_id)),
+            ...(cnData.map(c => c.related_journal_entry_id)),
+            ...(restOrdersData.map(o => o.related_journal_entry_id))
           ]));
         }
 

@@ -1,54 +1,60 @@
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { supabase } from '../../services/supabaseClient';
+import { fetchCompleteDataset } from '../../services/balanceService';
+import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
+import { getLocalDateString } from '../../utils/formatters';
+
+const resolveHookOrgId = async (fallbackOrgId?: string | null): Promise<string | null> => {
+  const syncOrg = getActiveOrgIdSync(fallbackOrgId);
+  if (syncOrg) return syncOrg;
+  return await resolveActiveOrgId(fallbackOrgId);
+};
 
 // 1. جلب المنتجات
 export const useProducts = () => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['products'],
+    queryKey: ['products', activeOrgKey],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) throw new Error('Organization ID missing');
 
-      const { data, error } = await supabase
-        .from('products')
-        .select('*')
-        .eq('organization_id', userOrgId)
-        .is('deleted_at', null)
-        .order('name');
-      
-      if (error) throw error;
-      return data;
+      return await fetchCompleteDataset<any>(async (from, to) =>
+        supabase
+          .from('products')
+          .select('*')
+          .eq('organization_id', userOrgId)
+          .is('deleted_at', null)
+          .order('name')
+          .range(from, to)
+      );
     },
-    staleTime: 1000 * 60 * 5, // 5 دقائق
+    staleTime: 1000 * 60 * 5,
   });
 };
 
-// 2. جلب العملاء (مع دعم البحث في السيرفر)
+// 2. جلب العملاء (مع دعم البحث في السيرفر وعزل المنشأة في مفتاح الكاش)
 export const useCustomers = (searchTerm: string = '') => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['customers', searchTerm], // إعادة الجلب عند تغيير كلمة البحث
+    queryKey: ['customers', activeOrgKey, searchTerm],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return [];
 
-      let query = supabase
-        .from('customers')
-        .select('*')
-        .eq('organization_id', userOrgId)
-        .is('deleted_at', null);
+      return await fetchCompleteDataset<any>(async (from, to) => {
+        let query = supabase
+          .from('customers')
+          .select('*')
+          .eq('organization_id', userOrgId)
+          .is('deleted_at', null);
 
-      if (searchTerm) {
-        query = query.ilike('name', `%${searchTerm}%`);
-      }
+        if (searchTerm) {
+          query = query.ilike('name', `%${searchTerm}%`);
+        }
 
-      const { data, error } = await query.order('name');
-      
-      if (error) throw error;
-      return data;
+        return query.order('name').range(from, to);
+      });
     },
     staleTime: 1000 * 60 * 5,
   });
@@ -56,12 +62,11 @@ export const useCustomers = (searchTerm: string = '') => {
 
 // 5. جلب القيود اليومية مع الترحيل والبحث
 export const useJournalEntries = (page: number = 1, pageSize: number = 20, searchTerm: string = '') => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['journal_entries', page, pageSize, searchTerm],
+    queryKey: ['journal_entries', activeOrgKey, page, pageSize, searchTerm],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return { data: [], count: 0 };
 
       let query = supabase
@@ -79,7 +84,7 @@ export const useJournalEntries = (page: number = 1, pageSize: number = 20, searc
       const { data, count, error } = await query
         .order('transaction_date', { ascending: false })
         .range(from, to);
-      
+
       if (error) throw error;
       return { data, count };
     },
@@ -89,21 +94,21 @@ export const useJournalEntries = (page: number = 1, pageSize: number = 20, searc
 
 // 7. جلب أعلى المنتجات مبيعاً
 export const useTopSellingProducts = (limit: number = 5) => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['top_selling_products', limit],
+    queryKey: ['top_selling_products', activeOrgKey, limit],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return [];
 
-      const { data: items, error } = await supabase
-        .from('invoice_items')
-        .select('product_id, quantity, products(name, sku)')
-        .not('product_id', 'is', null)
-        .eq('organization_id', userOrgId); // تصفية مباشرة لضمان عدم تسرب أصناف من شركات أخرى
-
-      if (error) throw error;
+      const items = await fetchCompleteDataset<any>(async (from, to) =>
+        supabase
+          .from('invoice_items')
+          .select('product_id, quantity, products(name, sku)')
+          .not('product_id', 'is', null)
+          .eq('organization_id', userOrgId)
+          .range(from, to)
+      );
 
       const productSales: { [key: string]: { name: string; sku: string | null; totalQuantity: number } } = {};
 
@@ -121,33 +126,32 @@ export const useTopSellingProducts = (limit: number = 5) => {
         }
       });
 
-      const sortedProducts = Object.values(productSales)
+      return Object.values(productSales)
         .sort((a, b) => b.totalQuantity - a.totalQuantity)
         .slice(0, limit);
-
-      return sortedProducts;
     },
-    staleTime: 1000 * 60 * 30, // Cache for 30 minutes
+    staleTime: 1000 * 60 * 30,
   });
 };
 
 // 8. جلب أعلى العملاء شراءً
 export const useTopCustomers = (limit: number = 5) => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['top_customers', limit],
+    queryKey: ['top_customers', activeOrgKey, limit],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return [];
 
-      const { data: invoices, error } = await supabase
-        .from('invoices')
-        .select('customer_id, total_amount, customers(name)')
-        .neq('status', 'draft')
-        .eq('organization_id', userOrgId);
-
-      if (error) throw error;
+      const invoices = await fetchCompleteDataset<any>(async (from, to) =>
+        supabase
+          .from('invoices')
+          .select('customer_id, total_amount, customers(name)')
+          .neq('status', 'draft')
+          .neq('status', 'cancelled')
+          .eq('organization_id', userOrgId)
+          .range(from, to)
+      );
 
       const customerSales: { [key: string]: { name: string; totalAmount: number } } = {};
 
@@ -164,24 +168,21 @@ export const useTopCustomers = (limit: number = 5) => {
         }
       });
 
-      const sortedCustomers = Object.values(customerSales)
+      return Object.values(customerSales)
         .sort((a, b) => b.totalAmount - a.totalAmount)
         .slice(0, limit);
-
-      return sortedCustomers;
     },
-    staleTime: 1000 * 60 * 30, // Cache for 30 minutes
+    staleTime: 1000 * 60 * 30,
   });
 };
 
 // 9. جلب أوامر الشراء مع الترحيل والبحث
 export const usePurchaseOrders = (page: number = 1, pageSize: number = 20, searchTerm: string = '') => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['purchase_orders', page, pageSize, searchTerm],
+    queryKey: ['purchase_orders', activeOrgKey, page, pageSize, searchTerm],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return { data: [], count: 0 };
 
       let query = supabase
@@ -199,7 +200,7 @@ export const usePurchaseOrders = (page: number = 1, pageSize: number = 20, searc
       const { data, count, error } = await query
         .order('order_date', { ascending: false })
         .range(from, to);
-      
+
       if (error) throw error;
       return { data, count };
     },
@@ -209,12 +210,11 @@ export const usePurchaseOrders = (page: number = 1, pageSize: number = 20, searc
 
 // 10. جلب ملخص الفواتير للوحة القيادة (آخر 5)
 export const useRecentInvoices = () => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['recent_invoices'],
+    queryKey: ['recent_invoices', activeOrgKey],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return [];
 
       const { data, error } = await supabase
@@ -223,9 +223,9 @@ export const useRecentInvoices = () => {
         .eq('organization_id', userOrgId)
         .order('invoice_date', { ascending: false })
         .limit(5);
-      
+
       if (error) throw error;
-      return data.map((inv: Record<string, any>) => ({
+      return (data || []).map((inv: Record<string, any>) => ({
         id: inv.id,
         invoiceNumber: inv.invoice_number,
         date: inv.invoice_date,
@@ -240,24 +240,42 @@ export const useRecentInvoices = () => {
 
 // 11. جلب إحصائيات الشهر الحالي
 export const useMonthlyStats = () => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['monthly_stats'],
+    queryKey: ['monthly_stats', activeOrgKey],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return { monthSales: 0, monthPurchases: 0 };
 
-      const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
-      
+      const now = new Date();
+      const startOfMonth = getLocalDateString(new Date(now.getFullYear(), now.getMonth(), 1));
+
       const [salesRes, purchasesRes] = await Promise.all([
-        supabase.from('invoices').select('total_amount').gte('invoice_date', startOfMonth).neq('status', 'draft').eq('organization_id', userOrgId),
-        supabase.from('purchase_invoices').select('total_amount').gte('invoice_date', startOfMonth).neq('status', 'draft').eq('organization_id', userOrgId)
+        fetchCompleteDataset<any>(async (from, to) =>
+          supabase
+            .from('invoices')
+            .select('total_amount')
+            .gte('invoice_date', startOfMonth)
+            .neq('status', 'draft')
+            .neq('status', 'cancelled')
+            .eq('organization_id', userOrgId)
+            .range(from, to)
+        ),
+        fetchCompleteDataset<any>(async (from, to) =>
+          supabase
+            .from('purchase_invoices')
+            .select('total_amount')
+            .gte('invoice_date', startOfMonth)
+            .neq('status', 'draft')
+            .neq('status', 'cancelled')
+            .eq('organization_id', userOrgId)
+            .range(from, to)
+        ),
       ]);
 
       return {
-        monthSales: salesRes.data?.reduce((sum, i) => sum + (i.total_amount || 0), 0) || 0,
-        monthPurchases: purchasesRes.data?.reduce((sum, i) => sum + (i.total_amount || 0), 0) || 0
+        monthSales: salesRes.reduce((sum, i) => sum + Number(i.total_amount || 0), 0),
+        monthPurchases: purchasesRes.reduce((sum, i) => sum + Number(i.total_amount || 0), 0),
       };
     },
     staleTime: 1000 * 60 * 10,
@@ -266,12 +284,11 @@ export const useMonthlyStats = () => {
 
 // 4. جلب الفواتير مع الترحيل والبحث
 export const useInvoices = (page: number = 1, pageSize: number = 20, searchTerm: string = '') => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['invoices', page, pageSize, searchTerm],
+    queryKey: ['invoices', activeOrgKey, page, pageSize, searchTerm],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return { data: [], count: 0 };
 
       let query = supabase
@@ -289,38 +306,36 @@ export const useInvoices = (page: number = 1, pageSize: number = 20, searchTerm:
       const { data, count, error } = await query
         .order('invoice_date', { ascending: false })
         .range(from, to);
-      
+
       if (error) throw error;
       return { data, count };
     },
-    placeholderData: keepPreviousData, // الحفاظ على البيانات السابقة أثناء جلب الصفحة التالية
+    placeholderData: keepPreviousData,
   });
 };
 
 // 3. جلب الموردين (مع دعم البحث في السيرفر)
 export const useSuppliers = (searchTerm: string = '') => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['suppliers', searchTerm], // إعادة الجلب عند تغيير كلمة البحث
+    queryKey: ['suppliers', activeOrgKey, searchTerm],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return [];
 
-      let query = supabase
-        .from('suppliers')
-        .select('*')
-        .is('deleted_at', null)
-        .eq('organization_id', userOrgId);
+      return await fetchCompleteDataset<any>(async (from, to) => {
+        let query = supabase
+          .from('suppliers')
+          .select('*')
+          .is('deleted_at', null)
+          .eq('organization_id', userOrgId);
 
-      if (searchTerm) {
-        query = query.ilike('name', `%${searchTerm}%`);
-      }
+        if (searchTerm) {
+          query = query.ilike('name', `%${searchTerm}%`);
+        }
 
-      const { data, error } = await query.order('name');
-      
-      if (error) throw error;
-      return data;
+        return query.order('name').range(from, to);
+      });
     },
     staleTime: 1000 * 60 * 5,
   });
@@ -328,25 +343,24 @@ export const useSuppliers = (searchTerm: string = '') => {
 
 // 6. جلب تنبيهات المخزون المنخفض
 export const useLowStockProducts = (threshold: number = 5) => {
+  const activeOrgKey = getActiveOrgIdSync() || 'default';
   return useQuery({
-    queryKey: ['low_stock_products', threshold],
+    queryKey: ['low_stock_products', activeOrgKey, threshold],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
-
+      const userOrgId = await resolveHookOrgId();
       if (!userOrgId) return [];
 
-      const { data, error } = await supabase
-        .from('products')
-        .select('id, name, sku, stock')
-        .lt('stock', threshold)
-        .eq('organization_id', userOrgId)
-        .is('deleted_at', null)
-        .order('stock', { ascending: true });
-      
-      if (error) throw error;
-      return data || [];
+      return await fetchCompleteDataset<any>(async (from, to) =>
+        supabase
+          .from('products')
+          .select('id, name, sku, stock')
+          .lt('stock', threshold)
+          .eq('organization_id', userOrgId)
+          .is('deleted_at', null)
+          .order('stock', { ascending: true })
+          .range(from, to)
+      );
     },
-    staleTime: 1000 * 60 * 10, // تحديث كل 10 دقائق
+    staleTime: 1000 * 60 * 10,
   });
 };

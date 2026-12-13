@@ -1216,31 +1216,80 @@ const PurchaseInvoiceForm = () => {
         // Fallback في حال عدم تشغيل دالة الهجرة بعد
         if (editingId) {
           // تحديث فاتورة موجودة: عكس القديم أولاً إذا كانت مرحلة
-          const { data: oldInv } = await supabase.from('purchase_invoices').select('*, purchase_invoice_items(*)').eq('id', editingId).single();
+          const { data: oldInv, error: oldInvErr } = await supabase
+            .from('purchase_invoices')
+            .select('*, purchase_invoice_items(*)')
+            .eq('id', editingId)
+            .eq('organization_id', userOrgId)
+            .single();
+          if (oldInvErr) throw oldInvErr;
           if (oldInv && oldInv.status === 'posted') {
             for (const oldItem of (oldInv.purchase_invoice_items || [])) {
               if (oldItem.product_id && oldItem.quantity) {
-                const { data: prod } = await supabase.from('products').select('stock, warehouse_stock').eq('id', oldItem.product_id).single();
+                const { data: prod } = await supabase
+                  .from('products')
+                  .select('stock, warehouse_stock')
+                  .eq('id', oldItem.product_id)
+                  .eq('organization_id', userOrgId)
+                  .single();
                 if (prod) {
                   const newStock = Math.max(0, (Number(prod.stock) || 0) - Number(oldItem.quantity));
                   let newWStock = prod.warehouse_stock || {};
                   if (oldInv.warehouse_id && newWStock[oldInv.warehouse_id] !== undefined) {
                     newWStock[oldInv.warehouse_id] = Math.max(0, (Number(newWStock[oldInv.warehouse_id]) || 0) - Number(oldItem.quantity));
                   }
-                  await supabase.from('products').update({ stock: newStock, warehouse_stock: newWStock }).eq('id', oldItem.product_id);
+                  const { error: prodRevertErr } = await supabase
+                    .from('products')
+                    .update({ stock: newStock, warehouse_stock: newWStock })
+                    .eq('id', oldItem.product_id)
+                    .eq('organization_id', userOrgId);
+                  if (prodRevertErr) throw prodRevertErr;
                 }
               }
             }
 
             if (oldInv.related_journal_entry_id) {
-              await supabase.from('journal_entries').delete().eq('id', oldInv.related_journal_entry_id);
+              const { error: unpostJeErr } = await supabase
+                .from('journal_entries')
+                .update({ status: 'draft', is_posted: false })
+                .eq('id', oldInv.related_journal_entry_id)
+                .eq('organization_id', userOrgId);
+              if (unpostJeErr) throw unpostJeErr;
+              const { error: delLinesErr } = await supabase
+                .from('journal_lines')
+                .delete()
+                .eq('journal_entry_id', oldInv.related_journal_entry_id);
+              if (delLinesErr) throw delLinesErr;
+              const { error: delJeErr } = await supabase
+                .from('journal_entries')
+                .delete()
+                .eq('id', oldInv.related_journal_entry_id)
+                .eq('organization_id', userOrgId);
+              if (delJeErr) throw delJeErr;
             } else {
-              await supabase.from('journal_entries').delete().eq('organization_id', userOrgId).eq('reference', oldInv.invoice_number);
+              const { data: matchingJes } = await supabase
+                .from('journal_entries')
+                .select('id')
+                .eq('organization_id', userOrgId)
+                .eq('reference', oldInv.invoice_number);
+              const jeIds = (matchingJes || []).map(j => j.id);
+              if (jeIds.length > 0) {
+                const { error: unpostJesErr } = await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).in('id', jeIds).eq('organization_id', userOrgId);
+                if (unpostJesErr) throw unpostJesErr;
+                const { error: delJesLinesErr } = await supabase.from('journal_lines').delete().in('journal_entry_id', jeIds);
+                if (delJesLinesErr) throw delJesLinesErr;
+                const { error: delJesErr } = await supabase.from('journal_entries').delete().in('id', jeIds).eq('organization_id', userOrgId);
+                if (delJesErr) throw delJesErr;
+              }
             }
           }
 
           let safeInvoiceData: Record<string, any> = { ...invoiceData, related_journal_entry_id: null };
-          let { error: updateError } = await supabase.from('purchase_invoices').update(safeInvoiceData).eq('id', editingId);
+          let { error: updateError } = await supabase
+            .from('purchase_invoices')
+            .update(safeInvoiceData)
+            .eq('id', editingId)
+            .eq('organization_id', userOrgId);
 
           if (updateError && updateError.code === '42703') {
             delete safeInvoiceData.discount_type;

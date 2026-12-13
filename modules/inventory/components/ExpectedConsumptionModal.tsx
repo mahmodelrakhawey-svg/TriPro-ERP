@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Zap, X, FileSpreadsheet, Loader2 } from 'lucide-react';
 import { supabase } from '../../../supabaseClient';
+import { getActiveOrgIdSync, resolveActiveOrgId } from '../../../services/tenantContext';
 
 interface ExpectedConsumptionModalProps {
   isOpen: boolean;
@@ -25,10 +26,88 @@ export const ExpectedConsumptionModal: React.FC<ExpectedConsumptionModalProps> =
       const { data, error } = await supabase.rpc('get_expected_raw_material_consumption', {
         p_warehouse_id: whId || null,
       });
-      if (error) throw error;
-      setConsumptionData(data || []);
-    } catch (err) {
-      showToast('فشل جلب بيانات الاستهلاك: ' + err.message, 'error');
+      if (!error) {
+        setConsumptionData(data || []);
+        return;
+      }
+
+      if (error.code !== 'PGRST202') throw error;
+
+      // بديل حسابي آمن إذا لم تكن الدالة معرفة في قاعدة البيانات
+      const orgId = getActiveOrgIdSync() || (await resolveActiveOrgId());
+      if (!orgId) {
+        setConsumptionData([]);
+        return;
+      }
+
+      let draftQ = supabase
+        .from('invoices')
+        .select('id, warehouse_id, invoice_items(product_id, quantity)')
+        .eq('organization_id', orgId)
+        .eq('status', 'draft');
+      if (whId) draftQ = draftQ.eq('warehouse_id', whId);
+
+      const [{ data: draftInvoices }, { data: boms }, { data: rawProds }] = await Promise.all([
+        draftQ,
+        supabase
+          .from('bill_of_materials')
+          .select('product_id, raw_material_id, quantity_required, shrinkage_pct')
+          .eq('organization_id', orgId),
+        supabase
+          .from('products')
+          .select('id, name, stock, warehouse_stock')
+          .eq('organization_id', orgId)
+          .is('deleted_at', null),
+      ]);
+
+      interface RawProdRow {
+        id: string;
+        name: string;
+        stock?: number | string | null;
+        warehouse_stock?: Record<string, number | string> | null;
+      }
+      interface BomRow {
+        product_id: string;
+        raw_material_id: string;
+        quantity_required?: number | string | null;
+        shrinkage_pct?: number | string | null;
+      }
+      interface DraftInvoiceRow {
+        invoice_items?: Array<{ product_id: string; quantity?: number | string | null }> | null;
+      }
+
+      const prodMap = new Map<string, RawProdRow>(((rawProds || []) as RawProdRow[]).map((p) => [p.id, p]));
+      const bomList = (boms || []) as BomRow[];
+      const neededByRaw = new Map<string, number>();
+
+      ((draftInvoices || []) as DraftInvoiceRow[]).forEach((inv) => {
+        (inv.invoice_items || []).forEach((it) => {
+          const itemBoms = bomList.filter((b) => b.product_id === it.product_id);
+          itemBoms.forEach((b) => {
+            const factor = 1 + Number(b.shrinkage_pct || 0) / 100;
+            const reqQty = Number(it.quantity || 0) * Number(b.quantity_required || 0) * factor;
+            neededByRaw.set(b.raw_material_id, (neededByRaw.get(b.raw_material_id) || 0) + reqQty);
+          });
+        });
+      });
+
+      const fallbackRows = Array.from(neededByRaw.entries()).map(([rawId, expectedQty]) => {
+        const rawProd = prodMap.get(rawId);
+        const stockQty = whId
+          ? Number((rawProd?.warehouse_stock || {})[whId] || 0)
+          : Number(rawProd?.stock || 0);
+        return {
+          raw_material_id: rawId,
+          raw_material_name: rawProd?.name || rawId,
+          current_stock: Number(stockQty.toFixed(3)),
+          expected_quantity: Number(expectedQty.toFixed(3)),
+        };
+      });
+
+      setConsumptionData(fallbackRows);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast('فشل جلب بيانات الاستهلاك: ' + msg, 'error');
     } finally {
       setIsLoading(false);
     }

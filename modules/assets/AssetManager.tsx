@@ -270,6 +270,14 @@ const AssetManager = () => {
         }
 
         if (ref.startsWith('DEP-')) {
+          // عدم المساس بقيود الإهلاك السنوي المجمع الصادرة عن إغلاق السنة المالية (DEP-YYYY)
+          if (
+            /^DEP-\d{4}$/.test(ref) ||
+            e.related_document_type === 'annual_depreciation' ||
+            e.description?.includes('قسط الإهلاك السنوي للأصول الثابتة عن السنة المالية')
+          ) {
+            return false;
+          }
           const parts = ref.split('-');
           if (parts.length >= 2) {
             const shortId = parts[1].toUpperCase();
@@ -312,11 +320,14 @@ const AssetManager = () => {
       const orphanedIds = orphanedEntries.map(e => e.id);
 
       // إلغاء الترحيل أولاً لتخطي مشغل حماية القيود المرحلة
-      await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).in('id', orphanedIds).eq('organization_id', orgId);
+      const { error: unpostErr } = await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).in('id', orphanedIds).eq('organization_id', orgId);
+      if (unpostErr) throw unpostErr;
       // حذف أسطر القيود
-      await supabase.from('journal_lines').delete().in('journal_entry_id', orphanedIds);
+      const { error: delLinesErr } = await supabase.from('journal_lines').delete().in('journal_entry_id', orphanedIds);
+      if (delLinesErr) throw delLinesErr;
       // حذف رؤوس القيود
-      await supabase.from('journal_entries').delete().in('id', orphanedIds).eq('organization_id', orgId);
+      const { error: delEntriesErr } = await supabase.from('journal_entries').delete().in('id', orphanedIds).eq('organization_id', orgId);
+      if (delEntriesErr) throw delEntriesErr;
 
       try {
         await supabase.rpc('recalculate_all_system_balances', { p_org_id: orgId });

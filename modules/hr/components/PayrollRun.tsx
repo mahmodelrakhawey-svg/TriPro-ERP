@@ -101,18 +101,16 @@ const PayrollRun = () => {
   useEffect(() => {
     const fetchTreasuries = async () => {
       const userOrgId = getActiveOrgIdSync(currentSelectedOrgId || (currentUser as any)?.organization_id) || await resolveActiveOrgId(currentSelectedOrgId || (currentUser as any)?.organization_id);
-      
-      let query = supabase
+      if (!userOrgId) return;
+
+      const { data } = await supabase
         .from('accounts')
         .select('id, name, code')
+        .eq('organization_id', userOrgId)
         .eq('is_group', false)
         .ilike('type', '%asset%')
         .or('code.like.123%,code.like.101%,name.ilike.%صندوق%,name.ilike.%خزينة%,name.ilike.%بنك%');
-      
-      if (userOrgId) {
-        query = query.eq('organization_id', userOrgId);
-      }
-      const { data } = await query;
+
       if (data) setTreasuryAccounts(data);
     };
     fetchTreasuries();
@@ -120,20 +118,19 @@ const PayrollRun = () => {
 
   // فحص ما إذا كان هناك مسير مسجل سابقاً لنفس الشهر والسنة
   const fetchExistingPayroll = async (month: number, year: number) => {
+    const targetOrg = getActiveOrgIdSync(currentSelectedOrgId || (currentUser as any)?.organization_id) || await resolveActiveOrgId(currentSelectedOrgId || (currentUser as any)?.organization_id);
+    if (!targetOrg) return;
+
     setCheckingExisting(true);
     try {
-      const targetOrg = currentSelectedOrgId || (currentUser as any)?.organization_id;
-      let query = supabase
+      const { data, error } = await supabase
         .from('payrolls')
         .select('*')
+        .eq('organization_id', targetOrg)
         .eq('payroll_month', month)
-        .eq('payroll_year', year);
-
-      if (targetOrg) {
-        query = query.eq('organization_id', targetOrg);
-      }
-
-      const { data, error } = await query.order('created_at', { ascending: false }).limit(1);
+        .eq('payroll_year', year)
+        .order('created_at', { ascending: false })
+        .limit(1);
 
       if (error) {
         logger.error("Error fetching payroll:", error);

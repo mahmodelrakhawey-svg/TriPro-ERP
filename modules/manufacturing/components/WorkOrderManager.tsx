@@ -14,6 +14,7 @@ import StageVarianceReport from '../reports/StageVarianceReport';
 import AdvancedCostingReports from '../reports/AdvancedCostingReports';
 import ProductSearchSelect from '../../../components/ProductSearchSelect';
 import { completeOrderLifecycle } from '../utils/productionExecution';
+import { getLocalDateString } from '../../../utils/formatters';
 
 const WorkOrderManager = () => {
   const { products, warehouses, settings, organization, currentSelectedOrgId } = useAccounting();
@@ -44,7 +45,7 @@ const WorkOrderManager = () => {
     productId: '',
     warehouseId: '',
     quantity: 1,
-    startDate: new Date().toISOString().split('T')[0],
+    startDate: getLocalDateString(),
     endDate: '',
     notes: ''
   });
@@ -136,12 +137,31 @@ const WorkOrderManager = () => {
 
   const handleDeleteOrder = async (id: string, orderNumber: string) => {
     if (!window.confirm(`هل أنت متأكد من رغبتك في حذف أمر التشغيل (${orderNumber}) نهائياً؟`)) return;
+    if (!activeOrgId) {
+      showToast('تعذر تحديد المنظمة النشطة لحذف أمر التشغيل.', 'error');
+      return;
+    }
     try {
-      // حذف التكاليف والمراحل التابعة للأمر إن وجدت
-      await supabase.from('work_order_costs').delete().eq('work_order_id', id);
-      await supabase.from('mfg_order_progress').delete().eq('production_order_id', id);
+      // حذف التكاليف والمراحل التابعة للأمر مع عزل المنظمة
+      const { error: costDelErr } = await supabase
+        .from('work_order_costs')
+        .delete()
+        .eq('work_order_id', id)
+        .eq('organization_id', activeOrgId);
+      if (costDelErr) throw costDelErr;
 
-      const { error } = await supabase.from('mfg_production_orders').delete().eq('id', id);
+      const { error: progDelErr } = await supabase
+        .from('mfg_order_progress')
+        .delete()
+        .eq('production_order_id', id)
+        .eq('organization_id', activeOrgId);
+      if (progDelErr) throw progDelErr;
+
+      const { error } = await supabase
+        .from('mfg_production_orders')
+        .delete()
+        .eq('id', id)
+        .eq('organization_id', activeOrgId);
       if (error) throw error;
 
       showToast(`تم حذف أمر التشغيل ${orderNumber} بنجاح ✅`, 'success');
@@ -257,7 +277,7 @@ const WorkOrderManager = () => {
                   productId: order.product_id,
                   quantity: Number(order.quantity_to_produce || 0),
                   orgId: resolvedOrgId,
-                  productionDate: new Date().toISOString().split('T')[0],
+                  productionDate: getLocalDateString(),
                   qcNotes: 'اعتماد وإكمال من إدارة أوامر التشغيل',
                   skipRecalc: false,
               });
@@ -309,8 +329,11 @@ const WorkOrderManager = () => {
                           fetchOrders();
                           return;
                       }
-                  } catch (appErr) {
-                      logger.warn('Approval workflow check bypassed:', appErr);
+                  } catch (appErr: unknown) {
+                      const errMsg = appErr instanceof Error ? appErr.message : String(appErr);
+                      logger.error('Approval workflow check failed, blocking production start:', appErr);
+                      showToast('تعذر التحقق من دورة الاعتماد، لا يمكن بدء التشغيل: ' + errMsg, 'error');
+                      return;
                   }
               }
           }
@@ -319,7 +342,15 @@ const WorkOrderManager = () => {
           const { error } = await supabase.rpc('mfg_start_production_order', { p_order_id: id });
           if (error) {
               logger.warn('mfg_start_production_order failed, falling back to direct update:', error);
-              const { error: directErr } = await supabase.from('mfg_production_orders').update({ status: 'in_progress' }).eq('id', id);
+              if (!activeOrgId) {
+                  showToast('تعذر تحديد المنظمة النشطة لبدء التشغيل.', 'error');
+                  return;
+              }
+              const { error: directErr } = await supabase
+                  .from('mfg_production_orders')
+                  .update({ status: 'in_progress' })
+                  .eq('id', id)
+                  .eq('organization_id', activeOrgId);
               if (directErr) {
                   showToast('فشل بدء التشغيل: ' + directErr.message, 'error');
                   return;
@@ -332,13 +363,25 @@ const WorkOrderManager = () => {
               fetchOrderSteps(id);
           }
       } else {
-          await supabase.from('mfg_production_orders').update({ status }).eq('id', id);
+          if (!activeOrgId) {
+              showToast('تعذر تحديد المنظمة النشطة لتحديث حالة أمر التشغيل.', 'error');
+              return;
+          }
+          const { error: statusErr } = await supabase
+              .from('mfg_production_orders')
+              .update({ status })
+              .eq('id', id)
+              .eq('organization_id', activeOrgId);
+          if (statusErr) {
+              showToast('فشل تحديث حالة أمر التشغيل: ' + statusErr.message, 'error');
+              return;
+          }
           fetchOrders();
       }
   };
 
   const handleAddCost = async () => {
-      if (!selectedOrder) return;
+      if (!selectedOrder || !activeOrgId) return;
       
       const costSchema = z.object({
           amount: z.number().min(0.01, 'المبلغ يجب أن يكون أكبر من 0'),
@@ -350,12 +393,17 @@ const WorkOrderManager = () => {
           showToast(validationResult.error.issues[0].message, 'warning');
           return;
       }
-      await supabase.from('work_order_costs').insert({
+      const { error: costErr } = await supabase.from('work_order_costs').insert({
+          organization_id: activeOrgId,
           work_order_id: selectedOrder.id,
           cost_type: newCost.type,
           amount: newCost.amount,
           description: newCost.description
       });
+      if (costErr) {
+          showToast('فشل إضافة التكلفة: ' + costErr.message, 'error');
+          return;
+      }
       setNewCost({ type: 'labor', amount: 0, description: '' });
       fetchCosts(selectedOrder.id);
   };

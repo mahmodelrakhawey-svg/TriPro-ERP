@@ -161,8 +161,8 @@ const Dashboard = () => {
 
         // فحص حالة الاشتراك
         const checkSub = async () => {
-            const { data } = await supabase.rpc('check_subscription_status', { p_org_id: orgId });
-            if (data) setSubStatus(data);
+            const { data, error } = await supabase.rpc('check_subscription_status', { p_org_id: orgId });
+            if (!error && data) setSubStatus(data);
         };
         
         // دالة فحص العملاء المتجاوزين للحد (إصلاح المعامل p_org_id)

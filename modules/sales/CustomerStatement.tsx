@@ -11,7 +11,8 @@ import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantCon
 import { SalesInvoicePrint } from './SalesInvoicePrint';
 import { SalesReturnPrint } from './SalesReturnPrint';
 import { ReceiptVoucherPrint } from '../finance/reports/ReceiptVoucherPrint';
-import { buildArabicSearchVariants } from '../../utils/formatters';
+import { buildArabicSearchVariants, getLocalDateString } from '../../utils/formatters';
+import { fetchCompleteDataset } from '../../services/balanceService';
 
 // 🚀 دالة مساعدة لتجزئة استعلامات المعرفات في Supabase وتنفيذها بتوازي محكوم لتجنب HTTP 414 وتسريع كشف الحساب
 async function fetchInChunks<T>(
@@ -210,10 +211,12 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
           const { data: existingJe } = await jeQuery.order('created_at', { ascending: false }).limit(1).maybeSingle();
 
           if (existingJe?.id) {
-            await supabase
+            let rvUpdateQ = supabase
               .from('receipt_vouchers')
               .update({ related_journal_entry_id: existingJe.id })
               .eq('id', voucherId);
+            if (userOrgId) rvUpdateQ = rvUpdateQ.eq('organization_id', userOrgId);
+            await rvUpdateQ;
 
             isHandled = true;
             successCount++;
@@ -266,7 +269,7 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
 
             const voucherAmount = Number(rvData?.amount || rec.credit || 0);
             const voucherRef = rvData?.voucher_number || rec.reference;
-            const voucherDate = rvData?.receipt_date || rec.date || new Date().toISOString().split('T')[0];
+            const voucherDate = rvData?.receipt_date || rec.date || getLocalDateString();
             const customerName = selectedCustomer?.name ? `${selectedCustomer.name} - ` : '';
             const fullDesc = `${customerName}${rvData?.notes || rec.description || `سند قبض رقم ${voucherRef}`}`;
 
@@ -296,27 +299,33 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
             });
 
             // ربط السند بمعرف القيد المنشأ فوراً
-            const { data: createdJe } = await supabase
+            let createdJeQuery = supabase
               .from('journal_entries')
               .select('id')
-              .eq('reference', voucherRef)
+              .eq('reference', voucherRef);
+            if (userOrgId) createdJeQuery = createdJeQuery.eq('organization_id', userOrgId);
+            const { data: createdJe } = await createdJeQuery
               .order('created_at', { ascending: false })
               .limit(1)
               .maybeSingle();
 
             if (createdJe?.id) {
-              await supabase
+              let rvUpd = supabase
                 .from('receipt_vouchers')
                 .update({ related_journal_entry_id: createdJe.id })
                 .eq('id', voucherId);
+              if (userOrgId) rvUpd = rvUpd.eq('organization_id', userOrgId);
+              await rvUpd;
 
-              await supabase
+              let jeUpd = supabase
                 .from('journal_entries')
-                .update({ 
-                  related_document_id: voucherId, 
-                  related_document_type: 'receipt_voucher' 
+                .update({
+                  related_document_id: voucherId,
+                  related_document_type: 'receipt_voucher'
                 })
                 .eq('id', createdJe.id);
+              if (userOrgId) jeUpd = jeUpd.eq('organization_id', userOrgId);
+              await jeUpd;
             }
 
             isHandled = true;
@@ -351,7 +360,7 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
         setTransactions([
             { id: 'd1', date: new Date(Date.now() - 86400000 * 5).toISOString().split('T')[0], type: 'invoice', reference: 'INV-DEMO-101', description: 'فاتورة مبيعات آجلة', debit: 5000, credit: 0, balance: 5000, isPosted: true }, // Example data
             { id: 'd2', date: new Date(Date.now() - 86400000 * 2).toISOString().split('T')[0], type: 'receipt', reference: 'RV-DEMO-55', description: 'دفعة نقدية من الحساب', debit: 0, credit: 2000, balance: 3000, isPosted: true }, // Example data
-            { id: 'd3', date: new Date().toISOString().split('T')[0], type: 'invoice', reference: 'INV-DEMO-102', description: 'فاتورة مبيعات جديدة', debit: 1500, credit: 0, balance: 4500, isPosted: true } // Example data
+            { id: 'd3', date: getLocalDateString(), type: 'invoice', reference: 'INV-DEMO-102', description: 'فاتورة مبيعات جديدة', debit: 1500, credit: 0, balance: 4500, isPosted: true } // Example data
         ]);
         setOpeningBalance(0);
         setClosingBalance(4500);
@@ -412,22 +421,22 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
         const custPhone = selectedCustomer?.phone?.replace(/[^0-9]/g, '');
 
         const [
-          invRes, recRes, retRes, cnRes, chqRes, ordRes, manualEntriesRes,
+          invData, recData, retData, cnData, chqData, ordData, manualEntriesData,
           modularEntryIds,
-          rawReceiptsRes,
-          rawInvoicesRes,
-          rawReturnsRes,
-          rawCreditNotesRes,
-          rawChequesRes
+          rawReceiptsData,
+          rawInvoicesData,
+          rawReturnsData,
+          rawCreditNotesData,
+          rawChequesData
         ] = await Promise.all([
-             supabase.from('invoices').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null),
-             supabase.from('receipt_vouchers').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null),
-             supabase.from('sales_returns').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null),
-             supabase.from('credit_notes').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null),
+             fetchCompleteDataset<any>((from, to) => supabase.from('invoices').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null).range(from, to)),
+             fetchCompleteDataset<any>((from, to) => supabase.from('receipt_vouchers').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null).range(from, to)),
+             fetchCompleteDataset<any>((from, to) => supabase.from('sales_returns').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null).range(from, to)),
+             fetchCompleteDataset<any>((from, to) => supabase.from('credit_notes').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null).range(from, to)),
              custName
-               ? supabase.from('cheques').select('id, related_journal_entry_id').eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null).or(`party_id.eq.${selectedCustomerId},party_name.ilike.%${custName}%`)
-               : supabase.from('cheques').select('id, related_journal_entry_id').eq('party_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null),
-             supabase.from('orders').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null),
+               ? fetchCompleteDataset<any>((from, to) => supabase.from('cheques').select('id, related_journal_entry_id').eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null).or(`party_id.eq.${selectedCustomerId},party_name.ilike.%${custName}%`).range(from, to))
+               : fetchCompleteDataset<any>((from, to) => supabase.from('cheques').select('id, related_journal_entry_id').eq('party_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null).range(from, to)),
+             fetchCompleteDataset<any>((from, to) => supabase.from('orders').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null).range(from, to)),
              custName
                ? (() => {
                    const custOrFilter = buildArabicSearchVariants(custName)
@@ -436,18 +445,30 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
                      .map((v) => `description.ilike.%${v}%`)
                      .join(',');
                    return custOrFilter
-                     ? supabase.from('journal_entries').select('id').eq('organization_id', userOrgId).eq('status', 'posted').or(custOrFilter)
-                     : Promise.resolve({ data: [] });
+                     ? fetchCompleteDataset<any>((from, to) => supabase.from('journal_entries').select('id').eq('organization_id', userOrgId).eq('status', 'posted').or(custOrFilter).range(from, to))
+                     : Promise.resolve([]);
                  })()
-               : Promise.resolve({ data: [] }),
+               : Promise.resolve([]),
              SubledgerRegistry.fetchStatementCustomerEntryIds(userOrgId, selectedCustomerId, custName, allowedModules),
-             // جلب مستندات وسندات العميل المباشرة لضمان عدم سقوط أي حركة في كشف الحساب
-             supabase.from('receipt_vouchers').select('id, voucher_number, receipt_date, amount, notes, payment_method, treasury_account_id, related_journal_entry_id, status, deleted_at').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).is('deleted_at', null),
-             supabase.from('invoices').select('id, invoice_number, invoice_date, total_amount, paid_amount, notes, related_journal_entry_id, status').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).neq('status', 'cancelled').neq('status', 'draft'),
-             supabase.from('sales_returns').select('id, return_number, return_date, total_amount, notes, related_journal_entry_id, status').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).neq('status', 'cancelled'),
-             supabase.from('credit_notes').select('id, credit_note_number, note_date, total_amount, notes, related_journal_entry_id, status').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).neq('status', 'cancelled'),
-             supabase.from('cheques').select('id, cheque_number, due_date, created_at, amount, notes, related_journal_entry_id, status').eq('party_id', selectedCustomerId).eq('organization_id', userOrgId).eq('type', 'incoming').neq('status', 'rejected')
+             // جلب مستندات وسندات العميل المباشرة لضمان عدم سقوط أي حركة في كشف الحساب (> 1000 صف)
+             fetchCompleteDataset<any>((from, to) => supabase.from('receipt_vouchers').select('id, voucher_number, receipt_date, amount, notes, payment_method, treasury_account_id, related_journal_entry_id, status, deleted_at').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).is('deleted_at', null).range(from, to)),
+             fetchCompleteDataset<any>((from, to) => supabase.from('invoices').select('id, invoice_number, invoice_date, total_amount, paid_amount, notes, related_journal_entry_id, status').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).neq('status', 'cancelled').neq('status', 'draft').range(from, to)),
+             fetchCompleteDataset<any>((from, to) => supabase.from('sales_returns').select('id, return_number, return_date, total_amount, notes, related_journal_entry_id, status').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).neq('status', 'cancelled').range(from, to)),
+             fetchCompleteDataset<any>((from, to) => supabase.from('credit_notes').select('id, credit_note_number, note_date, total_amount, notes, related_journal_entry_id, status').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).neq('status', 'cancelled').range(from, to)),
+             fetchCompleteDataset<any>((from, to) => supabase.from('cheques').select('id, cheque_number, due_date, created_at, amount, notes, related_journal_entry_id, status').eq('party_id', selectedCustomerId).eq('organization_id', userOrgId).eq('type', 'incoming').neq('status', 'rejected').range(from, to))
         ]);
+        const invRes = { data: invData };
+        const recRes = { data: recData };
+        const retRes = { data: retData };
+        const cnRes = { data: cnData };
+        const chqRes = { data: chqData };
+        const ordRes = { data: ordData };
+        const manualEntriesRes = { data: manualEntriesData };
+        const rawReceiptsRes = { data: rawReceiptsData };
+        const rawInvoicesRes = { data: rawInvoicesData };
+        const rawReturnsRes = { data: rawReturnsData };
+        const rawCreditNotesRes = { data: rawCreditNotesData };
+        const rawChequesRes = { data: rawChequesData };
 
         const customerEntryIds = new Set<string>();
         const entryToDocMap = new Map<string, { id: string; type: string }>();

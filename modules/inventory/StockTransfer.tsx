@@ -858,7 +858,7 @@ const StockTransfer = () => {
           from_warehouse_id: formData.fromWarehouseId,
           to_warehouse_id: formData.toWarehouseId,
           notes: finalNotes,
-        }).eq('id', editingTransferId);
+        }).eq('id', editingTransferId).eq('organization_id', userOrgId);
 
         if (headerUpdateError) throw headerUpdateError;
 
@@ -866,7 +866,8 @@ const StockTransfer = () => {
         const { error: itemsDeleteError } = await supabase
           .from('stock_transfer_items')
           .delete()
-          .eq('stock_transfer_id', editingTransferId);
+          .eq('stock_transfer_id', editingTransferId)
+          .eq('organization_id', userOrgId);
 
         if (itemsDeleteError) throw itemsDeleteError;
 

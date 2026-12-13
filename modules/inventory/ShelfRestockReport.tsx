@@ -33,24 +33,25 @@ interface AisleGroup {
 }
 
 export default function ShelfRestockReport() {
-  const { currentUser, currentSelectedOrgId } = useAccounting() as any;
+  const { currentUser, currentSelectedOrgId, warehouses = [] } = useAccounting() as any;
   const { showToast } = useToast();
   const [items, setItems] = useState<ShelfItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'low' | 'empty'>('all');
   const [selectedAisle, setSelectedAisle] = useState<string>('all');
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>('all');
   const orgId = currentSelectedOrgId || currentUser?.organization_id;
 
   const loadItems = async () => {
     if (!orgId) return;
     setIsLoading(true);
     try {
-      // 1. جلب المنتجات النشطة (تجاوز حد الـ 1000)
+      // 1. جلب المنتجات النشطة (تجاوز حد الـ 1000) مع warehouse_stock لدعم أرصدة المستودع المحدد
       const prodsData = await fetchCompleteDataset<Record<string, any>>(async (from, to) => 
         supabase
           .from('products')
-          .select('id, name, sku, barcode, stock, min_stock_level, shelf_location, brand, image_url, sales_price, purchase_price, item_categories(name)')
+          .select('id, name, sku, barcode, stock, warehouse_stock, min_stock_level, shelf_location, brand, image_url, sales_price, purchase_price, item_categories(name)')
           .eq('organization_id', orgId)
           .eq('is_active', true)
           .in('product_type', ['STOCK', 'MANUFACTURED'])
@@ -59,10 +60,16 @@ export default function ShelfRestockReport() {
 
       // 2 & 3. جلب مواقع وخانات الرفوف وتسكينات الأصناف بالتوازي
       const [binsRes, allocsRes] = await Promise.all([
-        supabase
-          .from('warehouse_bins')
-          .select('id, bin_code, bin_name, zone_name, aisle, rack, shelf, warehouse_id')
-          .eq('organization_id', orgId),
+        (() => {
+          let bq = supabase
+            .from('warehouse_bins')
+            .select('id, bin_code, bin_name, zone_name, aisle, rack, shelf, warehouse_id')
+            .eq('organization_id', orgId);
+          if (selectedWarehouseId !== 'all') {
+            bq = bq.eq('warehouse_id', selectedWarehouseId);
+          }
+          return bq;
+        })(),
         supabase
           .from('bin_stock_allocations')
           .select('id, product_id, bin_id, quantity, organization_id')
@@ -82,6 +89,7 @@ export default function ShelfRestockReport() {
         allocsData.forEach((alloc: Record<string, any>) => {
           const product = prodsMap.get(alloc.product_id);
           const bin = binsMap.get(alloc.bin_id);
+          if (selectedWarehouseId !== 'all' && !bin) return;
           if (product) {
             handledProductIds.add(product.id);
             const allocatedQty = Number(alloc.quantity) || 0;
@@ -111,10 +119,13 @@ export default function ShelfRestockReport() {
         });
       }
 
-      // 5. إدراج أي منتجات لها موقع رف يدوي سابق
+      // 5. إدراج أي منتجات لها موقع رف يدوي سابق (برصيد المستودع المحدد إن وُجد)
       (prodsData || []).forEach((p: Record<string, any>) => {
         if (p.shelf_location && !handledProductIds.has(p.id)) {
-          const stockQty = Number(p.stock || 0);
+          const wStock = p.warehouse_stock && typeof p.warehouse_stock === 'object' ? p.warehouse_stock : {};
+          const stockQty = selectedWarehouseId !== 'all'
+            ? Number(wStock[selectedWarehouseId] || 0)
+            : Number(p.stock || 0);
           const minStock = Number(p.min_stock_level) || 0;
           mapped.push({
             id: p.id,
@@ -138,14 +149,15 @@ export default function ShelfRestockReport() {
       });
 
       setItems(mapped);
-    } catch (e) {
-      showToast('فشل تحميل بيانات الرفوف: ' + e.message, 'error');
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      showToast('فشل تحميل بيانات الرفوف: ' + msg, 'error');
     } finally {
       setIsLoading(false);
     }
   };
 
-  useEffect(() => { loadItems(); }, [orgId]);
+  useEffect(() => { loadItems(); }, [orgId, selectedWarehouseId]);
 
   const filtered = items.filter(item => {
     const matchSearch = !searchTerm ||
@@ -268,6 +280,18 @@ export default function ShelfRestockReport() {
             className="w-full border rounded-lg pr-8 py-2 text-sm focus:ring-2 focus:ring-indigo-400 outline-none"
           />
         </div>
+        {Array.isArray(warehouses) && warehouses.length > 0 && (
+          <select
+            value={selectedWarehouseId}
+            onChange={e => setSelectedWarehouseId(e.target.value)}
+            className="border rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-indigo-400 outline-none"
+          >
+            <option value="all">جميع المستودعات / الفروع</option>
+            {warehouses.map((w: { id: string; name: string }) => (
+              <option key={w.id} value={w.id}>{w.name}</option>
+            ))}
+          </select>
+        )}
         <div className="flex gap-2">
           {(['all', 'empty', 'low'] as const).map(mode => (
             <button

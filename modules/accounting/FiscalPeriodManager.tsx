@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../supabaseClient';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
+import { fetchCompleteDataset } from '../../services/balanceService';
 import { 
   Calendar, 
   Lock, 
@@ -53,20 +54,23 @@ export const FiscalPeriodManager: React.FC<{ onBack?: () => void }> = ({ onBack 
         p_year: selectedYear
       });
 
-      // 2 & 3. جلب الفترات للعام المحدد وإحصائيات القيود بالتوازي
-      const [{ data, error }, { data: entries }] = await Promise.all([
+      // 2 & 3. جلب الفترات للعام المحدد وإحصائيات القيود بالتوازي (مع تجاوز حد الـ 1000 صف)
+      const [{ data, error }, entries] = await Promise.all([
         supabase
           .from('accounting_periods')
           .select('*')
           .eq('organization_id', orgId)
           .eq('fiscal_year', selectedYear)
           .order('period_number', { ascending: true }),
-        supabase
-          .from('journal_entries')
-          .select('id, transaction_date, journal_lines(debit)')
-          .eq('organization_id', orgId)
-          .gte('transaction_date', `${selectedYear}-01-01`)
-          .lte('transaction_date', `${selectedYear}-12-31`),
+        fetchCompleteDataset<any>(async (from, to) =>
+          supabase
+            .from('journal_entries')
+            .select('id, transaction_date, journal_lines(debit)')
+            .eq('organization_id', orgId)
+            .gte('transaction_date', `${selectedYear}-01-01`)
+            .lte('transaction_date', `${selectedYear}-12-31`)
+            .range(from, to)
+        ),
       ]);
 
       if (error) throw error;
@@ -126,10 +130,12 @@ export const FiscalPeriodManager: React.FC<{ onBack?: () => void }> = ({ onBack 
             updated_at: new Date().toISOString()
           };
 
+      if (!orgId) throw new Error('تعذر تحديد المنظمة النشطة.');
       const { error } = await supabase
         .from('accounting_periods')
         .update(updates)
-        .eq('id', period.id);
+        .eq('id', period.id)
+        .eq('organization_id', orgId);
 
       if (error) throw error;
 

@@ -38,6 +38,7 @@ import { supabase } from '../../supabaseClient';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { offlineService, db, CachedProduct } from '../../services/offlineService';
+import { getLocalDateString } from '../../utils/formatters';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { secureStorage } from '../../utils/securityMiddleware';
 import { MobileHeader } from './components/MobileHeader';
@@ -337,10 +338,14 @@ export default function MobileApp() {
       showToast('يرجى إدخال رصيد كمية صحيح', 'error');
       return;
     }
+    const effectiveOrgId = currentOrgId || (currentUser as any)?.organization_id;
 
     setAdjustingStock(true);
     try {
+      const targetWhId = selectedWarehouseId || warehousesList[0]?.id || null;
       if (selectedWarehouseId) {
+        const currentWhQty = Number((selectedProduct.warehouse_stock || {})[selectedWarehouseId] ?? 0);
+        const diff = targetCount - currentWhQty;
         const updatedWStock: Record<string, number> = { ...(selectedProduct.warehouse_stock || {}) };
         updatedWStock[selectedWarehouseId] = targetCount;
         const newTotalStock: number = Number(Object.values(updatedWStock).reduce((sum: number, val: unknown) => sum + Number(val || 0), 0));
@@ -348,33 +353,92 @@ export default function MobileApp() {
         // 1. Update IndexedDB locally
         await (db.products as any).update(selectedProduct.id, { stock: newTotalStock, warehouse_stock: updatedWStock });
 
-        // 2. Update Supabase if online
-        if (isOnline) {
+        // 2. تسجيل حركة تسوية مخزنية معتمدة ثم تحديث الرصيد مع عزل المنظمة
+        if (isOnline && effectiveOrgId) {
+          if (Math.abs(diff) > 0.0001 && targetWhId) {
+            const { data: adj, error: adjErr } = await supabase
+              .from('stock_adjustments')
+              .insert({
+                organization_id: effectiveOrgId,
+                warehouse_id: targetWhId,
+                adjustment_date: getLocalDateString(),
+                adjustment_number: `ADJ-MOB-${Date.now().toString().slice(-6)}`,
+                reason: 'تعديل رصيد فوري من تطبيق الجوال',
+                status: 'posted',
+              })
+              .select('id')
+              .single();
+            if (adjErr) throw adjErr;
+
+            if (adj?.id) {
+              const { error: adjItemErr } = await supabase.from('stock_adjustment_items').insert({
+                organization_id: effectiveOrgId,
+                stock_adjustment_id: adj.id,
+                product_id: selectedProduct.id,
+                quantity: diff,
+                type: diff >= 0 ? 'in' : 'out',
+              });
+              if (adjItemErr) throw adjItemErr;
+            }
+          }
+
           const { error } = await supabase
             .from('products')
             .update({ stock: newTotalStock, warehouse_stock: updatedWStock })
-            .eq('id', selectedProduct.id);
+            .eq('id', selectedProduct.id)
+            .eq('organization_id', effectiveOrgId);
 
           if (error) throw error;
         }
 
         setSelectedProduct((prev: Record<string, any> | null) => prev ? ({ ...prev, stock: newTotalStock, warehouse_stock: updatedWStock }) : null);
         const whName = warehousesList.find(w => w.id === selectedWarehouseId)?.name || 'المستودع المحدد';
-        showToast(`تم تحديث رصيد (${whName}) إلى: ${targetCount} بنجاح ✅`, 'success');
+        showToast(`تم تحديث رصيد (${whName}) وتسجيل التسوية المخزنية إلى: ${targetCount} بنجاح ✅`, 'success');
       } else {
+        const currentTotalQty = Number(selectedProduct.stock || 0);
+        const diff = targetCount - currentTotalQty;
         await db.products.update(selectedProduct.id, { stock: targetCount });
-        if (isOnline) {
+        if (isOnline && effectiveOrgId) {
+          if (Math.abs(diff) > 0.0001 && targetWhId) {
+            const { data: adj, error: adjErr } = await supabase
+              .from('stock_adjustments')
+              .insert({
+                organization_id: effectiveOrgId,
+                warehouse_id: targetWhId,
+                adjustment_date: getLocalDateString(),
+                adjustment_number: `ADJ-MOB-${Date.now().toString().slice(-6)}`,
+                reason: 'تعديل رصيد مخزني من تطبيق الجوال',
+                status: 'posted',
+              })
+              .select('id')
+              .single();
+            if (adjErr) throw adjErr;
+
+            if (adj?.id) {
+              const { error: adjItemErr } = await supabase.from('stock_adjustment_items').insert({
+                organization_id: effectiveOrgId,
+                stock_adjustment_id: adj.id,
+                product_id: selectedProduct.id,
+                quantity: diff,
+                type: diff >= 0 ? 'in' : 'out',
+              });
+              if (adjItemErr) throw adjItemErr;
+            }
+          }
+
           const { error } = await supabase
             .from('products')
             .update({ stock: targetCount })
-            .eq('id', selectedProduct.id);
+            .eq('id', selectedProduct.id)
+            .eq('organization_id', effectiveOrgId);
           if (error) throw error;
         }
         setSelectedProduct((prev: Record<string, any> | null) => prev ? ({ ...prev, stock: targetCount }) : null);
-        showToast(`تم تحديث رصيد المخزن إلى: ${targetCount} بنجاح ✅`, 'success');
+        showToast(`تم تحديث رصيد المخزن وتسجيل التسوية إلى: ${targetCount} بنجاح ✅`, 'success');
       }
-    } catch (err) {
-      showToast('خطأ في حفظ الرصيد: ' + err.message, 'error');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast('خطأ في حفظ الرصيد: ' + msg, 'error');
     } finally {
       setAdjustingStock(false);
     }
@@ -774,6 +838,7 @@ export default function MobileApp() {
                 const { data: entries } = await supabase
                   .from('journal_entries')
                   .select('id')
+                  .eq('organization_id', currentOrgId)
                   .eq('related_document_id', invData.id)
                   .eq('related_document_type', 'invoice');
 
@@ -785,12 +850,15 @@ export default function MobileApp() {
 
                   for (const line of lines || []) {
                     if ((line as any).accounts?.code === '1221' && Number(line.debit) > 0) {
-                      await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).eq('id', ent.id);
-                      await supabase.from('journal_lines').update({
+                      const { error: draftErr } = await supabase.from('journal_entries').update({ status: 'draft', is_posted: false }).eq('id', ent.id).eq('organization_id', currentOrgId);
+                      if (draftErr) throw draftErr;
+                      const { error: lineUpdErr } = await supabase.from('journal_lines').update({
                         account_id: treasuryId,
                         description: `تحصيل نقدي بالخزينة - فاتورة مبيعات رقم ${invoiceNumber}`
                       }).eq('id', line.id);
-                      await supabase.from('journal_entries').update({ status: 'posted', is_posted: true }).eq('id', ent.id);
+                      if (lineUpdErr) throw lineUpdErr;
+                      const { error: postLineErr } = await supabase.from('journal_entries').update({ status: 'posted', is_posted: true }).eq('id', ent.id).eq('organization_id', currentOrgId);
+                      if (postLineErr) throw postLineErr;
                     }
                   }
                 }

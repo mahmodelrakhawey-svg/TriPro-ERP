@@ -11,6 +11,7 @@ import { VoucherSchema } from '../../../utils/schemas';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ApprovalWorkflowService } from '../../../services/approvalWorkflowService';
 import { getActiveOrgIdSync, resolveActiveOrgId, ensureDocumentJournalOrgSync } from '../../../services/tenantContext';
+import { getLocalDateString } from '../../../utils/formatters';
 
 const ReceiptVoucherForm = () => {
   const navigate = useNavigate();
@@ -25,7 +26,7 @@ const ReceiptVoucherForm = () => {
     customerId: '',
     treasuryId: '',
     amount: 0,
-    date: new Date().toISOString().split('T')[0],
+    date: getLocalDateString(),
     notes: '',
     voucherNumber: '',
     paymentMethod: 'cash',
@@ -216,7 +217,7 @@ const ReceiptVoucherForm = () => {
         customerId: data.customer_id || '',
         treasuryId: data.treasury_account_id || '',
         amount: data.amount || 0,
-        date: data.receipt_date || new Date().toISOString().split('T')[0],
+        date: data.receipt_date || getLocalDateString(),
         notes: data.notes || '',
       voucherNumber: data.voucher_number || '',
       paymentMethod: data.payment_method || 'cash',
@@ -239,7 +240,7 @@ const ReceiptVoucherForm = () => {
       customerId: '',
       treasuryId: '',
       amount: 0,
-      date: new Date().toISOString().split('T')[0],
+      date: getLocalDateString(),
       notes: '',
       voucherNumber: '',
       paymentMethod: 'cash',
@@ -392,6 +393,14 @@ const ReceiptVoucherForm = () => {
               return;
           }
 
+          const explicitEditOrgId = currentSelectedOrgId || organization?.id || (currentUser as any)?.organization_id;
+          const editOrgId =
+            getActiveOrgIdSync(explicitEditOrgId) ||
+            (await resolveActiveOrgId(explicitEditOrgId));
+          if (!editOrgId) {
+              throw new Error('تعذر تحديد المنظمة النشطة لتعديل سند القبض.');
+          }
+
           // 1. تحديث بيانات السند في قاعدة البيانات وجلب بياناته المحدثة
           const { data: voucherData, error: vErr } = await supabase
               .from('receipt_vouchers')
@@ -408,23 +417,29 @@ const ReceiptVoucherForm = () => {
                   voucher_number: voucherNumber // تحديث رقم السند إذا تم إدخاله يدوياً
               })
               .eq('id', currentVoucherId)
+              .eq('organization_id', editOrgId)
               .select()
               .single();
 
           if (vErr) throw vErr;
 
-          // 🚀 استدعاء المحرك المحاسبي الموحد بدلاً من التعديل اليدوي الخطير
+          // 🚀 استدعاء المحرك المحاسبي الموحد بدلاً من التعديل اليدوي الخطير مع فحص الخطأ إلزامياً
           const customerAcc = getSystemAccount('CUSTOMERS');
-          if (customerAcc) {
-              await supabase.rpc('approve_receipt_voucher', { 
-                  p_voucher_id: currentVoucherId, 
-                  p_credit_account_id: customerAcc.id 
-              });
+          if (!customerAcc) {
+              throw new Error('لم يتم العثور على حساب العملاء في الدليل المحاسبي.');
+          }
+          const { error: editRpcError } = await supabase.rpc('approve_receipt_voucher', {
+              p_voucher_id: currentVoucherId,
+              p_credit_account_id: customerAcc.id
+          });
+          if (editRpcError) {
+              throw new Error('تعذر ترحيل/تحديث القيد المحاسبي لسند القبض: ' + editRpcError.message);
           }
 
-          showToast('تم تعديل سند القبض بنجاح ✅', 'success');
+          showToast('تم تعديل سند القبض ومزامنة قيده بنجاح ✅', 'success');
           
           // 🚀 إصلاح: التوقف هنا بعد التعديل لمنع تنفيذ كود الإدراج (Insert) بالأسفل
+          isSubmittingRef.current = false;
           setLoading(false);
           navigate('/receipt-vouchers-list');
           return;
@@ -540,6 +555,7 @@ const ReceiptVoucherForm = () => {
               const { data: createdJe } = await supabase
                 .from('journal_entries')
                 .select('id')
+                .eq('organization_id', orgId)
                 .eq('reference', voucherNumber)
                 .order('created_at', { ascending: false })
                 .limit(1)
@@ -549,7 +565,8 @@ const ReceiptVoucherForm = () => {
                 await supabase
                   .from('receipt_vouchers')
                   .update({ related_journal_entry_id: createdJe.id })
-                  .eq('id', voucherData.id);
+                  .eq('id', voucherData.id)
+                  .eq('organization_id', orgId);
               }
             } catch (linkErr) {
               logger.warn("Non-blocking voucher journal link error:", linkErr);

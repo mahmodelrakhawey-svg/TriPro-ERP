@@ -2,6 +2,8 @@ import { logger } from '../utils/logger';
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import { useToast } from '../context/ToastContext';
+import { getActiveOrgIdSync, resolveActiveOrgId } from '../services/tenantContext';
+import { getLocalDateString } from '../utils/formatters';
 
 // تعريف واجهة البيانات لعروض الأسعار
 interface Quotation {
@@ -25,10 +27,15 @@ const Quotations: React.FC = () => {
 
   const fetchQuotations = async () => {
     setLoading(true);
-    const { data, error } = await supabase
+    const orgId = getActiveOrgIdSync() || (await resolveActiveOrgId());
+    let query = supabase
       .from('quotations')
       .select('*, customers(name)')
       .order('created_at', { ascending: false });
+    if (orgId) {
+      query = query.eq('organization_id', orgId);
+    }
+    const { data, error } = await query;
 
     if (error) {
       logger.error('Error fetching quotations:', error);
@@ -43,16 +50,77 @@ const Quotations: React.FC = () => {
     if (!window.confirm('هل أنت متأكد من تحويل عرض السعر هذا إلى أمر بيع مؤكد؟')) return;
 
     try {
-      const { data: soId, error } = await supabase.rpc('convert_quotation_to_so', {
+      const { error } = await supabase.rpc('convert_quotation_to_so', {
         p_quotation_id: quotationId
       });
 
-      if (error) throw error;
+      if (error) {
+        if (error.code !== 'PGRST202') throw error;
+
+        const orgId = getActiveOrgIdSync() || (await resolveActiveOrgId());
+        if (!orgId) throw new Error('تعذر تحديد المنظمة النشطة.');
+
+        const { data: quote, error: qErr } = await supabase
+          .from('quotations')
+          .select('*, quotation_items(*)')
+          .eq('id', quotationId)
+          .eq('organization_id', orgId)
+          .single();
+        if (qErr || !quote) throw qErr || new Error('عرض السعر غير موجود.');
+
+        const orderNumber = `SO-${Date.now().toString().slice(-6)}`;
+        const { data: so, error: soErr } = await supabase
+          .from('sales_orders')
+          .insert({
+            organization_id: orgId,
+            customer_id: quote.customer_id,
+            order_number: orderNumber,
+            order_date: getLocalDateString(),
+            status: 'confirmed',
+            subtotal: Number(quote.subtotal || 0),
+            tax_amount: Number(quote.tax_amount || 0),
+            total_amount: Number(quote.total_amount || 0),
+            notes: quote.notes || `محول من عرض سعر رقم ${quote.quotation_number}`,
+          })
+          .select('id')
+          .single();
+        if (soErr || !so) throw soErr || new Error('تعذر إنشاء أمر البيع.');
+
+        const qItems = Array.isArray(quote.quotation_items)
+          ? (quote.quotation_items as Array<{
+              product_id?: string | null;
+              quantity?: number | string | null;
+              unit_price?: number | string | null;
+              uom_id?: string | null;
+            }>)
+          : [];
+        if (qItems.length > 0) {
+          const { error: itemsErr } = await supabase.from('sales_order_items').insert(
+            qItems.map((it) => ({
+              organization_id: orgId,
+              sales_order_id: so.id,
+              product_id: it.product_id,
+              quantity: Number(it.quantity || 0),
+              unit_price: Number(it.unit_price || 0),
+              uom_id: it.uom_id || null,
+            }))
+          );
+          if (itemsErr) throw itemsErr;
+        }
+
+        const { error: updErr } = await supabase
+          .from('quotations')
+          .update({ status: 'accepted' })
+          .eq('id', quotationId)
+          .eq('organization_id', orgId);
+        if (updErr) throw updErr;
+      }
 
       showToast('تم تحويل عرض السعر إلى أمر بيع بنجاح ✅', 'success');
       fetchQuotations(); // تحديث القائمة لرؤية الحالة الجديدة (accepted)
-    } catch (error) {
-      showToast('خطأ أثناء التحويل: ' + error.message, 'error');
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      showToast('خطأ أثناء التحويل: ' + msg, 'error');
     }
   };
 

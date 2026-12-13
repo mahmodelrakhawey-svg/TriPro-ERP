@@ -585,21 +585,43 @@ export const BankingProvider: React.FC<BankingProviderProps> = ({
     if (updates.currency !== undefined) sanitizedUpdates.currency = updates.currency;
     if (updates.exchange_rate !== undefined) sanitizedUpdates.exchange_rate = updates.exchange_rate;
 
-    let query = supabase.from('payment_vouchers').update(sanitizedUpdates).eq('id', id);
+    let query = supabase
+      .from('payment_vouchers')
+      .update(sanitizedUpdates)
+      .eq('id', id);
     if (effectiveOrg && effectiveOrg !== 'org-default-offline') {
       query = query.eq('organization_id', effectiveOrg);
     }
-    const { error } = await query;
+    const { data: updatedVoucher, error } = await query
+      .select('id, supplier_id, related_journal_entry_id')
+      .single();
     if (error) {
       logger.error('updateVoucher error in BankingProvider:', error);
       showToast?.('فشل تعديل السند: ' + error.message, 'error');
       return false;
     }
-    showToast?.('تم تعديل السند بنجاح ✅', 'success');
+
+    // مزامنة القيد المحاسبي المرتبط عند تعديل سند الصرف حتى لا ينفصل عن الأستاذ العام
+    const debitAccountId = updatedVoucher?.supplier_id
+      ? getSystemAccount?.('SUPPLIERS')?.id
+      : undefined;
+    if (debitAccountId && (updatedVoucher?.supplier_id || updatedVoucher?.related_journal_entry_id)) {
+      const { error: rpcError } = await supabase.rpc('approve_payment_voucher', {
+        p_voucher_id: id,
+        p_debit_account_id: debitAccountId,
+      });
+      if (rpcError) {
+        logger.error('updateVoucher approve_payment_voucher sync failed:', rpcError);
+        showToast?.('تم حفظ بيانات السند ولكن تعذر مزامنة قيده المحاسبي: ' + rpcError.message, 'error');
+        return false;
+      }
+    }
+
+    showToast?.('تم تعديل السند ومزامنة القيد المحاسبي بنجاح ✅', 'success');
     invalidateGeneralLedger(effectiveOrg);
     await fetchVouchers();
     return true;
-  }, [targetOrgId, currentUser, showToast, fetchVouchers]);
+  }, [targetOrgId, currentUser, getSystemAccount, showToast, fetchVouchers]);
 
   const addTransfer = useCallback(async (transfer: Record<string, any>): Promise<void> => {
     const explicitOrgId = normalizeOptionalId(targetOrgId) || normalizeOptionalId(currentUser?.organization_id);

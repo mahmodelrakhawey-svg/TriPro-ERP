@@ -15,6 +15,7 @@ import SupplierSearchSelect from '../../../components/SupplierSearchSelect';
 import { ApprovalWorkflowService } from '../../../services/approvalWorkflowService';
 import { invalidateBalanceCache } from '../../../services/balanceService';
 import { getActiveOrgIdSync, resolveActiveOrgId, ensureDocumentJournalOrgSync } from '../../../services/tenantContext';
+import { getLocalDateString } from '../../../utils/formatters';
 
 const PaymentVoucherForm = () => {
   const navigate = useNavigate();
@@ -30,7 +31,7 @@ const PaymentVoucherForm = () => {
     supplierId: '',
     treasuryId: '',
     amount: 0,
-    date: new Date().toISOString().split('T')[0],
+    date: getLocalDateString(),
     notes: '',
     voucherNumber: '',
     paymentMethod: 'cash',
@@ -193,7 +194,7 @@ const PaymentVoucherForm = () => {
         supplierId: data.supplier_id || '',
         treasuryId: data.treasury_account_id || '',
         amount: data.amount || 0,
-        date: data.payment_date || new Date().toISOString().split('T')[0],
+        date: data.payment_date || getLocalDateString(),
         notes: data.notes || '',
       voucherNumber: data.voucher_number || '',
       paymentMethod: data.payment_method || 'cash',
@@ -219,7 +220,7 @@ const PaymentVoucherForm = () => {
       supplierId: '',
       treasuryId: '',
       amount: 0,
-      date: new Date().toISOString().split('T')[0],
+      date: getLocalDateString(),
       notes: '',
       voucherNumber: '',
       paymentMethod: 'cash',

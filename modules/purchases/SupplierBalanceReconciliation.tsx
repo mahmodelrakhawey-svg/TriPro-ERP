@@ -13,6 +13,7 @@ import * as XLSX from 'xlsx';
 import { SubledgerRegistry } from '../../services/subledgerRegistry';
 import { fetchCompleteDataset } from '../../services/balanceService';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
+import { isValidPaymentVoucher } from '../../utils/supplierMatching';
 
 export const SupplierBalanceReconciliation: React.FC = () => {
   const { accounts, suppliers, getSystemAccount, settings, currentUser, currentSelectedOrgId, organization } = useAccounting();
@@ -196,7 +197,7 @@ export const SupplierBalanceReconciliation: React.FC = () => {
           let q = supabase
             .from('purchase_returns')
             .select('id, supplier_id, return_number, total_amount, related_journal_entry_id, status')
-            .neq('status', 'cancelled');
+            .not('status', 'in', '("draft","cancelled","rejected")');
           if (userOrgId) {
             q = q.or(`organization_id.eq.${userOrgId},organization_id.is.null`);
           }
@@ -213,8 +214,9 @@ export const SupplierBalanceReconciliation: React.FC = () => {
         fetchCompleteDataset(async (from, to) => {
           let q = supabase
             .from('payment_vouchers')
-            .select('id, supplier_id, voucher_number, amount, payment_method, related_journal_entry_id')
-            .not('supplier_id', 'is', null);
+            .select('id, supplier_id, voucher_number, amount, payment_method, status, notes, deleted_at, related_journal_entry_id')
+            .not('supplier_id', 'is', null)
+            .is('deleted_at', null);
           if (userOrgId) q = q.eq('organization_id', userOrgId);
           return q.range(from, to);
         }),
@@ -222,7 +224,9 @@ export const SupplierBalanceReconciliation: React.FC = () => {
           let q = supabase
             .from('cheques')
             .select('id, party_id, party_name, cheque_number, amount, status, related_journal_entry_id')
-            .eq('type', 'outgoing');
+            .eq('type', 'outgoing')
+            .not('status', 'in', '("rejected","cancelled")')
+            .is('deleted_at', null);
           if (userOrgId) q = q.eq('organization_id', userOrgId);
           return q.range(from, to);
         }),
@@ -252,7 +256,7 @@ export const SupplierBalanceReconciliation: React.FC = () => {
       const invRes = { data: piData };
       const retRes = { data: prData };
       const dnRes = { data: dnData };
-      const pvRes = { data: pvData };
+      const pvRes = { data: (pvData || []).filter((p: Record<string, any>) => isValidPaymentVoucher(p)) };
       const chqRes = { data: chqData };
       const subBillRes: { data: any[] | null; error?: any } = { data: subBillData, error: subBillData ? null : new Error('fetch error') };
 

@@ -696,28 +696,20 @@ const Settings = () => {
           }
           return;
       }
-      if (window.confirm("هل أنت متأكد من إعادة ضبط بيانات الديمو؟\nسيتم مسح جميع الفواتير والقيود والعودة للوضع الافتراضي.")) {
+      if (window.confirm("هل أنت متأكد من إعادة ضبط بيانات الديمو؟\nسيتم مسح بيانات المنشأة التجريبية والعودة للوضع الافتراضي.")) {
           try {
               setLoading(true);
-              // محاولة استخدام RPC أولاً
               const { error: rpcError } = await supabase.rpc('reset_demo_data');
-              
+
               if (rpcError) {
-                  if (process.env.NODE_ENV === 'development') logger.warn("RPC failed, trying manual delete...", rpcError);
-                  // الحذف اليدوي مع شرط لتجاوز "DELETE requires a WHERE clause"
-                  // نستخدم neq('id', '00000000-0000-0000-0000-000000000000') كشرط عام (أو أي شرط صحيح دائماً)
-                  await supabase.from('journal_lines').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-                  await supabase.from('journal_entries').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-                  await supabase.from('invoice_items').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-                  await supabase.from('invoices').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-                  await supabase.from('receipt_vouchers').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-                  await supabase.from('payment_vouchers').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+                  throw new Error(rpcError.message || 'تعذر تنفيذ إعادة ضبط البيانات التجريبية على الخادم (reset_demo_data غير متاح). تم إيقاف أي حذف مباشر لحماية البيانات الحية.');
               }
 
               showToast("تم إعادة ضبط بيانات الديمو بنجاح ✅", 'success');
-              window.location.href = '/'; // إعادة التوجيه للرئيسية لتحديث البيانات
-          } catch (err) {
-              showToast("فشل إعادة الضبط: " + err.message, 'error');
+              window.location.href = '/';
+          } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : String(err);
+              showToast("فشل إعادة الضبط: " + msg, 'error');
           } finally {
               setLoading(false);
           }

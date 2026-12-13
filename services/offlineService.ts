@@ -3,6 +3,7 @@ import { logger } from '../utils/logger';
 import { supabase } from '../supabaseClient';
 import { fetchCompleteDataset } from './balanceService';
 import { secureStorage } from '../utils/securityMiddleware';
+import { getLocalDateString } from '../utils/formatters';
 
 export const isValidUUID = (str: unknown): boolean => {
   if (typeof str !== 'string') return false;
@@ -546,20 +547,37 @@ export const offlineService = {
         logger.warn('Payment insert warning:', pErr);
       }
 
-      // 📦 خصم أرصدة المخزون للأصناف المباعة في المسار الاحتياطي لضمان تطابق الأرصدة
+      // 📦 خصم أرصدة المخزون (الرصيد العام + warehouse_stock للفرع) للأصناف المباعة في المسار الاحتياطي
+      const targetWhId = sanitizedPayload.warehouse_id ? String(sanitizedPayload.warehouse_id) : null;
       for (const item of orderItems) {
         try {
           const { data: prod } = await supabase
             .from('products')
-            .select('stock')
+            .select('stock, warehouse_stock')
             .eq('id', item.product_id)
+            .eq('organization_id', targetOrg)
             .maybeSingle();
 
           if (prod && typeof prod.stock === 'number') {
-            await supabase
+            const updatePayload: Record<string, unknown> = {
+              stock: prod.stock - item.quantity,
+            };
+            if (targetWhId) {
+              const currentWStock =
+                prod.warehouse_stock && typeof prod.warehouse_stock === 'object' && !Array.isArray(prod.warehouse_stock)
+                  ? { ...(prod.warehouse_stock as Record<string, number>) }
+                  : {};
+              currentWStock[targetWhId] = Number(currentWStock[targetWhId] || 0) - Number(item.quantity || 0);
+              updatePayload.warehouse_stock = currentWStock;
+            }
+            const { error: stkUpdErr } = await supabase
               .from('products')
-              .update({ stock: prod.stock - item.quantity })
-              .eq('id', item.product_id);
+              .update(updatePayload)
+              .eq('id', item.product_id)
+              .eq('organization_id', targetOrg);
+            if (stkUpdErr) {
+              logger.warn('[offlineService] Stock update failed:', stkUpdErr);
+            }
           }
         } catch (stkErr) {
           logger.warn('[offlineService] Warning updating fallback stock:', stkErr);
@@ -619,7 +637,7 @@ export const offlineService = {
           const { data: je, error: jeErr } = await supabase
             .from('journal_entries')
             .insert({
-              transaction_date: new Date().toISOString().split('T')[0],
+              transaction_date: getLocalDateString(),
               description: `مبيعات كاشير أوفلاين مزامنة - طلب رقم ${ord.order_number}`,
               status: 'posted',
               is_posted: true,
@@ -633,6 +651,7 @@ export const offlineService = {
           if (!jeErr && je?.id) {
             const lines: Array<Record<string, any>> = [
               {
+                organization_id: targetOrg,
                 journal_entry_id: je.id,
                 account_id: cashAccId,
                 debit: totalPaid,
@@ -644,6 +663,7 @@ export const offlineService = {
             const netRevenue = totalPaid - taxAmount;
             if (taxAmount > 0 && vatAccId) {
               lines.push({
+                organization_id: targetOrg,
                 journal_entry_id: je.id,
                 account_id: salesRevenueAccId,
                 debit: 0,
@@ -651,6 +671,7 @@ export const offlineService = {
                 description: `إيراد مبيعات - طلب ${ord.order_number}`
               });
               lines.push({
+                organization_id: targetOrg,
                 journal_entry_id: je.id,
                 account_id: vatAccId,
                 debit: 0,
@@ -659,6 +680,7 @@ export const offlineService = {
               });
             } else {
               lines.push({
+                organization_id: targetOrg,
                 journal_entry_id: je.id,
                 account_id: salesRevenueAccId,
                 debit: 0,
@@ -696,6 +718,7 @@ export const offlineService = {
               if (cogsAccId && invAccId) {
                 const roundedCogs = Number(totalFallbackCogs.toFixed(2));
                 lines.push({
+                  organization_id: targetOrg,
                   journal_entry_id: je.id,
                   account_id: cogsAccId,
                   debit: roundedCogs,
@@ -703,6 +726,7 @@ export const offlineService = {
                   description: `تكلفة البضاعة المباعة - طلب ${ord.order_number}`
                 });
                 lines.push({
+                  organization_id: targetOrg,
                   journal_entry_id: je.id,
                   account_id: invAccId,
                   debit: 0,
@@ -712,7 +736,10 @@ export const offlineService = {
               }
             }
 
-            await supabase.from('journal_lines').insert(lines);
+            const { error: jLinesErr } = await supabase.from('journal_lines').insert(lines);
+            if (jLinesErr) {
+              logger.warn('[offlineService] journal_lines insert warning:', jLinesErr);
+            }
           }
         }
       } catch (jeEx) {

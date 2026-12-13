@@ -177,6 +177,9 @@ const FiscalYearClosing: React.FC = () => {
     try {
       const explicitOrgId = currentSelectedOrgId || (organization as any)?.id;
       const userOrgId = getActiveOrgIdSync(explicitOrgId) || await resolveActiveOrgId(explicitOrgId);
+      if (!userOrgId) {
+        throw new Error('تعذر تحديد المنظمة النشطة لترحيل قيد الإهلاك.');
+      }
 
       // العثور على حساب مصروف الإهلاك (533) ومجمع الإهلاك (1119)
       const depExpAccount = accounts.find(a => String(a.code).startsWith('533') || a.name.includes('مصروف إهلاك'));
@@ -186,7 +189,7 @@ const FiscalYearClosing: React.FC = () => {
         throw new Error('يرجى التأكد من وجود حساب مصروف الإهلاك (533) وحساب مجمع الإهلاك (1119) في شجرة الحسابات.');
       }
 
-      // إنشاء القيد في journal_entries
+      // إنشاء القيد كمسودة أولاً ثم إدراج السطور ثم الترحيل لضمان عدم ترك قيد مرحّل بدون سطور
       const { data: entry, error: entryErr } = await supabase
         .from('journal_entries')
         .insert({
@@ -194,16 +197,19 @@ const FiscalYearClosing: React.FC = () => {
           reference: `DEP-${year}`,
           transaction_date: closingDate,
           description: `إثبات قسط الإهلاك السنوي للأصول الثابتة عن السنة المالية ${year}`,
-          status: 'posted'
+          status: 'draft',
+          is_posted: false,
+          related_document_type: 'annual_depreciation'
         })
         .select()
         .single();
 
       if (entryErr) throw entryErr;
 
-      // إنشاء أسطر القيد
+      // إنشاء أسطر القيد مع organization_id
       const lines = [
         {
+          organization_id: userOrgId,
           journal_entry_id: entry.id,
           account_id: depExpAccount.id,
           debit: totalAnnualDepreciation,
@@ -211,6 +217,7 @@ const FiscalYearClosing: React.FC = () => {
           description: `مصروف إهلاك الأصول السنوي عن عام ${year}`
         },
         {
+          organization_id: userOrgId,
           journal_entry_id: entry.id,
           account_id: accDepAccount.id,
           debit: 0,
@@ -220,7 +227,21 @@ const FiscalYearClosing: React.FC = () => {
       ];
 
       const { error: linesErr } = await supabase.from('journal_lines').insert(lines);
-      if (linesErr) throw linesErr;
+      if (linesErr) {
+        await supabase.from('journal_entries').delete().eq('id', entry.id).eq('organization_id', userOrgId);
+        throw linesErr;
+      }
+
+      const { error: postErr } = await supabase
+        .from('journal_entries')
+        .update({ status: 'posted', is_posted: true })
+        .eq('id', entry.id)
+        .eq('organization_id', userOrgId);
+      if (postErr) {
+        await supabase.from('journal_lines').delete().eq('journal_entry_id', entry.id).eq('organization_id', userOrgId);
+        await supabase.from('journal_entries').delete().eq('id', entry.id).eq('organization_id', userOrgId);
+        throw postErr;
+      }
 
       showToast(`تم إنشاء وترحيل قيد الإهلاك السنوي بنجاح برقم مرجعي DEP-${year} ✅`, 'success');
       setDepAlreadyPosted(true);
