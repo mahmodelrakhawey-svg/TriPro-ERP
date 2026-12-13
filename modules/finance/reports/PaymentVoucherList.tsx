@@ -72,7 +72,27 @@ const PaymentVoucherList = () => {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [voucherTypeFilter, setVoucherTypeFilter] = useState<'all' | 'supplier' | 'expense'>('all');
   const [selectedSupplierFilter, setSelectedSupplierFilter] = useState('');
+  const [selectedTreasuryFilter, setSelectedTreasuryFilter] = useState('');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState('all');
+
+  const treasuryAccounts = useMemo(() => {
+    return (accounts || []).filter(a =>
+      !(a.isGroup || a.is_group) &&
+      a.code !== '123' && a.code !== '12' && a.code !== '1' && (
+        a.name?.includes('صندوق') ||
+        a.name?.includes('خزينة') ||
+        a.name?.includes('بنك') ||
+        a.name?.includes('نقد') ||
+        a.name?.includes('محفظ') ||
+        a.name?.includes('انستا') ||
+        a.name?.includes('إنستا') ||
+        a.name?.includes('Cash') ||
+        a.name?.includes('Bank') ||
+        a.code?.startsWith('123') ||
+        a.code?.startsWith('101')
+      )
+    );
+  }, [accounts]);
   const [showWithAttachmentsOnly, setShowWithAttachmentsOnly] = useState(false);
 
   // Date Range Filter
@@ -153,7 +173,7 @@ const PaymentVoucherList = () => {
   // Reset page when any filter changes
   useEffect(() => {
     setPage(1);
-  }, [voucherTypeFilter, selectedSupplierFilter, paymentMethodFilter, showWithAttachmentsOnly, startDate, endDate]);
+  }, [voucherTypeFilter, selectedSupplierFilter, selectedTreasuryFilter, paymentMethodFilter, showWithAttachmentsOnly, startDate, endDate]);
 
   // Date Presets Handler
   const handleDatePresetChange = (preset: 'all' | 'today' | 'week' | 'month' | 'year' | 'custom') => {
@@ -192,6 +212,7 @@ const PaymentVoucherList = () => {
     setDebouncedSearch('');
     setVoucherTypeFilter('all');
     setSelectedSupplierFilter('');
+    setSelectedTreasuryFilter('');
     setPaymentMethodFilter('all');
     setShowWithAttachmentsOnly(false);
     setDatePreset('all');
@@ -203,6 +224,7 @@ const PaymentVoucherList = () => {
     searchTerm || 
     voucherTypeFilter !== 'all' || 
     selectedSupplierFilter || 
+    selectedTreasuryFilter ||
     paymentMethodFilter !== 'all' || 
     showWithAttachmentsOnly || 
     startDate || 
@@ -223,6 +245,9 @@ const PaymentVoucherList = () => {
     if (selectedSupplierFilter) {
       query = query.eq('supplier_id', selectedSupplierFilter);
     }
+    if (selectedTreasuryFilter) {
+      query = query.eq('treasury_account_id', selectedTreasuryFilter);
+    }
     if (paymentMethodFilter && paymentMethodFilter !== 'all') {
       query = query.eq('payment_method', paymentMethodFilter);
     }
@@ -236,7 +261,7 @@ const PaymentVoucherList = () => {
       query = query.gte('payment_date', `${selectedFiscalYear}-01-01`).lte('payment_date', `${selectedFiscalYear}-12-31`);
     }
     return query;
-  }, [debouncedSearch, voucherTypeFilter, selectedSupplierFilter, paymentMethodFilter, startDate, endDate, selectedFiscalYear]);
+  }, [debouncedSearch, voucherTypeFilter, selectedSupplierFilter, selectedTreasuryFilter, paymentMethodFilter, startDate, endDate, selectedFiscalYear]);
 
   const selectQuery = showWithAttachmentsOnly 
     ? '*, suppliers(name), payment_voucher_attachments!inner(*)' 
@@ -270,6 +295,10 @@ const PaymentVoucherList = () => {
 
     if (selectedSupplierFilter) {
       list = list.filter(v => (v.party_id === selectedSupplierFilter || v.supplier_id === selectedSupplierFilter));
+    }
+
+    if (selectedTreasuryFilter) {
+      list = list.filter(v => v.treasury_account_id === selectedTreasuryFilter);
     }
 
     if (paymentMethodFilter !== 'all') {
@@ -310,7 +339,7 @@ const PaymentVoucherList = () => {
       suppliers: (v.subType === 'supplier' || v.party_id) ? { name: v.party_name || 'مورد' } : undefined,
       payment_voucher_attachments: []
     } as PaymentVoucher));
-  }, [contextVouchers, voucherTypeFilter, selectedSupplierFilter, paymentMethodFilter, startDate, endDate, selectedFiscalYear, debouncedSearch]);
+  }, [contextVouchers, voucherTypeFilter, selectedSupplierFilter, selectedTreasuryFilter, paymentMethodFilter, startDate, endDate, selectedFiscalYear, debouncedSearch]);
 
   const isDemo = currentUser?.role === 'demo';
   const vouchers = isDemo ? vouchersFromContext : serverVouchers;
@@ -342,6 +371,9 @@ const PaymentVoucherList = () => {
       }
       if (selectedSupplierFilter) {
         list = list.filter(v => (v.party_id === selectedSupplierFilter || v.supplier_id === selectedSupplierFilter));
+      }
+      if (selectedTreasuryFilter) {
+        list = list.filter(v => v.treasury_account_id === selectedTreasuryFilter);
       }
       if (paymentMethodFilter !== 'all') {
         list = list.filter(v => v.payment_method === paymentMethodFilter);
@@ -410,6 +442,9 @@ const PaymentVoucherList = () => {
         if (selectedSupplierFilter) {
           q = q.eq('supplier_id', selectedSupplierFilter);
         }
+        if (selectedTreasuryFilter) {
+          q = q.eq('treasury_account_id', selectedTreasuryFilter);
+        }
         if (paymentMethodFilter !== 'all') {
           q = q.eq('payment_method', paymentMethodFilter);
         }
@@ -457,7 +492,7 @@ const PaymentVoucherList = () => {
     return () => {
       isCancelled = true;
     };
-  }, [isDemo, contextVouchers, selectedFiscalYear, startDate, endDate, debouncedSearch, selectedSupplierFilter, paymentMethodFilter, organization?.id, statsRefreshKey]);
+  }, [isDemo, contextVouchers, selectedFiscalYear, startDate, endDate, debouncedSearch, selectedSupplierFilter, selectedTreasuryFilter, paymentMethodFilter, organization?.id, statsRefreshKey]);
 
   const refreshAll = () => {
     refreshPagination();
@@ -523,6 +558,9 @@ const PaymentVoucherList = () => {
       }
       if (selectedSupplierFilter) {
         q = q.eq('supplier_id', selectedSupplierFilter);
+      }
+      if (selectedTreasuryFilter) {
+        q = q.eq('treasury_account_id', selectedTreasuryFilter);
       }
       if (paymentMethodFilter && paymentMethodFilter !== 'all') {
         q = q.eq('payment_method', paymentMethodFilter);
@@ -1102,7 +1140,7 @@ const PaymentVoucherList = () => {
           </div>
 
           {/* Row 2: Search, Filters & Custom Dates */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3.5 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3.5 items-end">
             
             {/* Quick Search */}
             <div className="lg:col-span-2">
@@ -1139,6 +1177,22 @@ const PaymentVoucherList = () => {
                   <option value="">-- كل الموردين --</option>
                   {suppliers?.map(s => (
                       <option key={s.id} value={s.id}>{s.name} {s.code ? `(#${s.code})` : ''}</option>
+                  ))}
+              </select>
+            </div>
+
+            {/* Treasury / Cash Account Filter */}
+            <div>
+              <label htmlFor="payment-voucher-treasury-filter" className="text-xs font-black text-slate-400 block mb-1.5">تصفية حسب الخزينة</label>
+              <select
+                  id="payment-voucher-treasury-filter"
+                  value={selectedTreasuryFilter}
+                  onChange={e => setSelectedTreasuryFilter(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 outline-none focus:border-indigo-500 bg-slate-50/70 font-bold text-slate-700 text-xs transition-all"
+              >
+                  <option value="">-- كل الخزائن والبنوك --</option>
+                  {treasuryAccounts.map(acc => (
+                      <option key={acc.id} value={acc.id}>{acc.name} {acc.code ? `(${acc.code})` : ''}</option>
                   ))}
               </select>
             </div>
