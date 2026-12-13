@@ -10,6 +10,7 @@ import { useAccounting } from '../context/AccountingContext';
 import { useToast } from '../context/ToastContext';
 import { supabase } from '../supabaseClient';
 import { fetchSingleSupplierBalance } from '../services/balanceService';
+import { getActiveOrgIdSync, resolveActiveOrgId } from '../services/tenantContext';
 import { secureStorage } from '../utils/securityMiddleware';
 
 export interface SupplierOption {
@@ -223,18 +224,19 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
   }, [suppliersList, value]);
 
   // جلب رصيد المورد المختار تلقائياً بدقة تشمل قيود اليومية
-  const loadSupplierBalance = useCallback(async (supplierId: string, supplierName?: string) => {
+  const loadSupplierBalance = useCallback(async (supplierId: string, supplierName?: string, forceRefresh = false) => {
     if (!supplierId) {
       setCurrentBalance(null);
       return;
     }
-    const orgId = currentSelectedOrgId || (currentUser as any)?.organization_id;
+    const explicitOrgId = currentSelectedOrgId || (currentUser as any)?.organization_id;
+    const orgId = getActiveOrgIdSync(explicitOrgId) || await resolveActiveOrgId(explicitOrgId);
     if (!orgId) return;
 
     setIsRefreshingBalance(true);
     try {
-      // استدعاء دالة الرصيد المباشرة الفائقة الدقة مع اسم المورد
-      const bal = await fetchSingleSupplierBalance(supplierId, orgId, supplierName);
+      // استدعاء دالة الرصيد المباشرة الفائقة الدقة المطابقة لكشف الحساب
+      const bal = await fetchSingleSupplierBalance(supplierId, orgId, supplierName, forceRefresh);
       setCurrentBalance(bal);
     } catch (err) {
       logger.warn('Could not fetch supplier balance:', err);
@@ -250,6 +252,15 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
       setCurrentBalance(null);
     }
   }, [selectedSupplier, loadSupplierBalance]);
+
+  useEffect(() => {
+    if (!selectedSupplier || overrideBalance !== undefined) return;
+    const handleInvalidated = () => {
+      loadSupplierBalance(selectedSupplier.id, selectedSupplier.name, true);
+    };
+    window.addEventListener('tripro:balance-invalidated', handleInvalidated);
+    return () => window.removeEventListener('tripro:balance-invalidated', handleInvalidated);
+  }, [selectedSupplier, overrideBalance, loadSupplierBalance]);
 
   // 🚀 الفهرسة المسبقة الفائقة السرعة في الذاكرة
   const indexedSuppliers = useMemo(() => {
@@ -561,7 +572,7 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
 
                         <button
                           type="button"
-                          onClick={() => loadSupplierBalance(selectedSupplier.id, selectedSupplier.name)}
+                          onClick={() => loadSupplierBalance(selectedSupplier.id, selectedSupplier.name, true)}
                           disabled={isRefreshingBalance}
                           className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition-all disabled:opacity-50"
                           title="تحديث الرصيد فورياً"

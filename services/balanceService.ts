@@ -1,5 +1,14 @@
 import { supabase } from '../supabaseClient';
 import { logger } from '../utils/logger';
+import { buildArabicSearchVariants } from '../utils/formatters';
+import {
+  cleanDocumentReference,
+  isOpeningBalanceEntry,
+  isSupplierControlAccount,
+  isValidPaymentVoucher,
+  matchesJournalEntryToSupplier,
+  normalizeDateOnly,
+} from '../utils/supplierMatching';
 
 export interface PaginatedBalanceResult<T> {
   data: T[];
@@ -72,6 +81,9 @@ export function invalidateBalanceCache(orgId?: string) {
     supplierBalancesCache.clear();
     customerBalancesCache.clear();
     singleSupplierCache.clear();
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('tripro:balance-invalidated', { detail: { orgId } }));
   }
 }
 
@@ -244,12 +256,12 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
       return q.range(from, to);
     }),
     fetchCompleteDataset(async (from, to) => {
-      let q = supabase.from('payment_vouchers').select('supplier_id, amount, notes, voucher_number, status, deleted_at').not('supplier_id', 'is', null).is('deleted_at', null);
+      let q = supabase.from('payment_vouchers').select('supplier_id, amount, notes, voucher_number, status, payment_method, deleted_at').not('supplier_id', 'is', null).is('deleted_at', null);
       if (orgId) q = q.or(`organization_id.eq.${orgId},organization_id.is.null`);
       return q.range(from, to);
     }),
     fetchCompleteDataset(async (from, to) => {
-      let q = supabase.from('purchase_returns').select('supplier_id, total_amount, return_number, status').neq('status', 'cancelled');
+      let q = supabase.from('purchase_returns').select('supplier_id, total_amount, return_number, status').not('status', 'in', '("draft","cancelled","rejected")');
       if (orgId) q = q.or(`organization_id.eq.${orgId},organization_id.is.null`);
       return q.range(from, to);
     }),
@@ -259,20 +271,20 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
       return q.range(from, to);
     }),
     fetchCompleteDataset(async (from, to) => {
-      let q = supabase.from('cheques').select('party_id, amount, cheque_number').eq('type', 'outgoing').neq('status', 'rejected');
+      let q = supabase.from('cheques').select('party_id, amount, cheque_number').eq('type', 'outgoing').not('status', 'in', '("rejected","cancelled")').is('deleted_at', null);
       if (orgId) q = q.or(`organization_id.eq.${orgId},organization_id.is.null`);
       return q.range(from, to);
     }),
     fetchCompleteDataset(async (from, to) => supabase.from('vendor_rebate_settlements').select('vendor_id, total_claim_amount').match(filter).in('status', ['APPROVED', 'SETTLED']).range(from, to)),
     fetchCompleteDataset(async (from, to) => supabase.from('subcontractors').select('id, name, supplier_id').match(filter).range(from, to)),
     fetchCompleteDataset(async (from, to) => supabase.from('subcontractor_contracts').select('id, subcontractor_id').match(filter).range(from, to)),
-    fetchCompleteDataset(async (from, to) => supabase.from('subcontractor_billings').select('contract_id, net_amount').match(filter).neq('status', 'draft').range(from, to)),
+    fetchCompleteDataset(async (from, to) => supabase.from('subcontractor_billings').select('contract_id, net_amount').match(filter).not('status', 'in', '("draft","cancelled")').range(from, to)),
     // قيود اليومية اليدوية المؤثرة على حسابات الموردين
     fetchCompleteDataset(async (from, to) => {
       let q = supabase.from('journal_lines')
         .select('debit, credit, account_id, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type), accounts!inner(code, name)')
         .eq('journal_entries.status', 'posted')
-        .or('code.ilike.201%,code.ilike.221%,code.ilike.2101%,name.ilike.%الموردين%,name.ilike.%موردين%', { foreignTable: 'accounts' });
+        .or('code.ilike.201%,code.ilike.221%,code.ilike.2101%,code.ilike.2201%,code.eq.211,name.ilike.%الموردين%,name.ilike.%موردين%', { foreignTable: 'accounts' });
       if (orgId) {
         q = q.or(`organization_id.eq.${orgId},organization_id.is.null`, { foreignTable: 'journal_entries' });
       }
@@ -284,7 +296,7 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
         .select('debit, credit, account_id, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type), accounts!inner(code, name)')
         .eq('journal_entries.status', 'posted')
         .eq('journal_entries.related_document_type', 'opening_balance')
-        .or('code.ilike.201%,code.ilike.221%,code.ilike.2101%,name.ilike.%الموردين%,name.ilike.%موردين%', { foreignTable: 'accounts' });
+        .or('code.ilike.201%,code.ilike.221%,code.ilike.2101%,code.ilike.2201%,code.eq.211,name.ilike.%الموردين%,name.ilike.%موردين%', { foreignTable: 'accounts' });
       if (orgId) {
         q = q.or(`organization_id.eq.${orgId},organization_id.is.null`, { foreignTable: 'journal_entries' });
       }
@@ -294,14 +306,7 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
 
   if (!suppliers) return balances;
 
-  const validPayments = (payments || []).filter((p: Record<string, any>) => {
-    if (p.deleted_at) return false;
-    const st = (p.status || '').toLowerCase();
-    if (st === 'rejected' || st === 'cancelled' || st === 'draft' || st === 'pending_approval') return false;
-    const notes = (p.notes || '').trim();
-    if (notes.startsWith('[مرفوض') || notes.startsWith('[معلق للاعتماد')) return false;
-    return true;
-  });
+  const validPayments = (payments || []).filter((p: Record<string, any>) => isValidPaymentVoucher(p));
 
   const subContractMap = new Map<string, string>();
   contracts?.forEach(c => subContractMap.set(c.id, c.subcontractor_id));
@@ -314,13 +319,9 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
     }
   });
 
-  const cleanRef = (r: string) => (r || '').toString().trim().toUpperCase()
-    .replace(/^(CHQ-|PV-|PINV-|PUR-|PRET-|PR-|DN-|JV-|SUB-BILL-|SUB-|OP-SUPP-|OP-)/i, '');
-
   suppliers.forEach(supplier => {
     const rawOpening = Number(supplier.opening_balance || 0);
     const sName = (supplier.name || '').trim().toLowerCase();
-    const cleanSupplierName = sName.replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىي]/g, 'ي');
 
     // 1. الفواتير
     const suppInvoices = invoices?.filter(i => i.supplier_id === supplier.id) || [];
@@ -340,7 +341,8 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
     });
 
     // 3. السدادات والمردودات والخصومات (المعتمدة والنشطة فقط)
-    const totalRebates = rebates?.filter(reb => reb.vendor_id === supplier.id).reduce((sum, reb) => sum + Number(reb.total_claim_amount || 0), 0) || 0;
+    const suppRebates = rebates?.filter(reb => reb.vendor_id === supplier.id) || [];
+    const totalRebates = suppRebates.reduce((sum, reb) => sum + Number(reb.total_claim_amount || 0), 0);
     const totalPaid = (validPayments?.filter(p => p.supplier_id === supplier.id).reduce((sum, p) => sum + Number(p.amount || 0), 0) || 0) +
                       (returns?.filter(r => r.supplier_id === supplier.id).reduce((sum, r) => sum + Number(r.total_amount || 0), 0) || 0) +
                       (debitNotes?.filter(d => d.supplier_id === supplier.id).reduce((sum, d) => sum + Number(d.total_amount || 0), 0) || 0) +
@@ -349,53 +351,39 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
 
     // 4. تجميع مراجع المستندات لمنع تكرار أي قيد متولد عن مستند
     const docRefs = new Set<string>();
-    suppInvoices.forEach(i => i.invoice_number && docRefs.add(cleanRef(i.invoice_number)));
-    returns?.filter(r => r.supplier_id === supplier.id).forEach(r => r.return_number && docRefs.add(cleanRef(r.return_number)));
-    payments?.filter(p => p.supplier_id === supplier.id).forEach(p => p.voucher_number && docRefs.add(cleanRef(p.voucher_number)));
-    debitNotes?.filter(d => d.supplier_id === supplier.id).forEach(d => d.debit_note_number && docRefs.add(cleanRef(d.debit_note_number)));
-    cheques?.filter(c => c.party_id === supplier.id).forEach(c => c.cheque_number && docRefs.add(cleanRef(c.cheque_number)));
+    const addDocRef = (val: unknown) => {
+      const cleaned = cleanDocumentReference(val);
+      if (cleaned) docRefs.add(cleaned);
+    };
+    suppInvoices.forEach(i => addDocRef(i.invoice_number));
+    returns?.filter(r => r.supplier_id === supplier.id).forEach(r => addDocRef(r.return_number));
+    payments?.filter(p => p.supplier_id === supplier.id).forEach(p => addDocRef(p.voucher_number));
+    debitNotes?.filter(d => d.supplier_id === supplier.id).forEach(d => addDocRef(d.debit_note_number));
+    cheques?.filter(c => c.party_id === supplier.id).forEach(c => addDocRef(c.cheque_number));
 
     // 5. قيود الرصيد الافتتاحي في اليومية
     let hasOpeningInEntries = false;
     let openingEntriesNet = 0;
     openingJournalLines?.forEach((line: JournalLineRecord) => {
       const je = Array.isArray(line.journal_entries) ? line.journal_entries[0] : line.journal_entries;
-      if (je?.related_document_id === supplier.id) {
+      const acc = Array.isArray(line.accounts) ? line.accounts[0] : line.accounts;
+      if (!je || !isSupplierControlAccount(acc)) return;
+      if (je.related_document_id === supplier.id) {
         hasOpeningInEntries = true;
         openingEntriesNet += (Number(line.credit || 0) - Number(line.debit || 0));
       }
     });
 
-    // 6. قيود اليومية اليدوية والتسويات الخاصة بالمورد
+    // 6. قيود اليومية اليدوية والتسويات الخاصة بالمورد (مع استبعاد أي مستند فرعي أو تداخل أسماء)
     let manualEntriesNet = 0;
     manualJournalLines?.forEach((line: JournalLineRecord) => {
       const je = Array.isArray(line.journal_entries) ? line.journal_entries[0] : line.journal_entries;
-      if (!je) return;
+      const acc = Array.isArray(line.accounts) ? line.accounts[0] : line.accounts;
+      if (!je || !isSupplierControlAccount(acc)) return;
 
-      const jeDesc = (je.description || '').trim();
-      const cleanDesc = jeDesc.replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىي]/g, 'ي');
-      const jeRef = (je.reference || '').trim();
-      const cleanJeRef = cleanRef(jeRef);
+      if (!matchesJournalEntryToSupplier(je, supplier, docRefs, suppliers)) return;
 
-      const isRelated = je.related_document_id === supplier.id;
-      const isNameMatched = cleanSupplierName && (
-        cleanDesc.includes(cleanSupplierName) || 
-        cleanJeRef.includes(cleanSupplierName) ||
-        jeRef.includes(supplier.id)
-      );
-
-      if (!isRelated && !isNameMatched) return;
-
-      // هل القيد مكرر لمستند مسجل بالفعل؟
-      const isDuplicate = cleanJeRef && docRefs.has(cleanJeRef);
-      if (isDuplicate) return;
-
-      // هل هو قيد رصيد افتتاحي؟
-      const isOpening = jeRef.startsWith('OP-') || jeRef.startsWith('OB-') ||
-        je.related_document_type === 'opening_balance' ||
-        jeDesc.includes('رصيد افتتاحي');
-
-      if (isOpening) {
+      if (isOpeningBalanceEntry(je)) {
         if (!hasOpeningInEntries) {
           hasOpeningInEntries = true;
           openingEntriesNet += (Number(line.credit || 0) - Number(line.debit || 0));
@@ -416,220 +404,466 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
   return balances;
 }
 
+export interface SupplierLedgerTransaction {
+  id: string;
+  docId?: string;
+  date: string;
+  type: 'invoice' | 'payment' | 'return' | 'debit_note' | 'manual';
+  reference: string;
+  description: string;
+  debit: number;
+  credit: number;
+  paid_amount?: number;
+  balance: number;
+}
+
+export interface SupplierStatementLedgerResult {
+  supplier: {
+    id: string;
+    name: string;
+    phone?: string | null;
+    opening_balance?: number | null;
+    created_at?: string | null;
+  } | null;
+  openingBalance: number;
+  closingBalance: number;
+  transactions: SupplierLedgerTransaction[]; // newest-first to match SupplierStatement default
+}
+
+/**
+ * المحرك الموحد الوحيد لكشف حساب ورصيد المورد الفردي
+ * يضمن تطابقاً بنسبة 100% بين: كشف الحساب، سند الصرف، فاتورة الشراء، وتقارير الموردين.
+ */
+export async function fetchSupplierStatementLedger(
+  supplierId: string,
+  orgId: string,
+  options?: {
+    supplierName?: string;
+    startDate?: string;
+    endDate?: string;
+    allSuppliers?: Array<{ id: string; name?: string | null }>;
+  }
+): Promise<SupplierStatementLedgerResult> {
+  if (!supplierId || !orgId) {
+    return { supplier: null, openingBalance: 0, closingBalance: 0, transactions: [] };
+  }
+
+  const startDate = normalizeDateOnly(options?.startDate);
+  const endDate = normalizeDateOnly(options?.endDate);
+  const orgOrNullFilter = `organization_id.eq.${orgId},organization_id.is.null`;
+
+  // 1. جلب بيانات المورد الأساسية وقائمة الموردين (لمنع تداخل الأسماء المتشابهة)
+  const [supplierRecRes, allSuppliersList] = await Promise.all([
+    supabase
+      .from('suppliers')
+      .select('id, name, phone, opening_balance, created_at')
+      .eq('id', supplierId)
+      .maybeSingle(),
+    options?.allSuppliers && options.allSuppliers.length > 0
+      ? Promise.resolve(options.allSuppliers)
+      : fetchCompleteDataset<{ id: string; name?: string | null }>(async (from, to) =>
+          supabase
+            .from('suppliers')
+            .select('id, name')
+            .or(orgOrNullFilter)
+            .is('deleted_at', null)
+            .range(from, to)
+        ),
+  ]);
+
+  const supplierRecord = supplierRecRes.data as {
+    id: string;
+    name: string;
+    phone?: string | null;
+    opening_balance?: number | null;
+    created_at?: string | null;
+  } | null;
+
+  const effectiveSupplierName = (supplierRecord?.name || options?.supplierName || '').trim();
+  const rawOpening = Number(supplierRecord?.opening_balance || 0);
+
+  // 2. جلب مستندات المورد المعتمدة بالتوازي
+  const [
+    invoices,
+    returns,
+    rawPayments,
+    debitNotes,
+    cheques,
+    rebates,
+    matchedSubsRes,
+  ] = await Promise.all([
+    fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+      supabase
+        .from('purchase_invoices')
+        .select('id, invoice_number, invoice_date, total_amount, notes, paid_amount, status')
+        .eq('supplier_id', supplierId)
+        .in('status', ['posted', 'paid'])
+        .or(orgOrNullFilter)
+        .range(from, to)
+    ),
+    fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+      supabase
+        .from('purchase_returns')
+        .select('id, return_number, return_date, total_amount, notes, status')
+        .eq('supplier_id', supplierId)
+        .not('status', 'in', '("draft","cancelled","rejected")')
+        .or(orgOrNullFilter)
+        .range(from, to)
+    ),
+    fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+      supabase
+        .from('payment_vouchers')
+        .select('id, voucher_number, payment_date, amount, notes, status, payment_method, deleted_at')
+        .eq('supplier_id', supplierId)
+        .is('deleted_at', null)
+        .or(orgOrNullFilter)
+        .range(from, to)
+    ),
+    fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+      supabase
+        .from('debit_notes')
+        .select('id, debit_note_number, note_date, total_amount, notes')
+        .eq('supplier_id', supplierId)
+        .eq('status', 'posted')
+        .or(orgOrNullFilter)
+        .range(from, to)
+    ),
+    fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+      supabase
+        .from('cheques')
+        .select('id, cheque_number, due_date, amount, notes, created_at')
+        .eq('party_id', supplierId)
+        .eq('type', 'outgoing')
+        .not('status', 'in', '("rejected","cancelled")')
+        .is('deleted_at', null)
+        .or(orgOrNullFilter)
+        .range(from, to)
+    ),
+    fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+      supabase
+        .from('vendor_rebate_settlements')
+        .select('id, settlement_number, period_end, total_claim_amount, notes')
+        .eq('vendor_id', supplierId)
+        .eq('organization_id', orgId)
+        .in('status', ['APPROVED', 'SETTLED'])
+        .range(from, to)
+    ),
+    effectiveSupplierName
+      ? supabase
+          .from('subcontractors')
+          .select('id, name, supplier_id')
+          .or(`supplier_id.eq.${supplierId},name.ilike.%${effectiveSupplierName.replace(/[,()"%]/g, ' ').trim()}%`)
+          .eq('organization_id', orgId)
+      : supabase
+          .from('subcontractors')
+          .select('id, name, supplier_id')
+          .eq('supplier_id', supplierId)
+          .eq('organization_id', orgId),
+  ]);
+
+  const payments = (rawPayments || []).filter((p) => isValidPaymentVoucher(p));
+
+  // 3. جلب مستخلصات مقاولي الباطن إن وجدت
+  let subBillingsData: Record<string, any>[] = [];
+  const matchedSubs = (matchedSubsRes.data || []) as SubcontractorRecord[];
+  if (matchedSubs.length > 0) {
+    const subIds = matchedSubs.map((s) => s.id);
+    const { data: contracts } = await supabase
+      .from('subcontractor_contracts')
+      .select('id')
+      .in('subcontractor_id', subIds)
+      .eq('organization_id', orgId);
+
+    if (contracts && contracts.length > 0) {
+      const contractIds = contracts.map((c) => c.id);
+      const { data: billings } = await supabase
+        .from('subcontractor_billings')
+        .select('id, billing_number, billing_date, net_amount')
+        .in('contract_id', contractIds)
+        .eq('organization_id', orgId)
+        .not('status', 'in', '("draft","cancelled")');
+
+      if (billings) subBillingsData = billings;
+    }
+  }
+
+  // 4. جلب قيود اليومية اليدوية والافتتاحية المؤثرة على حسابات الموردين (مع فلترة المنظمة على journal_entries)
+  const nameVariants = buildArabicSearchVariants(effectiveSupplierName)
+    .map((v) => v.replace(/[,()"%]/g, ' ').trim())
+    .filter(Boolean);
+  const nameOrFilter = nameVariants.map((v) => `description.ilike.%${v}%`).join(',');
+  const supplierAccountsOr =
+    'code.ilike.201%,code.ilike.221%,code.ilike.2101%,code.ilike.2201%,code.eq.211,name.ilike.%الموردين%,name.ilike.%موردين%';
+
+  const [manualEntriesByNameData, allSupplierLinkedEntriesData] = await Promise.all([
+    nameOrFilter
+      ? fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+          supabase
+            .from('journal_lines')
+            .select(
+              'debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type, organization_id), accounts!inner(code, name)'
+            )
+            .eq('journal_entries.status', 'posted')
+            .is('journal_entries.related_document_id', null)
+            .or(supplierAccountsOr, { foreignTable: 'accounts' })
+            .or(nameOrFilter, { foreignTable: 'journal_entries' })
+            .or(orgOrNullFilter, { foreignTable: 'journal_entries' })
+            .range(from, to)
+        )
+      : Promise.resolve([]),
+    fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+      supabase
+        .from('journal_lines')
+        .select(
+          'debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type, organization_id), accounts!inner(code, name)'
+        )
+        .eq('journal_entries.status', 'posted')
+        .eq('journal_entries.related_document_id', supplierId)
+        .or(supplierAccountsOr, { foreignTable: 'accounts' })
+        .or(orgOrNullFilter, { foreignTable: 'journal_entries' })
+        .range(from, to)
+    ),
+  ]);
+
+  // 5. تجميع الحركات وبناء مجموعة المراجع لمنع أي ازدواجية
+  const allTrans: Array<{
+    docId?: string;
+    date: string;
+    type: 'invoice' | 'payment' | 'return' | 'debit_note' | 'manual';
+    ref: string;
+    desc: string;
+    credit: number;
+    debit: number;
+    paid_amount?: number;
+  }> = [];
+
+  const docRefs = new Set<string>();
+  const addDocRef = (val: unknown) => {
+    const cleaned = cleanDocumentReference(val);
+    if (cleaned) docRefs.add(cleaned);
+  };
+
+  invoices.forEach((inv) => {
+    addDocRef(inv.invoice_number);
+    const pvPaidForThisInvoice = payments
+      .filter((p) => p.notes && inv.invoice_number && p.notes.includes(inv.invoice_number))
+      .reduce((s, p) => s + Number(p.amount || 0), 0);
+    const immediatePaidAtCheckout = Math.max(0, Number(inv.paid_amount || 0) - pvPaidForThisInvoice);
+
+    allTrans.push({
+      docId: inv.id,
+      date: normalizeDateOnly(inv.invoice_date),
+      type: 'invoice',
+      ref: inv.invoice_number || '-',
+      desc: inv.notes?.trim() || 'فاتورة مشتريات',
+      credit: Number(inv.total_amount || 0),
+      debit: immediatePaidAtCheckout,
+      paid_amount: Number(inv.paid_amount || 0),
+    });
+  });
+
+  subBillingsData.forEach((sb) => {
+    addDocRef(sb.billing_number);
+    allTrans.push({
+      docId: sb.id,
+      date: normalizeDateOnly(sb.billing_date),
+      type: 'invoice',
+      ref: sb.billing_number || '-',
+      desc: `مستخلص أعمال مقاول (${sb.billing_number || ''})`,
+      credit: Number(sb.net_amount || 0),
+      debit: 0,
+    });
+  });
+
+  returns.forEach((ret) => {
+    addDocRef(ret.return_number);
+    allTrans.push({
+      docId: ret.id,
+      date: normalizeDateOnly(ret.return_date),
+      type: 'return',
+      ref: ret.return_number || '-',
+      desc: ret.notes?.trim() || 'مرتجع مشتريات',
+      credit: 0,
+      debit: Number(ret.total_amount || 0),
+    });
+  });
+
+  (rawPayments || []).forEach((pay) => addDocRef(pay.voucher_number));
+  payments.forEach((pay) => {
+    allTrans.push({
+      docId: pay.id,
+      date: normalizeDateOnly(pay.payment_date),
+      type: 'payment',
+      ref: pay.voucher_number || '-',
+      desc: pay.notes?.trim() || 'سند صرف',
+      credit: 0,
+      debit: Number(pay.amount || 0),
+    });
+  });
+
+  debitNotes.forEach((dn) => {
+    addDocRef(dn.debit_note_number);
+    allTrans.push({
+      docId: dn.id,
+      date: normalizeDateOnly(dn.note_date),
+      type: 'debit_note',
+      ref: dn.debit_note_number || '-',
+      desc: dn.notes?.trim() || 'إشعار مدين',
+      credit: 0,
+      debit: Number(dn.total_amount || 0),
+    });
+  });
+
+  cheques.forEach((chq) => {
+    addDocRef(chq.cheque_number);
+    allTrans.push({
+      docId: chq.id,
+      date: normalizeDateOnly(chq.created_at || chq.due_date),
+      type: 'payment',
+      ref: chq.cheque_number || '-',
+      desc: `شيك رقم ${chq.cheque_number || ''} (استحقاق ${normalizeDateOnly(chq.due_date)})`,
+      credit: 0,
+      debit: Number(chq.amount || 0),
+    });
+  });
+
+  rebates.forEach((reb) => {
+    addDocRef(reb.settlement_number);
+    allTrans.push({
+      docId: reb.id,
+      date: normalizeDateOnly(reb.period_end),
+      type: 'debit_note',
+      ref: reb.settlement_number || 'REB',
+      desc: reb.notes?.trim() || `تسوية بونص ومستهدف مورد (${reb.settlement_number || ''})`,
+      credit: 0,
+      debit: Number(reb.total_claim_amount || 0),
+    });
+  });
+
+  // 6. معالجة القيود الافتتاحية واليدوية بنفس القواعد الموحدة الصارمة
+  let hasOpeningInTrans = false;
+  const seenJournalLineKeys = new Set<string>();
+  const combinedJournalLines = [...(allSupplierLinkedEntriesData || []), ...(manualEntriesByNameData || [])];
+  const supplierMatchTarget = { id: supplierId, name: effectiveSupplierName };
+
+  combinedJournalLines.forEach((line, idx) => {
+    const je = Array.isArray(line.journal_entries) ? line.journal_entries[0] : line.journal_entries;
+    const acc = Array.isArray(line.accounts) ? line.accounts[0] : line.accounts;
+    if (!je || !isSupplierControlAccount(acc)) return;
+
+    const lineKey = `${je.id || idx}_${Number(line.debit || 0)}_${Number(line.credit || 0)}_${acc?.code || ''}`;
+    if (seenJournalLineKeys.has(lineKey)) return;
+
+    if (!matchesJournalEntryToSupplier(je, supplierMatchTarget, docRefs, allSuppliersList)) {
+      return;
+    }
+
+    // منع تكرار مستند مسجل مسبقاً بـ docId
+    if (je.related_document_id && allTrans.some((t) => t.docId && t.docId === je.related_document_id)) {
+      return;
+    }
+
+    seenJournalLineKeys.add(lineKey);
+    const isOpening = isOpeningBalanceEntry(je);
+    if (isOpening) {
+      hasOpeningInTrans = true;
+    }
+
+    allTrans.push({
+      docId: je.id,
+      date: normalizeDateOnly(je.transaction_date),
+      type: 'manual',
+      ref: je.reference || (isOpening ? 'OP-SUPP' : 'JV'),
+      desc: je.description || (isOpening ? `رصيد افتتاحي للمورد: ${effectiveSupplierName}` : 'قيد يومية'),
+      credit: Number(line.credit || 0),
+      debit: Number(line.debit || 0),
+    });
+  });
+
+  // 7. الرصيد الافتتاحي من بطاقة المورد (يدعم الموجب والسالب إذا لم يوجد قيد افتتاحي)
+  if (!hasOpeningInTrans && Math.abs(rawOpening) > 0.001) {
+    allTrans.push({
+      date: normalizeDateOnly(supplierRecord?.created_at, startDate || '1900-01-01'),
+      type: 'manual',
+      ref: 'OP-SUPP',
+      desc: `رصيد افتتاحي للمورد: ${effectiveSupplierName}`,
+      credit: rawOpening > 0 ? rawOpening : 0,
+      debit: rawOpening < 0 ? Math.abs(rawOpening) : 0,
+    });
+  }
+
+  // ترتيب زمني حتمي بصيغة YYYY-MM-DD
+  allTrans.sort((a, b) => a.date.localeCompare(b.date));
+
+  let openBal = 0;
+  const periodTrans: SupplierLedgerTransaction[] = [];
+
+  allTrans.forEach((t, idx) => {
+    if (startDate && t.date && t.date < startDate) {
+      openBal += t.credit - t.debit;
+    } else if (!endDate || !t.date || t.date <= endDate) {
+      periodTrans.push({
+        id: t.docId ? `${t.docId}-${t.type}-${idx}` : `trans-${idx}`,
+        docId: t.docId,
+        date: t.date,
+        type: t.type,
+        reference: t.ref,
+        description: t.desc,
+        debit: t.debit,
+        credit: t.credit,
+        paid_amount: t.paid_amount,
+        balance: 0,
+      });
+    }
+  });
+
+  let runningBal = Math.round(openBal * 100) / 100;
+  const finalTrans = periodTrans.map((t) => {
+    runningBal = Math.round((runningBal + (t.credit - t.debit)) * 100) / 100;
+    return { ...t, balance: runningBal };
+  });
+
+  return {
+    supplier: supplierRecord
+      ? {
+          id: supplierRecord.id,
+          name: supplierRecord.name,
+          phone: supplierRecord.phone,
+          opening_balance: supplierRecord.opening_balance,
+          created_at: supplierRecord.created_at,
+        }
+      : effectiveSupplierName
+      ? { id: supplierId, name: effectiveSupplierName, opening_balance: rawOpening }
+      : null,
+    openingBalance: Math.round(openBal * 100) / 100,
+    closingBalance: Math.round(runningBal * 100) / 100,
+    transactions: [...finalTrans].reverse(),
+  };
+}
+
 /**
  * جلب رصيد مورد فردي بدقة فورية فائقة مطابقة 100% لكشف الحساب
- * تشمل: الفواتير، السدادات، الشيكات، مستخلصات المقاولين، وقيود اليومية اليدوية والافتتاحية
+ * تشمل: الفواتير، السدادات، الشيكات، مستخلصات المقاولين، البوانص، وقيود اليومية اليدوية والافتتاحية
  */
 export async function fetchSingleSupplierBalance(
-  supplierId: string, 
-  orgId: string, 
-  supplierName?: string
+  supplierId: string,
+  orgId: string,
+  supplierName?: string,
+  forceRefresh = false
 ): Promise<number> {
   if (!supplierId || !orgId) return 0;
 
   const cacheKey = `${orgId}_${supplierId}`;
-  const cached = singleSupplierCache.get(cacheKey);
-  if (cached && (Date.now() - cached.timestamp < BALANCE_CACHE_TTL_MS)) {
-    return cached.data;
+  if (!forceRefresh) {
+    const cached = singleSupplierCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < BALANCE_CACHE_TTL_MS) {
+      return cached.data;
+    }
   }
 
   try {
-    let name = (supplierName || '').trim();
-    let rawOpening = 0;
-
-    // جلب بطاقة المورد للتأكد من الاسم والرصيد الافتتاحي
-    const { data: supplierRecord } = await supabase
-      .from('suppliers')
-      .select('id, name, opening_balance')
-      .eq('id', supplierId)
-      .maybeSingle();
-
-    if (supplierRecord) {
-      if (!name) name = (supplierRecord.name || '').trim();
-      rawOpening = Number(supplierRecord.opening_balance || 0);
-    }
-
-    const filter = { supplier_id: supplierId, organization_id: orgId };
-
-    // جلب جميع الحركات ذات الصلة بالمورد في استعلامات متوازية سريعة
-    const [
-      invoicesRes,
-      paymentsRes,
-      returnsRes,
-      debitNotesRes,
-      chequesRes,
-      manualEntriesRes,
-      openingEntriesRes,
-      subsRes
-    ] = await Promise.all([
-      supabase.from('purchase_invoices')
-        .select('invoice_number, invoice_date, total_amount, paid_amount')
-        .eq('supplier_id', supplierId)
-        .or(orgId ? `organization_id.eq.${orgId},organization_id.is.null` : 'organization_id.is.null')
-        .neq('status', 'draft'),
-
-      supabase.from('payment_vouchers')
-        .select('voucher_number, payment_date, amount, notes')
-        .eq('supplier_id', supplierId)
-        .or(orgId ? `organization_id.eq.${orgId},organization_id.is.null` : 'organization_id.is.null'),
-
-      supabase.from('purchase_returns')
-        .select('return_number, total_amount')
-        .eq('supplier_id', supplierId)
-        .or(orgId ? `organization_id.eq.${orgId},organization_id.is.null` : 'organization_id.is.null')
-        .neq('status', 'draft'),
-
-      supabase.from('debit_notes')
-        .select('debit_note_number, total_amount')
-        .eq('supplier_id', supplierId)
-        .or(orgId ? `organization_id.eq.${orgId},organization_id.is.null` : 'organization_id.is.null')
-        .eq('status', 'posted'),
-
-      supabase.from('cheques')
-        .select('cheque_number, amount')
-        .eq('party_id', supplierId)
-        .or(orgId ? `organization_id.eq.${orgId},organization_id.is.null` : 'organization_id.is.null')
-        .eq('type', 'outgoing')
-        .neq('status', 'rejected'),
-
-      // قيود اليومية اليدوية المؤثرة على حسابات الموردين 201 / 221 / 2101
-      supabase.from('journal_lines')
-        .select('debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id), accounts!inner(code, name)')
-        .or(orgId ? `organization_id.eq.${orgId},organization_id.is.null` : 'organization_id.is.null', { foreignTable: 'journal_entries' })
-        .eq('journal_entries.status', 'posted')
-        .or('code.ilike.201%,code.ilike.221%,code.ilike.2101%,name.ilike.%الموردين%,name.ilike.%موردين%', { foreignTable: 'accounts' }),
-
-      // قيود الرصيد الافتتاحي في اليومية
-      supabase.from('journal_lines')
-        .select('debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type), accounts!inner(code, name)')
-        .or(orgId ? `organization_id.eq.${orgId},organization_id.is.null` : 'organization_id.is.null', { foreignTable: 'journal_entries' })
-        .eq('journal_entries.status', 'posted')
-        .eq('journal_entries.related_document_id', supplierId)
-        .eq('journal_entries.related_document_type', 'opening_balance')
-        .or('code.ilike.201%,code.ilike.221%,code.ilike.2101%,name.ilike.%الموردين%,name.ilike.%موردين%', { foreignTable: 'accounts' }),
-
-      name ? supabase.from('subcontractors')
-        .select('id, name')
-        .ilike('name', `%${name}%`)
-        .eq('organization_id', orgId)
-        : Promise.resolve({ data: [] })
-    ]);
-
-    const invoices = invoicesRes.data || [];
-    const payments = paymentsRes.data || [];
-    const returns = returnsRes.data || [];
-    const debitNotes = debitNotesRes.data || [];
-    const cheques = chequesRes.data || [];
-    const manualEntries = (manualEntriesRes.data as JournalLineRecord[] | null) || [];
-    const openingEntries = (openingEntriesRes.data as JournalLineRecord[] | null) || [];
-    const matchedSubs = (subsRes.data as SubcontractorRecord[] | null) || [];
-
-    // مستخلصات مقاولي الباطن إن وجدت
-    let contractorBillings = 0;
-    if (matchedSubs.length > 0) {
-      const subIds = matchedSubs.map(s => s.id);
-      const { data: contracts } = await supabase.from('subcontractor_contracts')
-        .select('id')
-        .in('subcontractor_id', subIds)
-        .eq('organization_id', orgId);
-
-      if (contracts && contracts.length > 0) {
-        const contractIds = contracts.map(c => c.id);
-        const { data: billings } = await supabase.from('subcontractor_billings')
-          .select('net_amount')
-          .in('contract_id', contractIds)
-          .eq('organization_id', orgId)
-          .neq('status', 'draft');
-
-        if (billings) {
-          contractorBillings = billings.reduce((sum, b) => sum + Number(b.net_amount || 0), 0);
-        }
-      }
-    }
-
-    // حساب إجمالي الفواتير مع تجنب ازدواجية السداد الفوري
-    let totalInvoiced = 0;
-    invoices.forEach(inv => {
-      const pvPaidForThisInvoice = payments
-        .filter(p => p.notes && inv.invoice_number && p.notes.includes(inv.invoice_number))
-        .reduce((s, p) => s + Number(p.amount || 0), 0);
-      const immediatePaidAtCheckout = Math.max(0, Number(inv.paid_amount || 0) - pvPaidForThisInvoice);
-      totalInvoiced += (Number(inv.total_amount || 0) - immediatePaidAtCheckout);
-    });
-
-    const totalPaid = (payments.reduce((sum, p) => sum + Number(p.amount || 0), 0)) +
-                      (returns.reduce((sum, r) => sum + Number(r.total_amount || 0), 0)) +
-                      (debitNotes.reduce((sum, d) => sum + Number(d.total_amount || 0), 0)) +
-                      (cheques.reduce((sum, c) => sum + Number(c.amount || 0), 0));
-
-    const cleanRef = (r: string) => (r || '').toString().trim().toUpperCase()
-      .replace(/^(CHQ-|PV-|PINV-|PUR-|PRET-|PR-|DN-|JV-|SUB-BILL-|SUB-|OP-SUPP-|OP-)/i, '');
-
-    const docRefs = new Set<string>();
-    invoices.forEach(i => i.invoice_number && docRefs.add(cleanRef(i.invoice_number)));
-    returns.forEach((r: { return_number?: string | null }) => r.return_number && docRefs.add(cleanRef(r.return_number)));
-    payments.forEach(p => p.voucher_number && docRefs.add(cleanRef(p.voucher_number)));
-    debitNotes.forEach((d: { debit_note_number?: string | null }) => d.debit_note_number && docRefs.add(cleanRef(d.debit_note_number)));
-    cheques.forEach(c => c.cheque_number && docRefs.add(cleanRef(c.cheque_number)));
-
-    // معالجة قيود الرصيد الافتتاحي
-    let hasOpeningInEntries = false;
-    let openingEntriesNet = 0;
-    openingEntries.forEach((line: JournalLineRecord) => {
-      hasOpeningInEntries = true;
-      openingEntriesNet += (Number(line.credit || 0) - Number(line.debit || 0));
-    });
-
-    // معالجة قيود اليومية اليدوية
-    const cleanSupplierName = name
-      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
-      .replace(/[أإآٱ]/g, 'ا')
-      .replace(/ة/g, 'ه')
-      .replace(/[ىي]/g, 'ي')
-      .toLowerCase();
-
-    let manualEntriesNet = 0;
-    manualEntries.forEach((line: JournalLineRecord) => {
-      const je = Array.isArray(line.journal_entries) ? line.journal_entries[0] : line.journal_entries;
-      if (!je) return;
-
-      const jeDesc = (je.description || '').trim();
-      const cleanDesc = jeDesc.replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/[ىي]/g, 'ي').toLowerCase();
-      const jeRef = (je.reference || '').trim();
-      const cleanJeRef = cleanRef(jeRef);
-
-      const isRelated = je.related_document_id === supplierId;
-      const isNameMatched = cleanSupplierName && (
-        cleanDesc.includes(cleanSupplierName) || 
-        cleanJeRef.includes(cleanSupplierName) ||
-        jeRef.includes(supplierId)
-      );
-
-      if (!isRelated && !isNameMatched) return;
-
-      // منع التكرار مع المستندات المسجلة
-      const isDuplicate = cleanJeRef && docRefs.has(cleanJeRef);
-      if (isDuplicate) return;
-
-      // استبعاد قيود الرصيد الافتتاحي (تم حسابها مسبقاً)
-      const isOpening = jeRef.startsWith('OP-') || jeRef.startsWith('OB-') ||
-        je.related_document_type === 'opening_balance' ||
-        jeDesc.includes('رصيد افتتاحي');
-
-      if (isOpening) {
-        if (!hasOpeningInEntries) {
-          hasOpeningInEntries = true;
-          openingEntriesNet += (Number(line.credit || 0) - Number(line.debit || 0));
-        }
-      } else {
-        manualEntriesNet += (Number(line.credit || 0) - Number(line.debit || 0));
-      }
-    });
-
-    const effectiveOpening = hasOpeningInEntries ? openingEntriesNet : rawOpening;
-    const finalBalance = effectiveOpening + totalInvoiced + contractorBillings + manualEntriesNet - totalPaid;
-
-    const rounded = Math.round(finalBalance * 100) / 100;
+    const ledger = await fetchSupplierStatementLedger(supplierId, orgId, { supplierName });
+    const rounded = Math.round(ledger.closingBalance * 100) / 100;
     singleSupplierCache.set(cacheKey, { data: rounded, timestamp: Date.now() });
     return rounded;
   } catch (err) {

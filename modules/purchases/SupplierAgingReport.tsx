@@ -5,6 +5,7 @@ import { supabase } from '../../supabaseClient';
 import { History, Printer, Download, Loader2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { fetchAllSupplierBalances, fetchCompleteDataset } from '../../services/balanceService';
+import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
 
 const SupplierAgingReport = () => {
   const { currentUser } = useAccounting();
@@ -27,8 +28,7 @@ const SupplierAgingReport = () => {
     }
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
+      const userOrgId = getActiveOrgIdSync((currentUser as any)?.organization_id) || await resolveActiveOrgId((currentUser as any)?.organization_id);
 
       if (!userOrgId) return;
 
@@ -44,7 +44,7 @@ const SupplierAgingReport = () => {
       ] = await Promise.all([
         fetchCompleteDataset<any>(async (from, to) => supabase.from('suppliers').select('id, name, opening_balance').match(filter).is('deleted_at', null).range(from, to)),
         fetchAllSupplierBalances(userOrgId),
-        fetchCompleteDataset<any>(async (from, to) => supabase.from('purchase_invoices').select('id, supplier_id, invoice_number, invoice_date, total_amount, paid_amount').eq('organization_id', userOrgId).neq('status', 'draft').order('invoice_date', { ascending: false }).range(from, to)),
+        fetchCompleteDataset<any>(async (from, to) => supabase.from('purchase_invoices').select('id, supplier_id, invoice_number, invoice_date, total_amount, paid_amount').eq('organization_id', userOrgId).in('status', ['posted', 'paid']).order('invoice_date', { ascending: false }).range(from, to)),
         fetchCompleteDataset<any>(async (from, to) => supabase.from('subcontractors').select('id, name, supplier_id').match(filter).range(from, to)),
         fetchCompleteDataset<any>(async (from, to) => supabase.from('subcontractor_contracts').select('id, subcontractor_id').match(filter).range(from, to)),
         fetchCompleteDataset<any>(async (from, to) => supabase.from('subcontractor_billings').select('contract_id, net_amount, billing_date').match(filter).neq('status', 'draft').order('billing_date', { ascending: false }).range(from, to))

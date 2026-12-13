@@ -14,6 +14,7 @@ import DocumentAuditTimeline from '../../components/DocumentAuditTimeline';
 import { logDocumentAction } from '../../services/auditService';
 import { getNextDocumentNumber } from '../../services/sequenceService';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
+import { invalidateBalanceCache } from '../../services/balanceService';
 import SupplierSearchSelect from '../../components/SupplierSearchSelect';
 import { calculatePurchaseInvoiceTotals } from './purchaseInvoiceUtils';
 import PurchaseInvoiceAttachments, { PurchaseAttachmentItem } from './components/PurchaseInvoiceAttachments';
@@ -1345,8 +1346,10 @@ const PurchaseInvoiceForm = () => {
 
       if (post && invoiceId) {
         await approvePurchaseInvoice(invoiceId, userOrgId, finalWarehouseId);
+        invalidateBalanceCache(userOrgId);
         showToast('تم حفظ وترحيل فاتورة المشتريات وتحديث المخزون بنجاح ✅', 'success');
       } else {
+        invalidateBalanceCache(userOrgId);
         showToast(editingId ? 'تم تحديث فاتورة المشتريات كمسودة بنجاح ✅' : 'تم حفظ فاتورة المشتريات كمسودة بنجاح ✅', 'success');
       }
 

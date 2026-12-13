@@ -89,11 +89,11 @@ const SupplierManager = () => {
                         address: '',
                         credit_limit: 0,
                         opening_balance: Number(row.opening_balance || 0),
-                        balance: Number(row.balance || 0)
+                        balance: Number(row.balance ?? row.final_balance ?? 0)
                     });
                     statsMap[row.supplier_id] = {
-                        balance: Number(row.balance || 0),
-                        totalPurchases: Number(row.total_purchases || 0),
+                        balance: Number(row.balance ?? row.final_balance ?? 0),
+                        totalPurchases: Number(row.total_purchases ?? row.total_invoices ?? 0),
                         lastInvoice: row.last_invoice || null
                     };
                 });
@@ -178,8 +178,8 @@ const SupplierManager = () => {
             const statsMap: Record<string, any> = {};
             serverStats.forEach((row: Record<string, any>) => {
               statsMap[row.supplier_id] = {
-                balance: Number(row.balance || 0),
-                totalPurchases: Number(row.total_purchases || 0),
+                balance: Number(row.balance ?? row.final_balance ?? 0),
+                totalPurchases: Number(row.total_purchases ?? row.total_invoices ?? 0),
                 lastInvoice: row.last_invoice || null
               };
             });

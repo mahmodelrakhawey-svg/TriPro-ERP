@@ -11,6 +11,7 @@ import {
 import { createDebitNoteSchema } from '../../utils/validationSchemas';
 import { DebitNotePrint } from './DebitNotePrint';
 import { getActiveOrgIdSync, resolveActiveOrgId, ensureDocumentJournalOrgSync } from '../../services/tenantContext';
+import { invalidateBalanceCache } from '../../services/balanceService';
 
 const DebitNoteForm = () => {
   const { settings, suppliers, currentUser, currentSelectedOrgId, refreshData } = useAccounting();
@@ -240,6 +241,7 @@ const DebitNoteForm = () => {
         const { error: rpcError } = await supabase.rpc('approve_debit_note', { p_note_id: note.id });
         if (rpcError) throw rpcError;
         await ensureDocumentJournalOrgSync('debit_notes', note.id, userOrgId);
+        invalidateBalanceCache(userOrgId);
         await refreshData?.();
 
         showToast('تم حفظ الإشعار المدين وترحيل القيد بنجاح ✅', 'success');

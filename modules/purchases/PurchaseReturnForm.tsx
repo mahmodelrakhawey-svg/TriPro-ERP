@@ -15,6 +15,7 @@ import { PurchaseReturnPrint } from './PurchaseReturnPrint';
 import ProductSearchSelect from '../../components/ProductSearchSelect';
 import SupplierSearchSelect from '../../components/SupplierSearchSelect';
 import { getActiveOrgIdSync, resolveActiveOrgId, isValidUUID, ensureDocumentJournalOrgSync } from '../../services/tenantContext';
+import { invalidateBalanceCache } from '../../services/balanceService';
 
 const PurchaseReturnForm = () => {
   const { 
@@ -494,6 +495,7 @@ const PurchaseReturnForm = () => {
         await ensureDocumentJournalOrgSync('purchase_returns', returnIdToApprove, targetOrgId);
       }
 
+      invalidateBalanceCache(targetOrgId);
       await refreshData?.();
       showToast(editingId ? 'تم تحديث واعتماد مرتجع المشتريات وتحديث الحسابات بنجاح ✅' : 'تم حفظ مرتجع المشتريات وتحديث المخزون بنجاح ✅', 'success');
       

@@ -13,7 +13,7 @@ import DocumentAuditTimeline from '../../../components/DocumentAuditTimeline';
 import { logDocumentAction } from '../../../services/auditService';
 import SupplierSearchSelect from '../../../components/SupplierSearchSelect';
 import { ApprovalWorkflowService } from '../../../services/approvalWorkflowService';
-import { fetchAllSupplierBalances } from '../../../services/balanceService';
+import { invalidateBalanceCache } from '../../../services/balanceService';
 import { getActiveOrgIdSync, resolveActiveOrgId, ensureDocumentJournalOrgSync } from '../../../services/tenantContext';
 
 const PaymentVoucherForm = () => {
@@ -44,9 +44,6 @@ const PaymentVoucherForm = () => {
   const [currentVoucherId, setCurrentVoucherId] = useState<string | null>(null);
   const [existingAttachments, setExistingAttachments] = useState<any[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  
-  // إضافة حالة للرصيد اللحظي المباشر من قاعدة البيانات
-  const [dynamicBalance, setDynamicBalance] = useState<number | null>(null);
   const [supplierSearchTerm, setSupplierSearchTerm] = useState('');
 
   // فواتير المشتريات المعلقة للمورد المختار
@@ -136,114 +133,6 @@ const PaymentVoucherForm = () => {
     );
   }, [suppliers, supplierSearchTerm]);
 
-  // جلب الرصيد الحقيقي فور اختيار المورد لضمان المطابقة مع كشف الحساب
-  useEffect(() => {
-    const getRealBalance = async () => {
-      if (!formData.supplierId) { setDynamicBalance(null); return; }
-      
-      const supplier: Record<string, any> | undefined = suppliers.find(s => s.id === formData.supplierId);
-      if (!supplier) return;
-
-      const userOrgId = organization?.id;
-      if (!userOrgId) {
-          setDynamicBalance(null);
-          return;
-      }
-
-      const supplierAcc = getSystemAccount('SUPPLIERS');
-      if (!supplierAcc) {
-          logger.error("Supplier account not found for balance calculation.");
-          setDynamicBalance(null);
-          return;
-      }
-
-      // 🚀 المسار السريع (Fast Path < 20ms): جلب رصيد المورد من المحرك الموحد المخزن مؤقتاً بدلاً من 8 استعلامات متكررة
-      try {
-          const fastBalances = await fetchAllSupplierBalances(userOrgId);
-          if (fastBalances && fastBalances.has(supplier.id)) {
-              setDynamicBalance(fastBalances.get(supplier.id) ?? 0);
-              return;
-          }
-      } catch (fastErr) {
-          logger.warn('Fast supplier balance lookup failed, falling back to detailed query:', fastErr);
-      }
-
-      // 🛡️ الحل الشامل والموحد (Fallback): حساب الرصيد الفعلي للمورد مباشرة ليتطابق 100% مع كشف الحساب والأستاذ العام
-      const [
-          pinvRes, payRes, pretRes, dnRes, chqRes, subRes, rebRes, manualJRes
-      ] = await Promise.all([
-          supabase.from('purchase_invoices').select('total_amount, paid_amount, invoice_number').eq('supplier_id', supplier.id).eq('organization_id', userOrgId).neq('status', 'draft'),
-          supabase.from('payment_vouchers').select('amount, notes').eq('supplier_id', supplier.id).eq('organization_id', userOrgId),
-          supabase.from('purchase_returns').select('total_amount').eq('supplier_id', supplier.id).eq('organization_id', userOrgId).neq('status', 'draft'),
-          supabase.from('debit_notes').select('total_amount').eq('supplier_id', supplier.id).eq('organization_id', userOrgId).eq('status', 'posted'),
-          supabase.from('cheques').select('amount').eq('party_id', supplier.id).eq('type', 'outgoing').eq('organization_id', userOrgId).neq('status', 'rejected'),
-          supabase.from('subcontractors').select('id, name').or(`name.eq."${supplier.name}",supplier_id.eq."${supplier.id}"`).eq('organization_id', userOrgId),
-          supabase.from('vendor_rebate_settlements').select('total_claim_amount').eq('vendor_id', supplier.id).eq('organization_id', userOrgId).in('status', ['APPROVED', 'SETTLED']),
-          supabase.from('journal_lines')
-            .select('debit, credit, journal_entries!inner(id, reference, status, related_document_id), accounts!inner(code)')
-            .eq('journal_entries.status', 'posted')
-            .is('journal_entries.related_document_id', null)
-            .or('code.ilike.201%,code.ilike.221%', { foreignTable: 'accounts' })
-            .ilike('journal_entries.description', `%${supplier.name}%`)
-      ]);
-
-      // حساب مستخلصات مقاولي الباطن
-      let contractorBillings = 0;
-      if (subRes.data && subRes.data.length > 0) {
-        const subIds = subRes.data.map(s => s.id);
-        const { data: contracts } = await supabase.from('subcontractor_contracts')
-          .select('id')
-          .in('subcontractor_id', subIds)
-          .eq('organization_id', userOrgId);
-        
-        const contractIds = contracts?.map(c => c.id) || [];
-        if (contractIds.length > 0) {
-          const { data: billings } = await supabase.from('subcontractor_billings')
-            .select('net_amount')
-            .in('contract_id', contractIds)
-            .eq('organization_id', userOrgId)
-            .neq('status', 'draft');
-          contractorBillings = billings?.reduce((sum, b) => sum + Number(b.net_amount || 0), 0) || 0;
-        }
-      }
-
-      const totalInvoiced = pinvRes.data?.reduce((sum, inv) => {
-        const pvPaidForThisInvoice = payRes.data?.filter(p => p.notes && inv.invoice_number && p.notes.includes(inv.invoice_number)).reduce((s, p) => s + Number(p.amount || 0), 0) || 0;
-        const immediatePaidAtCheckout = Math.max(0, Number(inv.paid_amount || 0) - pvPaidForThisInvoice);
-        return sum + (Number(inv.total_amount || 0) - immediatePaidAtCheckout);
-      }, 0) || 0;
-
-      const totalPayments = payRes.data?.reduce((sum, p) => sum + Number(p.amount || 0), 0) || 0;
-      const totalReturns = pretRes.data?.reduce((sum, r) => sum + Number(r.total_amount || 0), 0) || 0;
-      const totalDebitNotes = dnRes.data?.reduce((sum, d) => sum + Number(d.total_amount || 0), 0) || 0;
-      const totalCheques = chqRes.data?.reduce((sum, c) => sum + Number(c.amount || 0), 0) || 0;
-      const totalRebates = rebRes.data?.reduce((sum, r) => sum + Number(r.total_claim_amount || 0), 0) || 0;
-
-      // قيود تسوية يدوية أخرى (باستثناء البوانص والفواتير والشيكات المسجلة)
-      const otherManualDebit = (manualJRes.data as any[])
-        ?.filter((l: Record<string, any>) => {
-          const jEntry = Array.isArray(l.journal_entries) ? l.journal_entries[0] : l.journal_entries;
-          const ref = jEntry?.reference || '';
-          return !ref.startsWith('REB-') && !ref.startsWith('PV-') && !ref.startsWith('PINV-') && !ref.startsWith('CHQ-');
-        })
-        .reduce((sum: number, l: Record<string, any>) => sum + Number(l.debit || 0), 0) || 0;
-
-      const otherManualCredit = (manualJRes.data as any[])
-        ?.filter((l: Record<string, any>) => {
-          const jEntry = Array.isArray(l.journal_entries) ? l.journal_entries[0] : l.journal_entries;
-          const ref = jEntry?.reference || '';
-          return !ref.startsWith('REB-') && !ref.startsWith('PV-') && !ref.startsWith('PINV-') && !ref.startsWith('CHQ-');
-        })
-        .reduce((sum: number, l: Record<string, any>) => sum + Number(l.credit || 0), 0) || 0;
-
-      const opening = Number(supplier.opening_balance || 0);
-
-      const realBalance = opening + totalInvoiced + contractorBillings + otherManualCredit - totalPayments - totalReturns - totalDebitNotes - totalCheques - totalRebates - otherManualDebit;
-      setDynamicBalance(realBalance);
-    };
-    getRealBalance();
-  }, [formData.supplierId, suppliers, getSystemAccount, organization?.id]);
-  
   // Print State
   const [voucherToPrint, setVoucherToPrint] = useState<any>(null);
   const [companySettings, setCompanySettings] = useState<any>(null);
@@ -530,6 +419,7 @@ const PaymentVoucherForm = () => {
               }
           }
 
+          invalidateBalanceCache(voucherData?.organization_id || organization?.id || undefined);
           showToast('تم تعديل سند الصرف بنجاح ✅', 'success');
           
           // 🚀 إصلاح: التوقف هنا بعد التعديل لمنع تكرار السند
@@ -693,6 +583,7 @@ const PaymentVoucherForm = () => {
             }
         }
 
+        invalidateBalanceCache(organization?.id || currentSelectedOrgId || undefined);
         await refreshData?.();
         showToast('تم حفظ سند الصرف وترحيل القيد بنجاح', 'success');
         handleNew();

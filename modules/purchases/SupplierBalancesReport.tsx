@@ -5,6 +5,7 @@ import { supabase } from '../../supabaseClient';
 import { Wallet, Printer, Download, Loader2, Search } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import ReportHeader from '../../components/ReportHeader';
+import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
 
 const SupplierBalancesReport = () => {
   const { currentUser, settings } = useAccounting();
@@ -29,8 +30,7 @@ const SupplierBalancesReport = () => {
     }
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userOrgId = user?.user_metadata?.org_id;
+      const userOrgId = getActiveOrgIdSync((currentUser as any)?.organization_id) || await resolveActiveOrgId((currentUser as any)?.organization_id);
 
       if (!userOrgId) return;
 
@@ -49,7 +49,7 @@ const SupplierBalancesReport = () => {
           id: row.supplier_id,
           name: row.supplier_name,
           phone: row.phone,
-          balance: Number(row.balance || 0)
+          balance: Number(row.balance ?? row.final_balance ?? 0)
         })).sort((a: Record<string, any>, b: Record<string, any>) => b.balance - a.balance);
         setReportData(balances);
         return;
