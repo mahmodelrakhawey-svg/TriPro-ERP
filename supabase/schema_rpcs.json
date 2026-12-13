@@ -1371,6 +1371,12 @@
     "p_reference",
     "p_status"
   ],
+  "update_pos_booking_status": [
+    "p_fulfilled_order_id",
+    "p_fulfilled_shift_id",
+    "p_new_status",
+    "p_transaction_id"
+  ],
   "update_program_enrolled_count": [],
   "update_single_supplier_balance": [
     "p_org_id",

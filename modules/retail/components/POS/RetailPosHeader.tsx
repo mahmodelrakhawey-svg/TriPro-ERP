@@ -18,7 +18,8 @@ import {
   LogOut,
   Cake,
   LayoutGrid,
-  Warehouse
+  Warehouse,
+  CalendarCheck
 } from 'lucide-react';
 import './retailPosLayout.css';
 
@@ -34,6 +35,7 @@ export interface RetailPosHeaderProps {
   onOpenReturnModal: () => void;
   onOpenBadgePrint: () => void;
   onOpenCashDrop: () => void;
+  onOpenBookingsReport?: () => void;
   onOpenHeldModal: () => void;
   heldOrdersCount: number;
   onSyncProducts: () => void;
@@ -57,6 +59,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
   onOpenReturnModal,
   onOpenBadgePrint,
   onOpenCashDrop,
+  onOpenBookingsReport,
   onOpenHeldModal,
   heldOrdersCount,
   onSyncProducts,
@@ -230,11 +233,23 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             <button 
               onClick={onOpenCashDrop}
               className="pos-header-btn bg-amber-950/80 border border-amber-900/50 hover:bg-amber-900 text-amber-300 rounded-lg flex items-center gap-1 font-bold transition-all"
-              title="سحب وتفريغ نقدية من الدرج إلى الإدارة"
+              title="سحب نقدية / عهدة / مصروف / استلام عربون حجز"
             >
               <Banknote size={12} />
-              <span>سحب نقدية</span>
+              <span>الدرج والعربون</span>
             </button>
+
+            {/* 📅 Cashier Bookings & Fulfillment Report */}
+            {onOpenBookingsReport && (
+              <button
+                onClick={onOpenBookingsReport}
+                className="pos-header-btn bg-teal-950/80 border border-teal-800/70 hover:bg-teal-900 text-teal-300 rounded-lg flex items-center gap-1 font-bold transition-all"
+                title="تقرير حجوزات العملاء (المنفذ والغير منفذ والملغي)"
+              >
+                <CalendarCheck size={12} />
+                <span>الحجوزات</span>
+              </button>
+            )}
 
             {/* 📺 Dual-Screen Customer Display */}
             <button 

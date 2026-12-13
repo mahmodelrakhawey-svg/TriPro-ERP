@@ -6,6 +6,7 @@ import {
   Zap, Smartphone, CalendarCheck, Calculator
 } from 'lucide-react';
 import { TouchNumpadModal } from './TouchInputModals';
+import { fetchPosBookings, type PosBookingRecord } from '../../services/posBookingsService';
 
 export interface SplitPaymentDetails {
   cash: number;
@@ -13,6 +14,7 @@ export interface SplitPaymentDetails {
   instapay?: number;
   wallet?: number;
   deposit?: number; // عربون حجز / دفعة مقدمة مستهلكة
+  bookingTransactionId?: string;
   credit: number;
   loyalty: number;
   couponDiscount: number;
@@ -30,6 +32,8 @@ interface SplitPaymentModalProps {
   onConfirm: (details: SplitPaymentDetails) => void;
   couponDiscount?: number;
   couponCode?: string;
+  orgId?: string;
+  prefillBooking?: PosBookingRecord | null;
 }
 
 export default function SplitPaymentModal({
@@ -40,7 +44,9 @@ export default function SplitPaymentModal({
   currencySymbol,
   onConfirm,
   couponDiscount = 0,
-  couponCode = ''
+  couponCode = '',
+  orgId,
+  prefillBooking = null
 }: SplitPaymentModalProps) {
   const { showToast } = useToast();
   const [cash, setCash] = useState<number>(0);
@@ -48,6 +54,8 @@ export default function SplitPaymentModal({
   const [instapay, setInstapay] = useState<number>(0);
   const [wallet, setWallet] = useState<number>(0);
   const [deposit, setDeposit] = useState<number>(0);
+  const [selectedBookingId, setSelectedBookingId] = useState<string>('');
+  const [pendingBookings, setPendingBookings] = useState<PosBookingRecord[]>([]);
   const [credit, setCredit] = useState<number>(0);
   const [loyalty, setLoyalty] = useState<number>(0);
   const [cashReceived, setCashReceived] = useState<number>(0);
@@ -59,20 +67,31 @@ export default function SplitPaymentModal({
   const customerPoints = selectedCustomer?.loyalty_points || 0;
   const maxLoyaltyValue = Math.min(customerPoints, totalAmount - couponDiscount);
 
+  // جلب الحجوزات غير المنفذة لربطها عند استهلاك العربون
+  useEffect(() => {
+    if (!isOpen || !orgId) return;
+    fetchPosBookings({ orgId })
+      .then((rows) => setPendingBookings(rows.filter((b) => b.status === 'PENDING')))
+      .catch(() => setPendingBookings([]));
+  }, [isOpen, orgId]);
+
   // إعادة ضبط القيم عند الفتح
   useEffect(() => {
     if (isOpen) {
       const netTotal = Math.max(0, totalAmount - couponDiscount);
-      setCash(netTotal);
-      setCashReceived(netTotal);
+      const initialDep = prefillBooking ? Math.min(netTotal, Number(prefillBooking.amount || 0)) : 0;
+      const initialCash = Math.max(0, Number((netTotal - initialDep).toFixed(2)));
+      setDeposit(initialDep);
+      setSelectedBookingId(prefillBooking?.id || '');
+      setCash(initialCash);
+      setCashReceived(initialCash);
       setCard(0);
       setInstapay(0);
       setWallet(0);
-      setDeposit(0);
       setCredit(0);
       setLoyalty(0);
     }
-  }, [isOpen, totalAmount, couponDiscount]);
+  }, [isOpen, totalAmount, couponDiscount, prefillBooking]);
 
   if (!isOpen) return null;
 
@@ -148,6 +167,7 @@ export default function SplitPaymentModal({
       instapay: Number(instapay) || 0,
       wallet: Number(wallet) || 0,
       deposit: Number(deposit) || 0,
+      bookingTransactionId: selectedBookingId || undefined,
       credit: Number(credit) || 0,
       loyalty: Number(loyalty) || 0,
       couponDiscount: Number(couponDiscount) || 0,
@@ -402,7 +422,7 @@ export default function SplitPaymentModal({
           </div>
 
           {/* 4. Redeemed Deposit / استهلاك عربون حجز مسبق */}
-          <div className="p-3 bg-slate-950/60 border border-slate-800/80 rounded-xl space-y-1.5">
+          <div className="p-3 bg-slate-950/60 border border-slate-800/80 rounded-xl space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-black text-slate-200 flex items-center gap-2">
                 <CalendarCheck size={16} className="text-emerald-400" />
@@ -416,6 +436,32 @@ export default function SplitPaymentModal({
                 تخصيص المتبقي كعربون
               </button>
             </div>
+            {pendingBookings.length > 0 && (
+              <select
+                value={selectedBookingId}
+                onChange={(e) => {
+                  const bid = e.target.value;
+                  setSelectedBookingId(bid);
+                  const found = pendingBookings.find((b) => b.id === bid);
+                  if (found) {
+                    const netTotal = Math.max(0, totalAmount - couponDiscount);
+                    const appliedDep = Math.min(netTotal, Number(found.amount || 0));
+                    const restCash = Math.max(0, Number((netTotal - appliedDep - card - (instapay || 0) - (wallet || 0) - credit - loyalty).toFixed(2)));
+                    setDeposit(appliedDep);
+                    setCash(restCash);
+                    setCashReceived(restCash);
+                  }
+                }}
+                className="w-full bg-slate-900 border border-emerald-700/60 rounded-lg p-2 text-emerald-300 text-xs font-bold outline-none focus:border-emerald-500"
+              >
+                <option value="">— اختيار حجز غير منفذ لتحديده تلقائياً كـ (منفذ) —</option>
+                {pendingBookings.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.customerName} — {b.amount.toFixed(2)} {currencySymbol}{b.deliveryDate ? ` (تسليم ${b.deliveryDate})` : ''} — {b.bookingNotes}
+                  </option>
+                ))}
+              </select>
+            )}
             <div className="flex gap-1.5">
               <input
                 type="number"

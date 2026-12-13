@@ -147,6 +147,7 @@ const NetPurchasesReport = lazy(() => import('./modules/purchases/NetPurchasesRe
 const ExpenseAnalysisReport = lazy(() => import('./modules/reports/ExpenseAnalysisReport'));
 const ItemSalesAnalysis = lazy(() => import('./modules/reports/ItemSalesAnalysis'));
 const CashierSalesItemsReport = lazy(() => import('./modules/retail/reports/CashierSalesItemsReport'));
+const PosBookingsReportPage = lazy(() => import('./modules/retail/reports/PosBookingsReportPage'));
 const PurchaseAnalysisReport = lazy(() => import('./modules/purchases/PurchaseAnalysisReport'));
 // 🏭 مديول التصنيع (Manufacturing - Lazy Loaded)
 const WorkOrderManager = lazy(() => import('./modules/manufacturing/components/WorkOrderManager'));
@@ -869,6 +870,7 @@ const MainLayout = () => {
                 <Route path="/pos/shifts-history" element={<PosBackofficeGuard><CashierShiftsHistory /></PosBackofficeGuard>} /> 
                 <Route path="/reports/shifts" element={<PosBackofficeGuard><CashierShiftsHistory /></PosBackofficeGuard>} /> 
                 <Route path="/reports/cashier-sales" element={<PosBackofficeGuard><CashierSalesItemsReport /></PosBackofficeGuard>} />
+                <Route path="/reports/pos-bookings" element={<PosBackofficeGuard><PosBookingsReportPage /></PosBackofficeGuard>} />
                 <Route path="/retail/price-checker" element={<ModuleGuard module="retail"><PriceCheckerKiosk /></ModuleGuard>} /> 
                 <Route path="/retail/customer-display" element={<CustomerFacingScreen />} />
                 <Route path="/retail/promotions" element={<ModuleGuard module="retail"><PromotionsManager /></ModuleGuard>} />

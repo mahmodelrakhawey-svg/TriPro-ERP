@@ -101,6 +101,7 @@ import {
   Repeat,
   FileSpreadsheet,
   Receipt,
+  CalendarCheck,
 } from 'lucide-react';
 import { secureStorage } from '../utils/securityMiddleware';
 
@@ -364,6 +365,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { to: '/retail-pos', label: 'نقطة بيع التجزئة (هايبرماركت)', icon: ShoppingCart, color: 'text-rose-400', module: 'retail', permission: 'retail.pos' },
     { to: '/pos/shifts-history', label: 'سجل إغلاق الورديات والمطابقة (Z-Report)', icon: Receipt, color: 'text-emerald-400', module: 'retail', permission: 'sales.view' },
     { to: '/reports/cashier-sales', label: 'تقرير مبيعات الكاشير والأصناف', icon: Users, color: 'text-amber-400', module: 'retail', permission: 'sales.view' },
+    { to: '/reports/pos-bookings', label: 'تقرير حجوزات الكاشير (منفذ / غير منفذ)', icon: CalendarCheck, color: 'text-teal-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/price-checker', label: 'كاشف الأسعار الذاتي للمتسوقين', icon: Barcode, color: 'text-cyan-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/promotions', label: 'العروض الترويجية والخصومات (BOGO)', icon: Sparkles, color: 'text-amber-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/customer-display', label: 'شاشة العميل المزدوجة (Dual Screen)', icon: Monitor, color: 'text-purple-400', module: 'retail', permission: 'sales.view' },

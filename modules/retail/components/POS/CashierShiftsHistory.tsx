@@ -6,7 +6,9 @@ import { useToast } from '../../../../context/ToastContext';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
 import { printHtmlDocument } from '../../../../utils/printHtml';
 import { getCategoryPathLabel } from '../../../../utils/categoryTree';
+import { getLocalDateString } from '../../../../utils/formatters';
 import { POS_FRONTLINE_ROLES } from '../../../../utils/permissionEngine';
+import PosBookingsReportModal from './PosBookingsReportModal';
 import {
   Clock,
   Printer,
@@ -75,6 +77,7 @@ interface ShiftRecord {
   total_paid_ins?: number;
   total_paid_outs?: number;
   total_safe_drops?: number;
+  total_custodian_advances?: number;
   total_cash_returns?: number;
   total_cash_deposits_in?: number;
   total_wallet_deposits_in?: number;
@@ -161,9 +164,10 @@ export default function CashierShiftsHistory() {
   const [startDate, setStartDate] = useState<string>(() => {
     const d = new Date();
     d.setDate(d.getDate() - 7);
-    return d.toISOString().split('T')[0];
+    return getLocalDateString(d);
   });
-  const [endDate, setEndDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [endDate, setEndDate] = useState<string>(() => getLocalDateString());
+  const [isBookingsModalOpen, setIsBookingsModalOpen] = useState<boolean>(false);
   const [shiftPeriod, setShiftPeriod] = useState<'ALL' | 'MORNING' | 'EVENING'>('ALL');
   const [shiftStatus, setShiftStatus] = useState<'ALL' | 'CLOSED' | 'OPEN'>('ALL');
   const [diffFilter, setDiffFilter] = useState<'ALL' | 'BALANCED' | 'DEFICIT' | 'SURPLUS'>('ALL');
@@ -245,11 +249,19 @@ export default function CashierShiftsHistory() {
       if (selectedCashierId && selectedCashierId !== 'ALL') {
         query = query.eq('user_id', selectedCashierId);
       }
-      if (startDate) {
-        query = query.gte('start_time', `${startDate}T00:00:00`);
-      }
-      if (endDate) {
-        query = query.lte('start_time', `${endDate}T23:59:59`);
+      if (startDate && endDate) {
+        const startIso = new Date(`${startDate}T00:00:00.000`).toISOString();
+        const endIso = new Date(`${endDate}T23:59:59.999`).toISOString();
+        // تشمل الورديات التي بدأت في الفترة أو أُغلقت خلال الفترة (لمنع اختفاء الورديات الممتدة عبر الأيام)
+        query = query.or(
+          `and(start_time.gte.${startIso},start_time.lte.${endIso}),and(end_time.gte.${startIso},end_time.lte.${endIso})`
+        );
+      } else if (startDate) {
+        const startIso = new Date(`${startDate}T00:00:00.000`).toISOString();
+        query = query.or(`start_time.gte.${startIso},end_time.gte.${startIso}`);
+      } else if (endDate) {
+        const endIso = new Date(`${endDate}T23:59:59.999`).toISOString();
+        query = query.lte('start_time', endIso);
       }
       if (shiftStatus !== 'ALL') {
         query = query.eq('status', shiftStatus);
@@ -322,6 +334,7 @@ export default function CashierShiftsHistory() {
         total_paid_ins: Number(s.total_paid_ins || 0),
         total_paid_outs: Number(s.total_paid_outs || 0),
         total_safe_drops: Number(s.total_safe_drops || 0),
+        total_custodian_advances: Number(s.total_custodian_advances || 0),
         total_cash_returns: Number(s.total_cash_returns || 0),
         total_cash_deposits_in: Number(s.total_cash_deposits_in || 0),
         total_wallet_deposits_in: Number(s.total_wallet_deposits_in || 0),
@@ -481,6 +494,7 @@ export default function CashierShiftsHistory() {
     const paidIns = shift.total_paid_ins || 0;
     const paidOuts = shift.total_paid_outs || 0;
     const safeDrops = shift.total_safe_drops || 0;
+    const custodianAdvances = shift.total_custodian_advances || 0;
     const cashReturns = shift.total_cash_returns || 0;
 
     const cashDepositsIn = (shift as any).total_cash_deposits_in || (shift as any).cash_deposits_in || 0;
@@ -496,7 +510,7 @@ export default function CashierShiftsHistory() {
 
     const expected = shift.expected_cash !== undefined
       ? shift.expected_cash
-      : Math.max(0, (openFloat + cashSales + paidIns + cashDepositsIn) - (paidOuts + safeDrops + cashReturns + cashDepositsRefund));
+      : Math.max(0, (openFloat + cashSales + paidIns + cashDepositsIn) - (paidOuts + safeDrops + custodianAdvances + cashReturns + cashDepositsRefund));
 
     const actual = shift.actual_cash ?? 0;
     const diff = shift.difference ?? (actual - expected);
@@ -571,6 +585,7 @@ export default function CashierShiftsHistory() {
         <div class="flex"><span>(+) تزويد نقدية فكة بالدرج:</span><span>${paidIns.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>(-) مصروفات نثرية منصرفة:</span><span>${paidOuts.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>(-) توريدات نقدية للخزينة:</span><span>${safeDrops.toFixed(2)} ${currencySymbol}</span></div>
+        <div class="flex"><span>(-) عهد نقدية مسحوبة من الدرج:</span><span>${custodianAdvances.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>(-) رد عربونات حجز ملغاة نقداً:</span><span>${cashDepositsRefund.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>(-) مرتجعات مبيعات نقدية:</span><span>${cashReturns.toFixed(2)} ${currencySymbol}</span></div>
         <div class="divider"></div>
@@ -1042,7 +1057,8 @@ export default function CashierShiftsHistory() {
               const typeName = t.transaction_type.includes('ADVANCE_DEPOSIT') ? 'استلام عربون حجز' :
                                t.transaction_type.includes('REFUND_DEPOSIT') ? 'رد عربون ملغي' :
                                t.transaction_type === 'PAID_IN' ? 'تزويد فكة' :
-                               t.transaction_type === 'PAID_OUT_EXPENSE' ? 'مصروف نثري' : 'توريد للخزينة';
+                               t.transaction_type === 'PAID_OUT_EXPENSE' ? 'مصروف نثري' :
+                               (t.transaction_type === 'CUSTODIAN_ADVANCE' || t.transaction_type === 'CUSTODIAN') ? 'سحب عهدة نقدية' : 'توريد للخزينة';
               const bg = isDepIn ? '#dcfce7; color:#166534;' : isRefund ? '#ffedd5; color:#9a3412;' : '#ffe4e6; color:#9f1239;';
               const method = t.payment_method === 'WALLET' ? 'فودافون كاش' : t.payment_method === 'INSTAPAY' ? 'إنستاباي' : t.payment_method === 'CARD' ? 'فيزا/شبكة' : 'نقداً';
               return `
@@ -1107,7 +1123,8 @@ export default function CashierShiftsHistory() {
       'عربونات مستلمة': s.total_deposits_in || 0,
       'رد عربونات ملغاة': s.total_deposits_refund || 0,
       'عربونات مستهلكة بالحجز': s.total_redeemed_deposits || 0,
-      'مصروفات وسحوبات': (s.total_paid_outs || 0) + (s.total_safe_drops || 0),
+      'سحوبات عهد نقدية': s.total_custodian_advances || 0,
+      'توريد للخزينة ومصروفات': (s.total_paid_outs || 0) + (s.total_safe_drops || 0),
       'المتوقع بالدرج': s.expected_cash ?? 0,
       'الفعلي المحصور': s.actual_cash ?? 0,
       'الفارق': s.difference ?? 0,
@@ -1162,6 +1179,15 @@ export default function CashierShiftsHistory() {
               <span>ترحيل الورديات المعلقة ({unpostedCount})</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setIsBookingsModalOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-sm transition"
+            title="استعراض وطباعة تقرير الحجوزات المنفذة والغير منفذة"
+          >
+            <CheckCircle2 size={14} />
+            <span>الحجوزات (منفذ / غير منفذ)</span>
+          </button>
           <button
             onClick={fetchShifts}
             disabled={loading}
@@ -1401,7 +1427,12 @@ export default function CashierShiftsHistory() {
                         <div className="text-slate-700 mt-0.5">
                           <span className="text-slate-400">إلى: </span>
                           {s.end_time ? (
-                            <span className="font-bold">{new Date(s.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
+                            <span className="font-bold">
+                              {new Date(s.end_time).toLocaleDateString('ar-EG') !== new Date(s.start_time).toLocaleDateString('ar-EG')
+                                ? `${new Date(s.end_time).toLocaleDateString('ar-EG')} `
+                                : ''}
+                              {new Date(s.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                            </span>
                           ) : (
                             <span className="text-emerald-600 font-bold bg-emerald-50 px-1.5 py-0.2 rounded">مفتوحة حالياً</span>
                           )}
@@ -1415,12 +1446,23 @@ export default function CashierShiftsHistory() {
 
                       {/* Gross Sales */}
                       <td className="p-3 text-center font-mono font-bold text-blue-700">
-                        {(s.total_gross_sales || 0).toFixed(2)}
+                        <div>{(s.total_gross_sales || 0).toFixed(2)}</div>
+                        {((s.total_redeemed_deposits || 0) > 0 || (s.total_credit_sales || 0) > 0) && (
+                          <div className="text-[9px] text-slate-500 font-normal mt-0.5">
+                            {(s.total_redeemed_deposits || 0) > 0 ? `عربون: ${(s.total_redeemed_deposits || 0).toFixed(0)} ` : ''}
+                            {(s.total_credit_sales || 0) > 0 ? `آجل: ${(s.total_credit_sales || 0).toFixed(0)}` : ''}
+                          </div>
+                        )}
                       </td>
 
                       {/* Cash Sales */}
                       <td className="p-3 text-center font-mono font-bold text-emerald-700">
-                        {(s.total_cash_sales || 0).toFixed(2)}
+                        <div>{(s.total_cash_sales || 0).toFixed(2)}</div>
+                        {(s.total_cash_deposits_in || 0) > 0 && (
+                          <div className="text-[9px] text-teal-600 font-normal mt-0.5">
+                            +عربون: {(s.total_cash_deposits_in || 0).toFixed(0)}
+                          </div>
+                        )}
                       </td>
 
                       {/* Non-Cash */}
@@ -1430,7 +1472,12 @@ export default function CashierShiftsHistory() {
 
                       {/* Actual Count */}
                       <td className="p-3 text-center font-mono font-bold text-slate-900">
-                        {s.actual_cash !== undefined ? s.actual_cash.toFixed(2) : '—'}
+                        <div>{s.actual_cash !== undefined ? s.actual_cash.toFixed(2) : '—'}</div>
+                        {((s.total_safe_drops || 0) + (s.total_custodian_advances || 0) + (s.total_paid_outs || 0)) > 0 && (
+                          <div className="text-[9px] text-rose-600 font-normal mt-0.5">
+                            منصرف/توريد/عهد: -{((s.total_safe_drops || 0) + (s.total_custodian_advances || 0) + (s.total_paid_outs || 0)).toFixed(0)}
+                          </div>
+                        )}
                       </td>
 
                       {/* Difference Badge */}
@@ -1455,15 +1502,28 @@ export default function CashierShiftsHistory() {
                       {/* Linked Journal Entry */}
                       <td className="p-3 text-center">
                         {s.closing_journal_entry_id ? (
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/general-journal?search=${s.id.substring(0, 4)}`)}
-                            className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-blue-600 hover:text-blue-800 hover:underline"
-                            title="الانتقال لعرض القيد في اليومية العامة"
-                          >
-                            <FileText size={12} />
-                            <span>مُرحّل ✔️</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/general-journal?search=${s.id.substring(0, 4)}`)}
+                              className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-blue-600 hover:text-blue-800 hover:underline"
+                              title="الانتقال لعرض القيد في اليومية العامة"
+                            >
+                              <FileText size={12} />
+                              <span>مُرحّل ✔️</span>
+                            </button>
+                            {s.status === 'CLOSED' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRepostShift(s)}
+                                disabled={repostingShiftId === s.id}
+                                className="p-1 text-slate-400 hover:text-amber-600 rounded transition"
+                                title="إعادة احتساب وترحيل قيد الوردية"
+                              >
+                                {repostingShiftId === s.id ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                              </button>
+                            )}
+                          </div>
                         ) : (s.total_gross_sales === 0 && (s.actual_cash || 0) === 0 && (s.total_paid_ins || 0) === 0 && (s.total_paid_outs || 0) === 0) ? (
                           <span
                             className="inline-block px-2 py-0.5 rounded text-[10px] bg-slate-100 text-slate-500 font-bold"
@@ -1818,6 +1878,9 @@ export default function CashierShiftsHistory() {
                           } else if (dt.transaction_type === 'PAID_OUT_EXPENSE') {
                             badgeColor = 'bg-rose-100 text-rose-800';
                             typeLabel = 'مصروف نثري';
+                          } else if (dt.transaction_type === 'CUSTODIAN_ADVANCE' || dt.transaction_type === 'CUSTODIAN') {
+                            badgeColor = 'bg-purple-100 text-purple-800';
+                            typeLabel = 'سحب عهدة نقدية';
                           } else if (dt.transaction_type === 'SAFE_DROP') {
                             badgeColor = 'bg-amber-100 text-amber-800';
                             typeLabel = 'توريد للخزينة';
@@ -1880,6 +1943,20 @@ export default function CashierShiftsHistory() {
           </div>
         </div>
       )}
+
+      <PosBookingsReportModal
+        isOpen={isBookingsModalOpen}
+        onClose={() => setIsBookingsModalOpen(false)}
+        orgId={
+          (selectedOrgId && selectedOrgId !== 'ALL' ? selectedOrgId : '') ||
+          currentSelectedOrgId ||
+          (organization as { id?: string } | null)?.id ||
+          currentUser?.organization_id ||
+          ''
+        }
+        orgName={(organization as { name?: string } | null)?.name || 'TriPro POS'}
+        currencySymbol={currencySymbol}
+      />
     </div>
   );
 }

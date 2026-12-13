@@ -65,6 +65,7 @@ export const RetailPosShiftCloseModal: React.FC<RetailPosShiftCloseModalProps> =
   const paidIns = Number(shiftSummary.paid_ins || 0);
   const paidOuts = Number(shiftSummary.paid_outs || shiftSummary.petty_cash || 0);
   const safeDrops = Number(shiftSummary.safe_drops || shiftSummary.cash_drops || 0);
+  const custodianAdvances = Number(shiftSummary.custodian_advances || 0);
   const cashReturns = Number(shiftSummary.cash_returns || 0);
 
   // تفاصيل العربونات والحجوزات (المستلمة والمردودة والمستهلكة)
@@ -83,7 +84,7 @@ export const RetailPosShiftCloseModal: React.FC<RetailPosShiftCloseModalProps> =
   const expectedCash = Number(
     shiftSummary.expected_cash !== undefined
       ? shiftSummary.expected_cash
-      : Math.max(0, (openingBalance + cashSales + paidIns + cashDepositsIn) - (paidOuts + safeDrops + cashReturns + cashDepositsRefund))
+      : Math.max(0, (openingBalance + cashSales + paidIns + cashDepositsIn) - (paidOuts + safeDrops + custodianAdvances + cashReturns + cashDepositsRefund))
   );
 
   const cashDiff = actualCash - expectedCash;
@@ -180,6 +181,7 @@ export const RetailPosShiftCloseModal: React.FC<RetailPosShiftCloseModalProps> =
         <div class="flex"><span>(+) تزويد نقدية فكة بالدرج:</span><span>${paidIns.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>(-) مصروفات نثرية منصرفة:</span><span>${paidOuts.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>(-) توريدات نقدية للخزينة:</span><span>${safeDrops.toFixed(2)} ${currencySymbol}</span></div>
+        <div class="flex"><span>(-) عهد نقدية مسحوبة من الدرج:</span><span>${custodianAdvances.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>(-) رد عربونات حجز ملغاة نقداً:</span><span>${cashDepositsRefund.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>(-) مرتجعات مبيعات نقدية:</span><span>${cashReturns.toFixed(2)} ${currencySymbol}</span></div>
         <div class="divider"></div>
@@ -311,12 +313,15 @@ export const RetailPosShiftCloseModal: React.FC<RetailPosShiftCloseModalProps> =
                   </span>
                 </div>
 
-                {/* 6. Safe Drops */}
+                {/* 6. Safe Drops & Custody */}
                 <div className="bg-amber-950/30 p-2 rounded-xl border border-amber-900/40">
-                  <span className="block text-amber-400 text-[10px] font-bold mb-0.5">توريدات للخزينة</span>
+                  <span className="block text-amber-400 text-[10px] font-bold mb-0.5">توريدات للخزينة والعهد</span>
                   <span className="font-mono font-bold text-xs text-amber-300">
-                    -{safeDrops.toFixed(2)}
+                    -{(safeDrops + custodianAdvances).toFixed(2)}
                   </span>
+                  {custodianAdvances > 0 && (
+                    <span className="block text-[9px] text-purple-300 mt-0.5">منها عهد: {custodianAdvances.toFixed(2)}</span>
+                  )}
                 </div>
 
                 {/* 7. Cash Deposits Refund */}

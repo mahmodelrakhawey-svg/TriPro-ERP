@@ -10,6 +10,7 @@ import { useToast } from '../../../../context/ToastContext';
 import { supabase } from '../../../../supabaseClient';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
 import { printHtmlDocument } from '../../../../utils/printHtml';
+import { fetchPosBookings, type PosBookingRecord } from '../../services/posBookingsService';
 
 export type CashDropPayoutType = 
   | 'EXPENSE' 
@@ -34,6 +35,11 @@ export interface DepositDetailsPayload {
   bookingNotes?: string;
 }
 
+export interface CashDropMetaPayload {
+  relatedBookingId?: string;
+  accountLabel?: string;
+}
+
 interface CashDropModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -44,12 +50,15 @@ interface CashDropModalProps {
     payoutType: CashDropPayoutType,
     expenseAccountId?: string,
     targetAccountId?: string,
-    depositDetails?: DepositDetailsPayload
+    depositDetails?: DepositDetailsPayload,
+    meta?: CashDropMetaPayload
   ) => void;
   currentDrawerTotal: number;
   cashierName: string;
   organizationId?: string;
   orgName?: string;
+  initialPayoutType?: CashDropPayoutType;
+  prefillBooking?: PosBookingRecord | null;
 }
 
 const PAYOUT_TYPES: { value: CashDropPayoutType; label: string; icon: React.ReactNode; color: string; desc: string }[] = [
@@ -104,7 +113,9 @@ export default function CashDropModal({
   currentDrawerTotal,
   cashierName,
   organizationId,
-  orgName
+  orgName,
+  initialPayoutType,
+  prefillBooking
 }: CashDropModalProps) {
   const { showToast } = useToast();
 
@@ -117,9 +128,13 @@ export default function CashDropModal({
   const [payoutType, setPayoutType] = useState<CashDropPayoutType>('VAULT_TRANSFER');
   const [selectedExpenseAccount, setSelectedExpenseAccount] = useState<string>('');
   const [selectedTargetAccount, setSelectedTargetAccount] = useState<string>('');
+  const [selectedCustodyAccount, setSelectedCustodyAccount] = useState<string>('');
 
   const [expenseAccounts, setExpenseAccounts] = useState<AccountOption[]>([]);
   const [vaultAccounts, setVaultAccounts] = useState<AccountOption[]>([]);
+  const [custodyAccounts, setCustodyAccounts] = useState<AccountOption[]>([]);
+  const [pendingBookings, setPendingBookings] = useState<PosBookingRecord[]>([]);
+  const [selectedRefundBookingId, setSelectedRefundBookingId] = useState<string>('');
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [confirmOverdraft, setConfirmOverdraft] = useState(false);
   const [touchNumpadTarget, setTouchNumpadTarget] = useState<'amount' | 'customerPhone' | null>(null);
@@ -129,30 +144,76 @@ export default function CashDropModal({
     setConfirmOverdraft(false);
   }, [amount, payoutType, isOpen]);
 
-  // جلب الحسابات عند فتح النافذة
+  // تطبيق القيم المبدئية عند الفتح من تقرير الحجوزات أو من اختصار محدد
+  useEffect(() => {
+    if (!isOpen) return;
+    if (prefillBooking) {
+      setPayoutType('REFUND_DEPOSIT_OUT');
+      setSelectedRefundBookingId(prefillBooking.id);
+      setReceiverName(prefillBooking.customerName || '');
+      setCustomerPhone(prefillBooking.customerPhone || '');
+      setAmount(String(prefillBooking.amount || ''));
+      const methodUpper = String(prefillBooking.paymentMethod || 'CASH').toUpperCase();
+      setDepositPaymentMethod(
+        methodUpper === 'WALLET' || methodUpper === 'INSTAPAY' ? (methodUpper as DepositPaymentMethod) : 'CASH'
+      );
+      setReason(`إلغاء حجز (${prefillBooking.referenceNumber}) — ${prefillBooking.bookingNotes || ''}`);
+    } else if (initialPayoutType) {
+      setPayoutType(initialPayoutType);
+      setSelectedRefundBookingId('');
+    } else {
+      setSelectedRefundBookingId('');
+    }
+  }, [isOpen, initialPayoutType, prefillBooking]);
+
+  // جلب الحسابات والحجوزات المفتوحة عند فتح النافذة
   useEffect(() => {
     if (!isOpen || !organizationId) return;
     const fetchAccounts = async () => {
       setLoadingAccounts(true);
       try {
-        const { data: expData } = await supabase
-          .from('accounts')
-          .select('id, name, code')
-          .or(`organization_id.eq.${organizationId},organization_id.is.null`)
-          .eq('is_active', true)
-          .like('code', '5%')
-          .order('code');
+        const [{ data: expData }, { data: vaultData }, { data: custodyData }, bookingsList] = await Promise.all([
+          supabase
+            .from('accounts')
+            .select('id, name, code')
+            .or(`organization_id.eq.${organizationId},organization_id.is.null`)
+            .eq('is_active', true)
+            .or('is_group.eq.false,is_group.is.null')
+            .like('code', '5%')
+            .order('code'),
+          supabase
+            .from('accounts')
+            .select('id, name, code')
+            .or(`organization_id.eq.${organizationId},organization_id.is.null`)
+            .eq('is_active', true)
+            .or('is_group.eq.false,is_group.is.null')
+            .or('code.like.12%,code.like.11%,code.like.101%')
+            .order('code'),
+          supabase
+            .from('accounts')
+            .select('id, name, code')
+            .or(`organization_id.eq.${organizationId},organization_id.is.null`)
+            .eq('is_active', true)
+            .or('is_group.eq.false,is_group.is.null')
+            .or('code.in.(1224,122401,1222,1104),name.ilike.%عهد%,name.ilike.%سلف%')
+            .order('code'),
+          fetchPosBookings({ orgId: organizationId }).catch(() => [] as PosBookingRecord[]),
+        ]);
 
-        const { data: vaultData } = await supabase
-          .from('accounts')
-          .select('id, name, code')
-          .or(`organization_id.eq.${organizationId},organization_id.is.null`)
-          .eq('is_active', true)
-          .or('code.like.12%,code.like.11%,code.like.101%')
-          .order('code');
-
+        const vaults = (vaultData || []) as AccountOption[];
+        const custs = ((custodyData && custodyData.length > 0) ? custodyData : vaults) as AccountOption[];
         setExpenseAccounts((expData || []) as AccountOption[]);
-        setVaultAccounts((vaultData || []) as AccountOption[]);
+        setVaultAccounts(vaults);
+        setCustodyAccounts(custs);
+        setPendingBookings((bookingsList || []).filter((b) => b.status === 'PENDING'));
+
+        if (custs.length > 0) {
+          const preferred =
+            custs.find((a) => a.code === '1224') ||
+            custs.find((a) => a.name.includes('عهد')) ||
+            custs[0];
+          setSelectedCustodyAccount((prev) => prev || preferred.id);
+        }
       } catch (err) {
         logger.warn('Could not load accounts for CashDropModal:', err);
       } finally {
@@ -166,15 +227,17 @@ export default function CashDropModal({
   useEffect(() => {
     setSelectedExpenseAccount('');
     setSelectedTargetAccount('');
-    setReason(
-      payoutType === 'VAULT_TRANSFER'     ? 'توريد نقدية فائضة لخزينة الإدارة' :
-      payoutType === 'CUSTODIAN'          ? 'سحب عهدة نقدية' :
-      payoutType === 'PAID_IN'            ? 'تزويد نقدية فكة بالدرج' :
-      payoutType === 'ADVANCE_DEPOSIT_IN' ? 'استلام عربون حجز مسبق' :
-      payoutType === 'REFUND_DEPOSIT_OUT' ? 'رد عربون حجز ملغي للعميل' :
-      ''
-    );
-  }, [payoutType]);
+    if (!prefillBooking) {
+      setReason(
+        payoutType === 'VAULT_TRANSFER'     ? 'توريد نقدية فائضة لخزينة الإدارة' :
+        payoutType === 'CUSTODIAN'          ? 'سحب عهدة نقدية' :
+        payoutType === 'PAID_IN'            ? 'تزويد نقدية فكة بالدرج' :
+        payoutType === 'ADVANCE_DEPOSIT_IN' ? 'استلام عربون حجز مسبق' :
+        payoutType === 'REFUND_DEPOSIT_OUT' ? 'رد عربون حجز ملغي للعميل' :
+        ''
+      );
+    }
+  }, [payoutType, prefillBooking]);
 
   if (!isOpen) return null;
 
@@ -272,6 +335,10 @@ export default function CashDropModal({
       showToast('يرجى اختيار الخزينة المستهدفة', 'error');
       return;
     }
+    if (payoutType === 'CUSTODIAN' && !selectedCustodyAccount) {
+      showToast('يرجى اختيار حساب العهدة المحمّل', 'error');
+      return;
+    }
     if (payoutType === 'CUSTODIAN' && !receiverName.trim()) {
       showToast('يرجى إدخال اسم المستلم (صاحب العهدة)', 'error');
       return;
@@ -292,6 +359,11 @@ export default function CashDropModal({
       ? `${selectedType.label} - [${methodLabels[depositPaymentMethod]}] ${receiverName ? 'للعميل: ' + receiverName : ''} ${customerPhone ? '(' + customerPhone + ')' : ''} ${reason ? ' | ' + reason : ''}`
       : (reason || selectedType.label);
 
+    const chosenCustodyAcc = custodyAccounts.find((a) => a.id === selectedCustodyAccount);
+    const custodyAccountLabel = chosenCustodyAcc
+      ? `${chosenCustodyAcc.code} — ${chosenCustodyAcc.name}`
+      : 'حساب العهد (1224)';
+
     onConfirm(
       numAmount,
       finalReason,
@@ -299,17 +371,21 @@ export default function CashDropModal({
       payoutType,
       payoutType === 'EXPENSE' ? selectedExpenseAccount : undefined,
       payoutType === 'VAULT_TRANSFER' ? selectedTargetAccount :
-      payoutType === 'CUSTODIAN'      ? selectedTargetAccount || undefined : undefined,
+      payoutType === 'CUSTODIAN'      ? selectedCustodyAccount || undefined : undefined,
       isDepositAction ? {
         paymentMethod: depositPaymentMethod,
         customerPhone: customerPhone || undefined,
         deliveryDate: deliveryDate || undefined,
         bookingNotes: reason || undefined
-      } : undefined
+      } : undefined,
+      {
+        relatedBookingId: payoutType === 'REFUND_DEPOSIT_OUT' && selectedRefundBookingId ? selectedRefundBookingId : undefined,
+        accountLabel: payoutType === 'CUSTODIAN' ? custodyAccountLabel : undefined,
+      }
     );
 
-    // طباعة الإيصال الفوري للحركات التي تتطلب إثباتاً للعميل أو الإدارة
-    if (isDepositAction || payoutType === 'CUSTODIAN' || payoutType === 'VAULT_TRANSFER') {
+    // طباعة الإيصال الحراري الفوري للحركات غير العهدة (العهدة تفتح إيصال التوقيع الكامل مباشرة)
+    if (isDepositAction || payoutType === 'VAULT_TRANSFER') {
       printThermalVoucher(
         selectedType.label,
         numAmount,
@@ -331,6 +407,7 @@ export default function CashDropModal({
     setDeliveryDate('');
     setSelectedExpenseAccount('');
     setSelectedTargetAccount('');
+    setSelectedRefundBookingId('');
     setDepositPaymentMethod('CASH');
     setPayoutType('VAULT_TRANSFER');
     onClose();
@@ -470,6 +547,39 @@ export default function CashDropModal({
             </div>
           )}
 
+          {/* ── اختيار حجز قائم عند رد العربون الملغي ── */}
+          {payoutType === 'REFUND_DEPOSIT_OUT' && pendingBookings.length > 0 && (
+            <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl space-y-1.5">
+              <label className="block text-xs font-bold text-rose-900">
+                ربط بحجز قائم (غير منفذ) لتحديث حالته تلقائياً إلى ملغي (اختياري):
+              </label>
+              <select
+                value={selectedRefundBookingId}
+                onChange={(e) => {
+                  const bid = e.target.value;
+                  setSelectedRefundBookingId(bid);
+                  const found = pendingBookings.find((b) => b.id === bid);
+                  if (found) {
+                    setReceiverName(found.customerName);
+                    setCustomerPhone(found.customerPhone || '');
+                    setAmount(String(found.amount));
+                    const m = String(found.paymentMethod || 'CASH').toUpperCase();
+                    setDepositPaymentMethod(m === 'WALLET' || m === 'INSTAPAY' ? m : 'CASH');
+                    setReason(`إلغاء حجز (${found.referenceNumber}) — ${found.bookingNotes}`);
+                  }
+                }}
+                className="w-full px-3 py-2 border border-rose-300 rounded-xl text-xs bg-white text-slate-900 font-bold outline-none"
+              >
+                <option value="">— اختر من الحجوزات غير المنفذة —</option>
+                {pendingBookings.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.customerName} ({b.amount.toFixed(2)} ج.م){b.deliveryDate ? ` — تسليم ${b.deliveryDate}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* ── حقول بيانات العميل والحجز (في العربون) ── */}
           {isDepositAction && (
             <div className="grid grid-cols-2 gap-2.5">
@@ -603,27 +713,51 @@ export default function CashDropModal({
             </div>
           )}
 
-          {/* ── اسم المستلم للعهدة (CUSTODIAN) ── */}
+          {/* ── اسم المستلم وحساب العهدة (CUSTODIAN) ── */}
           {payoutType === 'CUSTODIAN' && (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">اسم مستلم العهدة (الموظف / المشرف) *</label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  required
-                  value={receiverName}
-                  onChange={e => setReceiverName(e.target.value)}
-                  placeholder="اسم الموظف أو المشرف"
-                  className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-purple-400 outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setTouchKeyboardTarget('receiverName')}
-                  className="px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 shrink-0"
-                  title="كتابة اسم المستلم باللمس"
-                >
-                  <Keyboard size={16} />
-                </button>
+            <div className="space-y-3 p-3.5 bg-purple-50/70 border border-purple-200 rounded-2xl">
+              <div>
+                <label className="block text-xs font-bold text-purple-950 mb-1">حساب العهدة المحمّل (أستاذ عام) *</label>
+                {loadingAccounts ? (
+                  <div className="text-xs text-slate-400 py-2">جارٍ تحميل حسابات العهد…</div>
+                ) : (
+                  <select
+                    required
+                    value={selectedCustodyAccount}
+                    onChange={e => setSelectedCustodyAccount(e.target.value)}
+                    className="w-full px-3 py-2 border border-purple-300 rounded-xl text-sm focus:ring-2 focus:ring-purple-500 outline-none bg-white text-slate-900 font-bold"
+                  >
+                    <option value="">— اختر حساب العهدة —</option>
+                    {custodyAccounts.map(a => (
+                      <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-purple-950 mb-1">اسم مستلم العهدة (الموظف / المشرف) *</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={receiverName}
+                    onChange={e => setReceiverName(e.target.value)}
+                    placeholder="اسم الموظف أو المشرف الموقّع على الاستلام"
+                    className="flex-1 px-3 py-2 border border-purple-300 rounded-xl text-sm bg-white text-slate-900 focus:ring-2 focus:ring-purple-500 outline-none font-bold"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setTouchKeyboardTarget('receiverName')}
+                    className="px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 shrink-0"
+                    title="كتابة اسم المستلم باللمس"
+                  >
+                    <Keyboard size={16} />
+                  </button>
+                </div>
+                <p className="text-[11px] text-purple-800 mt-1.5 font-medium">
+                  سيتم تحميل المبلغ على حساب العهد المختار وإظهار إيصال رسمي للتوقيع والطباعة فوراً.
+                </p>
               </div>
             </div>
           )}

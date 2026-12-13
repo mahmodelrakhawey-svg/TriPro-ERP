@@ -9,6 +9,9 @@ import { secureStorage } from '../../../../utils/securityMiddleware';
 import SupervisorPinModal from './SupervisorPinModal';
 import CashDropModal from './CashDropModal';
 import PosReturnModal from './PosReturnModal';
+import PosBookingsReportModal from './PosBookingsReportModal';
+import CustodyReceiptModal, { type CustodyReceiptData } from './CustodyReceiptModal';
+import { updatePosBookingStatus, type PosBookingRecord } from '../../services/posBookingsService';
 import SupervisorBadgePrintModal from './SupervisorBadgePrintModal';
 import SplitPaymentModal, { SplitPaymentDetails } from './SplitPaymentModal';
 import ScaleConnectModal from './ScaleConnectModal';
@@ -295,6 +298,13 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   // 💵 Cash Drop State (سحب النقدية أثناء الوردية)
   const [isCashDropOpen, setIsCashDropOpen] = useState(false);
   const [cashDrops, setCashDrops] = useState<Array<{ amount: number; reason: string; receiverName: string; time: string; type?: string }>>([]);
+  const [isBookingsModalOpen, setIsBookingsModalOpen] = useState(false);
+  const [activePrefillBooking, setActivePrefillBooking] = useState<PosBookingRecord | null>(null);
+  const [cashDropPrefillBooking, setCashDropPrefillBooking] = useState<PosBookingRecord | null>(null);
+  const [custodyReceiptState, setCustodyReceiptState] = useState<{ isOpen: boolean; receipt: CustodyReceiptData | null }>({
+    isOpen: false,
+    receipt: null,
+  });
 
   // 🔄 POS Returns State (مرتجعات الكاشير بالباركود)
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
@@ -425,6 +435,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     setCouponDiscount(0);
     setCouponInput('');
     setSplitPaymentData(null);
+    setActivePrefillBooking(null);
     setPricingTier('retail');
   };
 
@@ -700,6 +711,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     isBadgePrintOpen || 
     isHeldModalOpen || 
     isCashDropOpen ||
+    isBookingsModalOpen ||
+    custodyReceiptState.isOpen ||
     confirmModalState.isOpen ||
     touchNumpadState.isOpen ||
     touchKeyboardState.isOpen;
@@ -1210,7 +1223,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     }
 
     const totalSafeDrops = cashDrops
-      .filter(d => !d.type || d.type === 'SAFE_DROP')
+      .filter(d => !d.type || d.type === 'SAFE_DROP' || d.type === 'CUSTODIAN_ADVANCE')
       .reduce((sum, d) => sum + Number(d.amount || 0), 0);
     const financials = await getLiveShiftFinancials(supabase, shift, currentUser?.id, totalSafeDrops);
     setShiftFinancials(financials);
@@ -1227,7 +1240,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     if (!activeShift) return;
     try {
       const totalSafeDrops = cashDrops
-        .filter(d => !d.type || d.type === 'SAFE_DROP')
+        .filter(d => !d.type || d.type === 'SAFE_DROP' || d.type === 'CUSTODIAN_ADVANCE')
         .reduce((sum, d) => sum + Number(d.amount || 0), 0);
       const { summary, calculatedExpectedCash } = await calculateClosingShiftSummary(
         supabase,
@@ -1516,6 +1529,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       setCouponInput('');
       setIsSplitPaymentOpen(false);
       setSplitPaymentData(null);
+      setActivePrefillBooking(null);
 
       // Auto trigger print after render
       setTimeout(() => {
@@ -1571,7 +1585,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             setIsBadgePrintOpen(true);
           }
         }}
-        onOpenCashDrop={() => setIsCashDropOpen(true)}
+        onOpenCashDrop={() => {
+          setCashDropPrefillBooking(null);
+          setIsCashDropOpen(true);
+        }}
+        onOpenBookingsReport={() => setIsBookingsModalOpen(true)}
         onOpenHeldModal={() => setIsHeldModalOpen(true)}
         heldOrdersCount={heldOrders.length}
         onSyncProducts={handleSyncProducts}
@@ -1841,11 +1859,16 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       {/* 💵 Cash Drop Modal */}
       <CashDropModal
         isOpen={isCashDropOpen}
-        onClose={() => setIsCashDropOpen(false)}
+        onClose={() => {
+          setIsCashDropOpen(false);
+          setCashDropPrefillBooking(null);
+        }}
         organizationId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id}
-        onConfirm={async (amt, reason, receiver, payoutType, expenseAccountId, targetAccountId, depositDetails) => {
+        prefillBooking={cashDropPrefillBooking}
+        onConfirm={async (amt, reason, receiver, payoutType, expenseAccountId, targetAccountId, depositDetails, meta) => {
           const isDeposit = payoutType === 'ADVANCE_DEPOSIT_IN';
           const isRefund = payoutType === 'REFUND_DEPOSIT_OUT';
+          const isCustody = payoutType === 'CUSTODIAN';
           const paymentMethod = depositDetails?.paymentMethod || 'CASH';
           const isCashFlow = (!isDeposit && !isRefund) || paymentMethod === 'CASH';
 
@@ -1862,7 +1885,9 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             if (paymentMethod === 'WALLET') drawerType = 'REFUND_DEPOSIT_WALLET';
             else if (paymentMethod === 'INSTAPAY') drawerType = 'REFUND_DEPOSIT_INSTAPAY';
             else drawerType = 'REFUND_DEPOSIT_CASH';
-          } else if (payoutType === 'VAULT_TRANSFER' || payoutType === 'CUSTODIAN') {
+          } else if (isCustody) {
+            drawerType = 'CUSTODIAN_ADVANCE';
+          } else if (payoutType === 'VAULT_TRANSFER') {
             drawerType = 'SAFE_DROP';
           }
 
@@ -1879,6 +1904,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           }
 
           let recordedViaRpc = false;
+          let createdTransId: string | null = null;
           try {
             if (activeShift?.id && isValidUUID(activeShift.id)) {
               const resolvedAccountId = payoutType === 'EXPENSE' ? expenseAccountId : targetAccountId;
@@ -1887,15 +1913,15 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               const cleanDeliveryDate = (depositDetails?.deliveryDate && depositDetails.deliveryDate.trim() !== '') ? depositDetails.deliveryDate.trim() : null;
               const cleanBookingNotes = (depositDetails?.bookingNotes && depositDetails.bookingNotes.trim() !== '') ? depositDetails.bookingNotes.trim() : null;
 
-              const { error: drawerErr } = await supabase.rpc('record_pos_drawer_transaction', {
+              const { data: drawerData, error: drawerErr } = await supabase.rpc('record_pos_drawer_transaction', {
                 p_shift_id: activeShift.id,
                 p_transaction_type: drawerType,
                 p_type: drawerType,
                 p_amount: amt,
                 p_reason: reason || payoutType,
                 p_account_id: cleanAccountId,
-                p_custodian_name: (payoutType === 'CUSTODIAN' || isDeposit || isRefund) ? (receiver || null) : null,
-                p_org_id: currentSelectedOrgId || currentUser?.organization_id,
+                p_custodian_name: (isCustody || isDeposit || isRefund) ? (receiver || null) : null,
+                p_org_id: effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id,
                 p_payment_method: paymentMethod,
                 p_customer_phone: cleanCustomerPhone,
                 p_delivery_date: cleanDeliveryDate,
@@ -1905,20 +1931,21 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                 logger.warn('Error recording drawer transaction via RPC:', drawerErr);
               } else {
                 recordedViaRpc = true;
+                createdTransId = typeof drawerData === 'string' ? drawerData : null;
               }
             }
           } catch (drawerErr) {
             logger.warn('Error recording drawer transaction via RPC:', drawerErr);
           }
 
-          // Fallback ONLY when RPC was unavailable, and ONLY for cash drawer flows so non-cash deposits never inflate cash totals
+          // Fallback ONLY when RPC was unavailable, and ONLY for cash drawer flows
           if (!recordedViaRpc && isCashFlow) {
             try {
               const resolvedAccountId = payoutType === 'EXPENSE' ? expenseAccountId : targetAccountId;
               const cleanAccountId = (resolvedAccountId && typeof resolvedAccountId === 'string' && resolvedAccountId.trim() !== '') ? resolvedAccountId.trim() : null;
 
               const { error: dropErr } = await supabase.from('pos_petty_cash_payouts').insert({
-                organization_id: currentSelectedOrgId || currentUser?.organization_id,
+                organization_id: effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id,
                 public_shift_id: (activeShift?.id && isValidUUID(activeShift.id)) ? activeShift.id : null,
                 cashier_id: currentUser?.id,
                 amount: amt,
@@ -1926,7 +1953,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                 reason: reason || payoutType,
                 expense_account_id: payoutType === 'EXPENSE' ? cleanAccountId : null,
                 target_account_id: payoutType !== 'EXPENSE' ? cleanAccountId : null,
-                custodian_name: (payoutType === 'CUSTODIAN' || isDeposit || isRefund) ? (receiver || null) : null,
+                custodian_name: (isCustody || isDeposit || isRefund) ? (receiver || null) : null,
               });
               if (dropErr) {
                 logger.warn('Could not persist cash drop to pos_petty_cash_payouts:', dropErr);
@@ -1936,6 +1963,37 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             }
           }
 
+          // تحديث حالة الحجز المرتبط عند رد العربون الملغي
+          if (isRefund && meta?.relatedBookingId) {
+            await updatePosBookingStatus({
+              transactionId: meta.relatedBookingId,
+              status: 'CANCELLED',
+              fulfilledShiftId: activeShift?.id || null,
+            });
+          }
+
+          // إظهار إيصال استلام العهدة الرسمي للتوقيع والطباعة فوراً
+          if (isCustody) {
+            const refCode = createdTransId
+              ? `CUST-${createdTransId.slice(0, 8).toUpperCase()}`
+              : `CUST-${Date.now().toString().slice(-6)}`;
+            setCustodyReceiptState({
+              isOpen: true,
+              receipt: {
+                referenceNumber: refCode,
+                createdAt: new Date().toISOString(),
+                orgName: organization?.name || 'TriPro POS',
+                terminalName: selectedTerminal?.name || 'جهاز كاشير',
+                cashierName: cashierDisplayName,
+                receiverName: receiver,
+                accountLabel: meta?.accountLabel || 'حساب العهد (1224)',
+                amount: amt,
+                reason: reason || 'سحب عهدة نقدية من الدرج',
+                currencySymbol,
+              },
+            });
+          }
+
           if (activeShift) {
             refreshShiftFinancials(activeShift);
           }
@@ -1943,6 +2001,39 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         currentDrawerTotal={shiftFinancials.drawerCash}
         cashierName={cashierDisplayName}
         orgName={organization?.name || 'TriPro Confectionery & Hypermarket'}
+      />
+
+      {/* 📅 Cashier Bookings Report Modal (المنفذة والغير منفذة) */}
+      <PosBookingsReportModal
+        isOpen={isBookingsModalOpen}
+        onClose={() => setIsBookingsModalOpen(false)}
+        orgId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id || ''}
+        orgName={organization?.name || 'TriPro POS'}
+        currencySymbol={currencySymbol}
+        onFulfillInCart={(booking) => {
+          setIsBookingsModalOpen(false);
+          setActivePrefillBooking(booking);
+          if (cart.length > 0) {
+            setIsSplitPaymentOpen(true);
+          } else {
+            showToast(
+              `تم اختيار حجز (${booking.customerName} — ${booking.amount.toFixed(2)} ${currencySymbol}). أضف أصناف الفاتورة ثم اضغط الدفع المتعدد (F10) لاستهلاك العربون.`,
+              'info'
+            );
+          }
+        }}
+        onRefundBooking={(booking) => {
+          setIsBookingsModalOpen(false);
+          setCashDropPrefillBooking(booking);
+          setIsCashDropOpen(true);
+        }}
+      />
+
+      {/* ✍️ Signed Custody Withdrawal Receipt Modal */}
+      <CustodyReceiptModal
+        isOpen={custodyReceiptState.isOpen}
+        receipt={custodyReceiptState.receipt}
+        onClose={() => setCustodyReceiptState({ isOpen: false, receipt: null })}
       />
 
 
@@ -1994,6 +2085,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         currencySymbol={currencySymbol}
         couponDiscount={couponDiscount}
         couponCode={appliedCoupon?.code}
+        orgId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id || ''}
+        prefillBooking={activePrefillBooking}
         onConfirm={(details) => {
           setSplitPaymentData(details);
           handlePayment(details);

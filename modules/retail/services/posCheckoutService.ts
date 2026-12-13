@@ -11,6 +11,7 @@ import { secureStorage } from '../../../utils/securityMiddleware';
 import { couponService, RetailCoupon } from './couponService';
 import type { PosCartItem } from '../hooks/usePosCart';
 import type { SplitPaymentDetails } from '../components/POS/SplitPaymentModal';
+import { updatePosBookingStatus } from './posBookingsService';
 
 export interface PosCheckoutParams {
   cart: PosCartItem[];
@@ -338,6 +339,16 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     // 3. Record coupon usage if applied
     if (appliedCoupon) {
       await couponService.recordUsage(appliedCoupon.id, effectiveOrgId);
+    }
+
+    // 4. Mark linked POS reservation/booking as FULFILLED when redeemed
+    if (splitData?.bookingTransactionId && orderId) {
+      await updatePosBookingStatus({
+        transactionId: splitData.bookingTransactionId,
+        status: 'FULFILLED',
+        fulfilledOrderId: orderId,
+        fulfilledShiftId: validShiftId,
+      });
     }
   } else {
     // Queue order for offline sync with full split/tax/shift metadata

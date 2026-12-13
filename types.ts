@@ -1081,6 +1081,7 @@ export interface ShiftSummaryData {
   paid_outs?: number;
   petty_cash?: number;
   safe_drops?: number;
+  custodian_advances?: number;
   cash_drops?: number;
   orders_count?: number;
   order_count?: number;

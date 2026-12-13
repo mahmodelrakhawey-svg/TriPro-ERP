@@ -48,6 +48,7 @@ vi.mock('../../../../supabaseClient', () => {
       in: vi.fn(() => chain),
       gte: vi.fn(() => chain),
       lte: vi.fn(() => chain),
+      or: vi.fn(() => chain),
       order: vi.fn(() => chain),
       limit: vi.fn(() => Promise.resolve({ data: rows, error: null })),
       then: (resolve: (val: { data: unknown[]; error: null }) => void) =>

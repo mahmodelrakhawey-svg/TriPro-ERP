@@ -45,6 +45,7 @@ export const ROUTE_TITLES: Record<string, string> = {
   '/item-sales-analysis': 'تحليل مبيعات وربحية الأصناف',
   '/reports/sales-by-user': 'تقرير مبيعات الكاشير والمستخدمين',
   '/reports/cashier-sales': 'تقرير مبيعات الكاشير والأصناف التفصيلي',
+  '/reports/pos-bookings': 'تقرير حجوزات وعربونات الكاشير (المنفذة والغير منفذة)',
   '/sales-reports': 'مركز تقارير المبيعات الشاملة',
 
   // 🛒 المشتريات والموردين

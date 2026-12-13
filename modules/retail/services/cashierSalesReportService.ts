@@ -259,7 +259,7 @@ export async function fetchCashierSalesReportData(params: {
           'id, order_number, created_at, grand_total, subtotal, total_discount, total_tax, status, user_id, cashier_id, shift_id, terminal_id, customer_id, notes, payment_method'
         )
         .eq('organization_id', orgId)
-        .not('status', 'in', '("CANCELLED","DRAFT","draft","cancelled")')
+        .not('status', 'in', '("CANCELLED","DRAFT","VOID","REFUNDED","HELD","draft","cancelled","void","refunded")')
         .gte('created_at', startIso)
         .lte('created_at', endIso)
         .order('created_at', { ascending: false })
