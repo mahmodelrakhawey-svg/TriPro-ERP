@@ -89,4 +89,24 @@ describe('🛡️ Security & Performance Regression Guards', () => {
     expect(sqlPatch).toContain('FOR UPDATE');
     expect(sqlPatch).toContain('validate_tenant_access');
   });
+
+  it('unpost_purchase_invoice & auto_reconcile recursion guard prevents 57014 statement timeout', () => {
+    const fixSql = read('sql_updates/2026-12-14_fix_unpost_purchase_invoice_500_and_reconcile_recursion.sql');
+    expect(fixSql).toContain("app.in_auto_reconcile");
+    expect(fixSql).toContain("app.internal_balance_recalc");
+    expect(fixSql).toContain('IF NOT v_is_internal_recalc');
+    expect(fixSql).toContain('a.balance IS DISTINCT FROM COALESCE(b.calculated_balance, 0)');
+    expect(fixSql).toContain('exchange_rate');
+    expect(fixSql).toContain('REVOKE ALL ON FUNCTION public.auto_reconcile_all_vouchers_with_gl(uuid) FROM PUBLIC, anon;');
+    expect(fixSql).toContain('REVOKE ALL ON FUNCTION public.unpost_purchase_invoice(uuid, uuid) FROM PUBLIC, anon;');
+  });
+
+  it('add_treasury_transfer, unpost_purchase_invoice, and approve_payment_voucher use fast subset account recalc instead of N+1 full-org scan', () => {
+    const fastSql = read('sql_updates/2026-12-14_fix_treasury_transfer_and_recalc_timeout.sql');
+    expect(fastSql).toContain('recalculate_account_balances_subset');
+    expect(fastSql).toContain('PERFORM public.recalculate_account_balances_subset(v_org_id, ARRAY[p_from_account_id, p_to_account_id])');
+    expect(fastSql).toContain('PERFORM public.recalculate_account_balances_subset(v_org_id, v_affected_account_ids)');
+    expect(fastSql).toContain('IF NOT v_is_internal_recalc THEN');
+    expect(fastSql).toContain("AND je.status = 'posted'");
+  });
 });

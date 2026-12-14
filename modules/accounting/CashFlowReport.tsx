@@ -2,7 +2,10 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { supabase } from '../../supabaseClient';
 import { logger } from '../../utils/logger';
 import { useAccounting } from '../../context/AccountingContext';
-import { Wallet, Calendar, Download, Printer, Loader2, Filter, ArrowUpCircle, ArrowDownCircle, AlertTriangle } from 'lucide-react';
+import { useToast } from '../../context/ToastContext';
+import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
+import PaginationBar from '../../components/PaginationBar';
+import { Wallet, Calendar, Download, Printer, Loader2, Filter, ArrowUpCircle, ArrowDownCircle, AlertTriangle, Search } from 'lucide-react';
 import ReportHeader from '../../components/ReportHeader';
 import * as XLSX from 'xlsx';
 
@@ -18,14 +21,18 @@ type Transaction = {
 };
 
 export default function CashFlowReport() {
-  const { accounts, currentUser, selectedFiscalYear, fiscalYearRange } = useAccounting();
+  const { accounts, currentUser, currentSelectedOrgId, selectedFiscalYear, fiscalYearRange } = useAccounting();
+  const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
   const [startDate, setStartDate] = useState(fiscalYearRange.startDate);
   const [endDate, setEndDate] = useState(`${selectedFiscalYear}-12-31`);
   const [selectedAccount, setSelectedAccount] = useState<string>('all');
+  const [searchTerm, setSearchTerm] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [openingBalance, setOpeningBalance] = useState<number>(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
 
   // مزامنة التواريخ تلقائياً عند تغيير السنة المالية المختارة من شريط النظام
   useEffect(() => {
@@ -49,7 +56,7 @@ export default function CashFlowReport() {
   const isRestrictedToSpecificTreasury = !isPrivileged && allowedTreasuries.length > 0;
 
   const cashAccounts = useMemo(() => {
-    const allCash = (accounts || []).filter(acc => 
+    const allCash = (accounts || []).filter(acc =>
       !(acc.isGroup || acc.is_group) &&
       (String(acc.type).toLowerCase() === 'asset') &&
       (acc.code?.startsWith('123') || acc.name?.includes('صندوق') || acc.name?.includes('بنك') || acc.name?.includes('نقد') || acc.name?.includes('خزينة') || acc.name?.includes('خزينه'))
@@ -71,8 +78,12 @@ export default function CashFlowReport() {
     }
   }, [isRestrictedToSpecificTreasury, cashAccounts, selectedAccount]);
 
+  const userRole = currentUser?.role;
+  const userOrgFromProfile = currentUser?.organization_id;
+  const userOrgFromMeta = (currentUser as any)?.user_metadata?.org_id;
+
   const fetchCashFlow = useCallback(async () => {
-    if (currentUser?.role === 'demo') {
+    if (userRole === 'demo') {
       const demoList = [
         { id: 'd1', date: new Date().toISOString().split('T')[0], reference: 'OP-DEMO', description: 'رصيد افتتاحي', accountName: 'الصندوق الرئيسي', debit: 15000, credit: 0, balance: 15000 },
         { id: 'd2', date: new Date().toISOString().split('T')[0], reference: 'INV-DEMO-1', description: 'تحصيل فاتورة مبيعات', accountName: 'الصندوق الرئيسي', debit: 5000, credit: 0, balance: 20000 },
@@ -80,10 +91,11 @@ export default function CashFlowReport() {
       ];
       setOpeningBalance(0);
       setTransactions(demoList);
+      setPage(1);
       return;
     }
 
-    const accountIds = selectedAccount === 'all' 
+    const accountIds = selectedAccount === 'all'
       ? cashAccounts.map(a => a.id)
       : [selectedAccount];
 
@@ -93,18 +105,48 @@ export default function CashFlowReport() {
       }
       setTransactions([]);
       setOpeningBalance(0);
+      setPage(1);
       return;
     }
 
     setErrorMsg(null);
     setLoading(true);
+    setPage(1);
 
     try {
-      // 🚀 جلب مباشر من قاعدة البيانات عبر chunking لمنع اقتطاع القيود (تجاوز حد الـ 1000 قيد)
+      let userOrgId: string | undefined | null =
+        getActiveOrgIdSync(currentSelectedOrgId) ||
+        userOrgFromProfile ||
+        userOrgFromMeta;
+
+      if (!userOrgId) {
+        userOrgId = await resolveActiveOrgId(currentSelectedOrgId);
+      }
+
+      // 🚀 1. جلب الرصيد الافتتاحي عبر RPC السيرفر أولاً لتفادي سحب كل السنوات السابقة عبر الشبكة
+      let openBal = 0;
+      let rpcSucceeded = false;
+
+      if (userOrgId) {
+        try {
+          const { data: rpcBal, error: rpcErr } = await supabase.rpc('get_account_opening_balance_rpc', {
+            p_account_ids: accountIds,
+            p_start_date: startDate || '1970-01-01',
+            p_org_id: userOrgId
+          });
+          if (!rpcErr && rpcBal !== null && rpcBal !== undefined) {
+            openBal = Number(rpcBal) || 0;
+            rpcSucceeded = true;
+          }
+        } catch (rpcEx) {
+          logger.warn('[CashFlowReport] Opening balance RPC fallback:', rpcEx);
+        }
+      }
+
+      // 🚀 2. جلب حركات الفترة المحددة (أو منذ البداية إذا تعذر الـ RPC) عبر chunking لمنع الاقتطاع
       let allLines: Record<string, any>[] = [];
       let from = 0;
       const CHUNK_SIZE = 1000;
-      const userOrgId = currentUser?.organization_id;
 
       while (true) {
         let query = supabase
@@ -117,11 +159,17 @@ export default function CashFlowReport() {
           .eq('journal_entries.status', 'posted')
           .lte('journal_entries.transaction_date', endDate);
 
+        if (rpcSucceeded && startDate) {
+          query = query.gte('journal_entries.transaction_date', startDate);
+        }
+
         if (userOrgId) {
           query = query.eq('journal_entries.organization_id', userOrgId);
         }
 
         const { data: chunk, error: chunkErr } = await query
+          .order('transaction_date', { foreignTable: 'journal_entries', ascending: true })
+          .order('id', { ascending: true })
           .range(from, from + CHUNK_SIZE - 1);
 
         if (chunkErr) throw chunkErr;
@@ -132,8 +180,7 @@ export default function CashFlowReport() {
         from += CHUNK_SIZE;
       }
 
-      // حساب الرصيد الافتتاحي وفرز حركات الفترة
-      let openBal = 0;
+      const accountMap = new Map(accounts.map(a => [a.id, a]));
       const periodTransactions: Transaction[] = [];
 
       allLines.forEach((line: Record<string, any>) => {
@@ -145,18 +192,18 @@ export default function CashFlowReport() {
         const debit = Number(line.debit) || 0;
         const credit = Number(line.credit) || 0;
 
-        if (entryDate < startDate) {
+        if (!rpcSucceeded && startDate && entryDate < startDate) {
           openBal += (debit - credit);
         } else if (entryDate <= endDate) {
-          const acc = accounts.find(a => a.id === line.account_id);
+          const acc = accountMap.get(line.account_id);
           periodTransactions.push({
             id: line.id,
             date: entryDate,
             reference: je.reference || '',
             description: line.description || je.description || '',
             accountName: acc ? acc.name : 'حساب نقدية',
-            debit: debit,
-            credit: credit,
+            debit,
+            credit,
             balance: 0
           });
         }
@@ -166,7 +213,9 @@ export default function CashFlowReport() {
       periodTransactions.sort((a, b) => {
         const timeDiff = new Date(a.date).getTime() - new Date(b.date).getTime();
         if (timeDiff !== 0) return timeDiff;
-        return (a.reference || '').localeCompare(b.reference || '');
+        const refDiff = (a.reference || '').localeCompare(b.reference || '');
+        if (refDiff !== 0) return refDiff;
+        return String(a.id).localeCompare(String(b.id));
       });
 
       // احتساب الرصيد التراكمي خطوة بخطوة
@@ -185,7 +234,7 @@ export default function CashFlowReport() {
     } finally {
       setLoading(false);
     }
-  }, [currentUser, selectedAccount, cashAccounts, accounts, endDate, startDate]);
+  }, [userRole, userOrgFromProfile, userOrgFromMeta, currentSelectedOrgId, selectedAccount, cashAccounts, accounts, endDate, startDate]);
 
   // التحديث التلقائي عند تغيير الحساب أو التواريخ أو انتهاء تحميل الحسابات
   useEffect(() => {
@@ -193,6 +242,25 @@ export default function CashFlowReport() {
       fetchCashFlow();
     }
   }, [fetchCashFlow, cashAccounts.length, selectedAccount]);
+
+  const filteredTransactions = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return transactions;
+    return transactions.filter(t =>
+      (t.reference || '').toLowerCase().includes(q) ||
+      (t.description || '').toLowerCase().includes(q) ||
+      (t.accountName || '').toLowerCase().includes(q) ||
+      (t.date || '').includes(q)
+    );
+  }, [transactions, searchTerm]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTransactions.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+
+  const paginatedTransactions = useMemo(() => {
+    const startIdx = (safePage - 1) * pageSize;
+    return filteredTransactions.slice(startIdx, startIdx + pageSize);
+  }, [filteredTransactions, safePage, pageSize]);
 
   const handleExportExcel = () => {
     const wb = XLSX.utils.book_new();
@@ -202,18 +270,18 @@ export default function CashFlowReport() {
       [`الرصيد الافتتاحي: ${openingBalance.toLocaleString()}`],
       [''],
       ['التاريخ', 'المرجع', 'الحساب', 'البيان', 'وارد (مدين)', 'صادر (دائن)', 'الرصيد'],
-      ...transactions.map(t => [
-        t.date, 
-        t.reference, 
-        t.accountName, 
-        t.description, 
-        t.debit, 
-        t.credit, 
+      ...filteredTransactions.map(t => [
+        t.date,
+        t.reference,
+        t.accountName,
+        t.description,
+        t.debit,
+        t.credit,
         t.balance
       ]),
     ];
     const ws = XLSX.utils.aoa_to_sheet(data);
-    XLSX.utils.book_append_sheet(wb, ws, "Cash Flow");
+    XLSX.utils.book_append_sheet(wb, ws, 'Cash Flow');
     XLSX.writeFile(wb, `CashFlow_${startDate}_${endDate}.xlsx`);
   };
 
@@ -223,10 +291,10 @@ export default function CashFlowReport() {
 
   return (
     <div className="max-w-6xl mx-auto p-6 animate-in fade-in space-y-6 print:p-0">
-      
+
       {/* Header for Printing */}
       <ReportHeader title="تقرير حركة الصندوق والبنوك" subtitle={`عن الفترة من ${startDate} إلى ${endDate}`} />
-      
+
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 no-print">
         <div>
@@ -270,10 +338,10 @@ export default function CashFlowReport() {
 
       {/* Filters */}
       <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 no-print">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
           <div>
             <label className="block text-sm font-bold text-slate-700 mb-1">الحساب</label>
-            <select 
+            <select
               value={selectedAccount}
               onChange={(e) => setSelectedAccount(e.target.value)}
               disabled={isRestrictedToSpecificTreasury && cashAccounts.length === 1}
@@ -294,8 +362,8 @@ export default function CashFlowReport() {
             <label className="block text-sm font-bold text-slate-700 mb-1">من تاريخ</label>
             <div className="relative">
               <Calendar className="absolute top-2.5 right-3 text-slate-400" size={16} />
-              <input 
-                type="date" 
+              <input
+                type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 pr-10 focus:outline-none focus:border-emerald-500"
@@ -306,15 +374,31 @@ export default function CashFlowReport() {
             <label className="block text-sm font-bold text-slate-700 mb-1">إلى تاريخ</label>
             <div className="relative">
               <Calendar className="absolute top-2.5 right-3 text-slate-400" size={16} />
-              <input 
-                type="date" 
+              <input
+                type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 pr-10 focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>
-          <button 
+          <div>
+            <label className="block text-sm font-bold text-slate-700 mb-1">بحث سريع</label>
+            <div className="relative">
+              <Search className="absolute top-2.5 right-3 text-slate-400" size={16} />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="مرجع أو بيان..."
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 pr-10 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+          <button
             onClick={fetchCashFlow}
             disabled={loading}
             className="bg-emerald-600 text-white px-6 py-2 rounded-lg hover:bg-emerald-700 font-bold shadow-sm disabled:opacity-50 flex items-center justify-center gap-2"
@@ -332,11 +416,11 @@ export default function CashFlowReport() {
           <h3 className="text-xl font-black text-slate-700">{openingBalance.toLocaleString()}</h3>
         </div>
         <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
-          <p className="text-sm font-bold text-slate-500 mb-1 flex items-center gap-1"><ArrowUpCircle size={14} className="text-emerald-500"/> إجمالي الوارد</p>
+          <p className="text-sm font-bold text-slate-500 mb-1 flex items-center gap-1"><ArrowUpCircle size={14} className="text-emerald-500" /> إجمالي الوارد</p>
           <h3 className="text-xl font-black text-emerald-600">{totalIn.toLocaleString()}</h3>
         </div>
         <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
-          <p className="text-sm font-bold text-slate-500 mb-1 flex items-center gap-1"><ArrowDownCircle size={14} className="text-red-500"/> إجمالي الصادر</p>
+          <p className="text-sm font-bold text-slate-500 mb-1 flex items-center gap-1"><ArrowDownCircle size={14} className="text-red-500" /> إجمالي الصادر</p>
           <h3 className="text-xl font-black text-red-600">{totalOut.toLocaleString()}</h3>
         </div>
         <div className="bg-slate-800 p-5 rounded-xl shadow-sm border border-slate-700">
@@ -360,7 +444,7 @@ export default function CashFlowReport() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {transactions.map((t) => (
+            {paginatedTransactions.map((t) => (
               <tr key={t.id} className="hover:bg-slate-50 transition-colors">
                 <td className="p-4 whitespace-nowrap">{t.date}</td>
                 <td className="p-4 font-mono text-xs bg-slate-50 rounded w-fit">{t.reference}</td>
@@ -371,7 +455,7 @@ export default function CashFlowReport() {
                 <td className="p-4 font-black text-slate-800 dir-ltr text-left">{t.balance.toLocaleString()}</td>
               </tr>
             ))}
-            {transactions.length === 0 && !loading && !errorMsg && (
+            {paginatedTransactions.length === 0 && !loading && !errorMsg && (
               <tr><td colSpan={7} className="p-8 text-center text-slate-400">لا توجد حركات خلال هذه الفترة</td></tr>
             )}
             {loading && (
@@ -387,6 +471,25 @@ export default function CashFlowReport() {
           </tbody>
         </table>
       </div>
+
+      {filteredTransactions.length > 0 && (
+        <PaginationBar
+          currentCount={paginatedTransactions.length}
+          totalCount={filteredTransactions.length}
+          page={safePage}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(newSize) => {
+            setPageSize(newSize);
+            setPage(1);
+          }}
+          pageSizeOptions={[25, 50, 100, 200]}
+          itemLabel="حركة"
+          loading={loading}
+          onInvalidPage={(msg) => showToast(msg, 'warning')}
+        />
+      )}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { Book, Filter, Search, Printer, FileSpreadsheet, Loader2 } from 'lucide-
 import * as XLSX from 'xlsx';
 import { useLocation } from 'react-router-dom';
 import ReportHeader from '../../components/ReportHeader';
+import PaginationBar from '../../components/PaginationBar';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
 import { fetchCompleteDataset } from '../../services/balanceService';
 
@@ -44,10 +45,11 @@ const GeneralLedger = () => {
   const [endDate, setEndDate] = useState(`${selectedFiscalYear}-12-31`);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [openingBalance, setOpeningBalance] = useState(0);
+  const [pageStartBalance, setPageStartBalance] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [page, setPage] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const PAGE_SIZE = 50;
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [totalCount, setTotalCount] = useState(0);
 
   // مزامنة التواريخ تلقائياً عند تغيير السنة المالية المختارة من شريط النظام
   useEffect(() => {
@@ -57,20 +59,9 @@ const GeneralLedger = () => {
     }
   }, [selectedFiscalYear]);
   
-  // لتخزين معايير البحث الحالية لضمان استمرار التحميل بنفس الشروط
-  const [searchParamsState, setSearchParamsState] = useState<{ids: string[], start: string, end: string, customerEntryIds: string[] | null} | null>(null);
-  
-  const observer = useRef<IntersectionObserver | null>(null);
-  const lastEntryRef = useCallback((node: HTMLTableRowElement) => {
-    if (loading) return;
-    if (observer.current) observer.current.disconnect();
-    observer.current = new IntersectionObserver(entries => {
-      if (entries[0].isIntersecting && hasMore) {
-        setPage(prevPage => prevPage + 1);
-      }
-    });
-    if (node) observer.current.observe(node);
-  }, [loading, hasMore]);
+  // لتخزين معايير البحث الحالية لضمان استمرار التنقل بين الصفحات بنفس الشروط
+  const [searchParamsState, setSearchParamsState] = useState<{ids: string[], start: string, end: string, customerEntryIds: string[] | null, openBal: number} | null>(null);
+  const pageStartBalancesRef = useRef<Map<number, number>>(new Map());
 
   // استقبال البيانات من الصفحات الأخرى (Drill-down)
   useEffect(() => {
@@ -102,13 +93,14 @@ const GeneralLedger = () => {
 
   const handleSearch = async () => {
     if (!selectedAccount) return;
-    setPage(0);
+    setPage(1);
     setLoading(true);
 
     // دعم وضع الديمو
     if (currentUser?.role === 'demo') {
         setTimeout(() => {
             setOpeningBalance(5000);
+            setPageStartBalance(5000);
             setEntries([
                 { 
                     id: 'demo-1', debit: 1000, credit: 0, balance: 6000, 
@@ -119,6 +111,7 @@ const GeneralLedger = () => {
                     journal_entries: { id: 'j2', transaction_date: new Date().toISOString(), reference: 'RCT-001', description: 'سداد من العميل', is_posted: true } 
                 }
             ]);
+            setTotalCount(2);
             setLoading(false);
         }, 500);
         return;
@@ -166,13 +159,12 @@ const GeneralLedger = () => {
           showToast('لا توجد حركات محاسبية مسجلة لهذا العميل', 'info');
           setEntries([]);
           setOpeningBalance(0);
+          setPageStartBalance(0);
+          setTotalCount(0);
           setLoading(false);
           return;
         }
       }
-
-      // حفظ المعايير لاستخدامها في التصفح اللانهائي
-      setSearchParamsState({ ids: targetAccountIds, start: startDate, end: endDate, customerEntryIds });
 
       // 1. حساب رصيد ما قبل الفترة (Opening Balance)
       let openBal = 0;
@@ -219,22 +211,33 @@ const GeneralLedger = () => {
       }
 
       setOpeningBalance(openBal);
+      pageStartBalancesRef.current = new Map([[1, openBal]]);
+      setSearchParamsState({ ids: targetAccountIds, start: startDate, end: endDate, customerEntryIds, openBal });
 
       // 2. جلب الصفحة الأولى من البيانات
-      await fetchPageData(0, targetAccountIds, startDate, endDate, openBal, true, customerEntryIds);
+      await fetchPageData(1, pageSize, targetAccountIds, startDate, endDate, openBal, customerEntryIds);
 
-    } catch (error) {
-      showToast('حدث خطأ أثناء جلب البيانات: ' + error.message, 'error');
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      showToast('حدث خطأ أثناء جلب البيانات: ' + msg, 'error');
       setLoading(false);
     }
   };
 
-  // دالة جلب البيانات (تستخدم للبحث الأولي ولتحميل المزيد)
-  const fetchPageData = async (pageIndex: number, ids: string[], start: string, end: string, baseBalance: number, isReset: boolean, customerEntryIds: string[] | null) => {
+  // دالة جلب بيانات صفحة محددة (تستخدم للبحث الأولي وللتنقل بين الصفحات)
+  const fetchPageData = async (
+    targetPage: number,
+    currentSize: number,
+    ids: string[],
+    start: string,
+    end: string,
+    baseOpenBal: number,
+    customerEntryIds: string[] | null
+  ) => {
     setLoading(true);
     try {
-      const from = pageIndex * PAGE_SIZE;
-      const to = from + PAGE_SIZE - 1;
+      const from = (targetPage - 1) * currentSize;
+      const to = from + currentSize - 1;
 
       let userOrgId: string | undefined | null =
         getActiveOrgIdSync(currentSelectedOrgId) ||
@@ -249,33 +252,83 @@ const GeneralLedger = () => {
         throw new Error('تعذر تحديد المنظمة.');
       }
 
+      // تحديد رصيد بداية الصفحة (من الذاكرة المؤقتة عند التنقل المتتالي أو بحساب خفيف للأرصدة السابقة عند القفز)
+      let startBalance = baseOpenBal;
+      if (targetPage > 1) {
+        const cached = pageStartBalancesRef.current.get(targetPage);
+        if (cached !== undefined) {
+          startBalance = cached;
+        } else {
+          let priorDelta = 0;
+          let priorFrom = 0;
+          const CHUNK = 1000;
+          while (priorFrom < from) {
+            const priorTo = Math.min(from - 1, priorFrom + CHUNK - 1);
+            let priorQuery = supabase
+              .from('journal_lines')
+              .select('debit, credit, journal_entries!inner(transaction_date, status, description, organization_id)')
+              .in('account_id', ids)
+              .eq('journal_entries.status', 'posted')
+              .eq('journal_entries.organization_id', userOrgId)
+              .gte('journal_entries.transaction_date', start || '1970-01-01')
+              .lte('journal_entries.transaction_date', end)
+              .order('transaction_date', { foreignTable: 'journal_entries', ascending: true })
+              .order('id', { ascending: true });
+
+            if (customerEntryIds) {
+              priorQuery = priorQuery.in('journal_entry_id', customerEntryIds);
+            }
+
+            const { data: priorChunk, error: priorErr } = await priorQuery.range(priorFrom, priorTo);
+            if (priorErr) throw priorErr;
+            if (!priorChunk || priorChunk.length === 0) break;
+
+            (priorChunk as Record<string, any>[]).forEach((item) => {
+              const je = Array.isArray(item.journal_entries) ? item.journal_entries[0] : item.journal_entries;
+              if (!je || je.status !== 'posted') return;
+              if ((je.description || '').trim().startsWith('[مرفوض')) return;
+              priorDelta += (Number(item.debit || 0) - Number(item.credit || 0));
+            });
+
+            if (priorChunk.length < CHUNK) break;
+            priorFrom += CHUNK;
+          }
+          startBalance = baseOpenBal + priorDelta;
+          pageStartBalancesRef.current.set(targetPage, startBalance);
+        }
+      }
+
       let query = supabase
         .from('journal_lines')
-        .select(`
+        .select(
+          `
           id, debit, credit,
           journal_entries!inner ( 
             id, transaction_date, reference, description, status, organization_id
           )
-        `) 
+        `,
+          { count: 'exact' }
+        )
         .in('account_id', ids)
         .eq('journal_entries.status', 'posted')
         .eq('journal_entries.organization_id', userOrgId)
         .gte('journal_entries.transaction_date', start || '1970-01-01')
         .lte('journal_entries.transaction_date', end)
-        .order('transaction_date', { foreignTable: 'journal_entries', ascending: true });
+        .order('transaction_date', { foreignTable: 'journal_entries', ascending: true })
+        .order('id', { ascending: true });
 
       if (customerEntryIds) {
         query = query.in('journal_entry_id', customerEntryIds);
       }
 
-      const { data: periodData, error: periodError } = await query.range(from, to);
+      const { data: periodData, error: periodError, count } = await query.range(from, to);
 
       if (periodError) throw periodError;
 
       // حساب الرصيد التراكمي وتصفية أي قيود مرفوضة أو معلقة للاعتماد
-      let running = baseBalance;
-      
-      const processedData: LedgerEntry[] = (periodData as unknown as LedgerEntry[])
+      let running = startBalance;
+
+      const processedData: LedgerEntry[] = ((periodData || []) as unknown as LedgerEntry[])
         .filter(item => {
           const je = item.journal_entries;
           if (!je || je.status !== 'posted') return false;
@@ -297,17 +350,12 @@ const GeneralLedger = () => {
               description: updatedDesc
             }
           };
-      });
+        });
 
-      if (isReset) {
-        setEntries(processedData);
-      } else {
-        setEntries(prev => [...prev, ...processedData]);
-      }
-
-      // التحقق مما إذا كان هناك المزيد من البيانات
-      setHasMore(periodData.length === PAGE_SIZE);
-
+      setPageStartBalance(startBalance);
+      pageStartBalancesRef.current.set(targetPage + 1, running);
+      setEntries(processedData);
+      setTotalCount(count ?? processedData.length);
     } catch (err) {
       logger.error(err);
       showToast('خطأ في تحميل البيانات', 'error');
@@ -316,14 +364,39 @@ const GeneralLedger = () => {
     }
   };
 
-  // Effect لتحميل المزيد عند تغيير الصفحة
-  useEffect(() => {
-    if (page > 0 && searchParamsState) {
-      // حساب الرصيد الأخير من القائمة الحالية لنبدأ منه
-      const lastBalance = entries.length > 0 ? entries[entries.length - 1].balance : openingBalance;
-      fetchPageData(page, searchParamsState.ids, searchParamsState.start, searchParamsState.end, lastBalance, false, searchParamsState.customerEntryIds);
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    if (searchParamsState) {
+      fetchPageData(
+        nextPage,
+        pageSize,
+        searchParamsState.ids,
+        searchParamsState.start,
+        searchParamsState.end,
+        searchParamsState.openBal,
+        searchParamsState.customerEntryIds
+      );
     }
-  }, [page]);
+  };
+
+  const handlePageSizeChange = (newSize: number) => {
+    setPageSize(newSize);
+    setPage(1);
+    if (searchParamsState) {
+      pageStartBalancesRef.current = new Map([[1, searchParamsState.openBal]]);
+      fetchPageData(
+        1,
+        newSize,
+        searchParamsState.ids,
+        searchParamsState.start,
+        searchParamsState.end,
+        searchParamsState.openBal,
+        searchParamsState.customerEntryIds
+      );
+    }
+  };
+
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
   const [isExporting, setIsExporting] = useState(false);
 
@@ -401,7 +474,7 @@ const GeneralLedger = () => {
           searchParamsState.end === endDate &&
           searchParamsState.ids[0] === selectedAccount;
 
-        if (isCurrentDataMatching && !hasMore && entries.length > 0) {
+        if (isCurrentDataMatching && totalPages <= 1 && entries.length > 0) {
           exportEntries = entries;
           exportOpeningBal = openingBalance;
         } else {
@@ -729,7 +802,9 @@ const GeneralLedger = () => {
           <div className="flex items-center gap-2 text-slate-700 font-bold text-sm">
             <span className="text-blue-600">الحساب المحدد:</span>
             <span>{accounts.find(a => a.id === selectedAccount)?.code} - {accounts.find(a => a.id === selectedAccount)?.name}</span>
-            <span className="text-xs text-slate-500 font-normal">({entries.length} حركة معروضة)</span>
+            <span className="text-xs text-slate-500 font-normal">
+              ({totalCount > 0 ? `${entries.length} من أصل ${totalCount} حركة` : `${entries.length} حركة معروضة`})
+            </span>
           </div>
           <button 
             onClick={handleExportExcel}
@@ -765,13 +840,19 @@ const GeneralLedger = () => {
                     <td className="p-3 border border-slate-200 text-center" dir="ltr">{openingBalance.toFixed(2)}</td>
                 </tr>
 
-                {entries.length > 0 ? entries.map((entry, index) => {
-                    // إضافة ref لآخر عنصر فقط لتفعيل التحميل اللانهائي
-                    const isLastElement = index === entries.length - 1;
+                {page > 1 && (
+                  <tr className="bg-blue-50/60 font-bold text-xs text-blue-800">
+                    <td className="p-2.5 border border-slate-200" colSpan={3}>رصيد مرحّل من الصفحات السابقة (بداية صفحة {page})</td>
+                    <td className="p-2.5 border border-slate-200 text-center">-</td>
+                    <td className="p-2.5 border border-slate-200 text-center">-</td>
+                    <td className="p-2.5 border border-slate-200 text-center" dir="ltr">{pageStartBalance.toFixed(2)}</td>
+                  </tr>
+                )}
+
+                {entries.length > 0 ? entries.map((entry) => {
                     return (
                         <tr 
                             key={entry.id} 
-                            ref={isLastElement ? lastEntryRef : null}
                             className="hover:bg-slate-50 transition-colors"
                         >
                             <td className="p-3 border border-slate-200 whitespace-nowrap">
@@ -802,13 +883,11 @@ const GeneralLedger = () => {
                     </tr>
                 )}
                 
-                {loading && page > 0 && (
-                    <tr><td colSpan={6} className="p-4 text-center text-blue-600 font-bold">جاري تحميل المزيد...</td></tr>
-                )}
-                
                 {/* سطر الإجماليات */}
                 <tr className="bg-slate-100 font-bold">
-                    <td className="p-3 border border-slate-200" colSpan={3}>الإجمالي والرصيد الختامي</td>
+                    <td className="p-3 border border-slate-200" colSpan={3}>
+                      {totalPages > 1 ? `إجمالي الصفحة الحالية (${entries.length} حركة) ورصيد نهايتها` : 'الإجمالي والرصيد الختامي'}
+                    </td>
                     <td className="p-3 border border-slate-200 text-center text-emerald-700">
                         {entries.reduce((sum, e) => sum + e.debit, 0).toFixed(2)}
                     </td>
@@ -816,12 +895,28 @@ const GeneralLedger = () => {
                         {entries.reduce((sum, e) => sum + e.credit, 0).toFixed(2)}
                     </td>
                     <td className="p-3 border border-slate-200 text-center text-blue-700" dir="ltr">
-                        {entries.length > 0 ? entries[entries.length - 1].balance.toFixed(2) : openingBalance.toFixed(2)}
+                        {entries.length > 0 ? entries[entries.length - 1].balance.toFixed(2) : (page > 1 ? pageStartBalance.toFixed(2) : openingBalance.toFixed(2))}
                     </td>
                 </tr>
             </tbody>
         </table>
       </div>
+
+      {totalCount > 0 && (
+        <PaginationBar
+          currentCount={entries.length}
+          totalCount={totalCount}
+          page={page}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          onPageChange={handlePageChange}
+          onPageSizeChange={handlePageSizeChange}
+          pageSizeOptions={[20, 50, 100, 200]}
+          itemLabel="حركة"
+          loading={loading}
+          onInvalidPage={(msg) => showToast(msg, 'warning')}
+        />
+      )}
     </div>
   );
 };
