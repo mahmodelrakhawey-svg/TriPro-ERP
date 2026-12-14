@@ -19,6 +19,7 @@ import {
 import * as XLSX from 'xlsx';
 import ProductSearchSelect, { getProductWarehouseStock } from '../../components/ProductSearchSelect';
 import ReportHeader from '../../components/ReportHeader';
+import PaginationBar from '../../components/PaginationBar';
 import { fetchCompleteDataset } from '../../services/balanceService';
 
 // يوم في الأسبوع باللغة العربية
@@ -117,6 +118,15 @@ const DailyTransferVelocityReport: React.FC = () => {
   // بيانات التقرير والتحميل
   const [loading, setLoading] = useState<boolean>(false);
   const [rawTransfers, setRawTransfers] = useState<Array<Record<string, any>>>([]);
+  const [dailyPage, setDailyPage] = useState<number>(1);
+  const [dailyPageSize, setDailyPageSize] = useState<number>(50);
+  const [itemsPage, setItemsPage] = useState<number>(1);
+  const [itemsPageSize, setItemsPageSize] = useState<number>(50);
+
+  useEffect(() => {
+    setDailyPage(1);
+    setItemsPage(1);
+  }, [fromWarehouseId, toWarehouseId, startDate, endDate, selectedProductId, selectedCategory, statusFilter, activeTab]);
 
   // مزامنة التواريخ مع السنة المالية عند تغييرها
   useEffect(() => {
@@ -564,6 +574,19 @@ const DailyTransferVelocityReport: React.FC = () => {
       warningItems
     };
   }, [itemsSummaries]);
+
+  const totalDailyPages = Math.max(1, Math.ceil((activeItemSummary?.dailyPoints.length || 0) / dailyPageSize));
+  const paginatedDailyPoints = useMemo(() => {
+    if (!activeItemSummary) return [];
+    const start = (dailyPage - 1) * dailyPageSize;
+    return activeItemSummary.dailyPoints.slice(start, start + dailyPageSize);
+  }, [activeItemSummary, dailyPage, dailyPageSize]);
+
+  const totalItemsPages = Math.max(1, Math.ceil(itemsSummaries.length / itemsPageSize));
+  const paginatedItemsSummaries = useMemo(() => {
+    const start = (itemsPage - 1) * itemsPageSize;
+    return itemsSummaries.slice(start, start + itemsPageSize);
+  }, [itemsSummaries, itemsPage, itemsPageSize]);
 
   // أزرار الفترات الزمنية السريعة
   const handleQuickDate = (type: '7d' | '14d' | '30d' | 'this_month' | 'last_month' | 'fiscal_year') => {
@@ -1632,7 +1655,7 @@ const DailyTransferVelocityReport: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {activeItemSummary.dailyPoints.map((point, idx) => (
+                  {paginatedDailyPoints.map((point, idx) => (
                     <tr 
                       key={point.date} 
                       className={`hover:bg-slate-50/80 transition-colors ${
@@ -1643,7 +1666,7 @@ const DailyTransferVelocityReport: React.FC = () => {
                           : ''
                       }`}
                     >
-                      <td className="p-3.5 font-mono text-slate-400">{idx + 1}</td>
+                      <td className="p-3.5 font-mono text-slate-400">{(dailyPage - 1) * dailyPageSize + idx + 1}</td>
                       <td className="p-3.5 font-mono font-bold text-slate-700">{point.date}</td>
                       <td className="p-3.5 font-bold">{point.dayName}</td>
                       <td className="p-3.5 text-center">
@@ -1702,6 +1725,20 @@ const DailyTransferVelocityReport: React.FC = () => {
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                currentCount={paginatedDailyPoints.length}
+                totalCount={activeItemSummary.dailyPoints.length}
+                page={dailyPage}
+                totalPages={totalDailyPages}
+                pageSize={dailyPageSize}
+                onPageChange={setDailyPage}
+                onPageSizeChange={(size) => {
+                  setDailyPageSize(size);
+                  setDailyPage(1);
+                }}
+                itemLabel="يوم"
+                onInvalidPage={(msg) => showToast(msg, 'warning')}
+              />
             </div>
           </div>
         </div>
@@ -1746,11 +1783,11 @@ const DailyTransferVelocityReport: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {itemsSummaries.map((item, idx) => {
+                  {paginatedItemsSummaries.map((item, idx) => {
                     const baseline = avgMethod === 'active_days' ? item.dailyAverageActiveDays : item.dailyAverageAllDays;
                     return (
                       <tr key={item.productId} className="hover:bg-slate-50 transition-colors">
-                        <td className="p-3.5 font-mono text-slate-400">{idx + 1}</td>
+                        <td className="p-3.5 font-mono text-slate-400">{(itemsPage - 1) * itemsPageSize + idx + 1}</td>
                         <td className="p-3.5">
                           <div className="font-bold text-slate-800">{item.productName}</div>
                           <div className="text-[10px] text-slate-400 font-mono">SKU: {item.sku}</div>
@@ -1826,6 +1863,20 @@ const DailyTransferVelocityReport: React.FC = () => {
                   })}
                 </tbody>
               </table>
+              <PaginationBar
+                currentCount={paginatedItemsSummaries.length}
+                totalCount={itemsSummaries.length}
+                page={itemsPage}
+                totalPages={totalItemsPages}
+                pageSize={itemsPageSize}
+                onPageChange={setItemsPage}
+                onPageSizeChange={(size) => {
+                  setItemsPageSize(size);
+                  setItemsPage(1);
+                }}
+                itemLabel="صنف"
+                onInvalidPage={(msg) => showToast(msg, 'warning')}
+              />
             </div>
           </div>
         </div>

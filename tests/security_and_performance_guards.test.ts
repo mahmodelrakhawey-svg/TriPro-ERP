@@ -109,4 +109,18 @@ describe('🛡️ Security & Performance Regression Guards', () => {
     expect(fastSql).toContain('IF NOT v_is_internal_recalc THEN');
     expect(fastSql).toContain("AND je.status = 'posted'");
   });
+
+  it('recalculate_supplier_balances uses Set-based LEFT JOIN on get_all_supplier_balances_fast and syncs the 10 pending migrations', () => {
+    const supSql = read('sql_updates/2026-12-14_optimize_supplier_balance_recalc_and_sync_migrations.sql');
+    expect(supSql).toContain('LEFT JOIN public.get_all_supplier_balances_fast(v_org_id, NULL, 100000, 0)');
+    expect(supSql).toContain('s.balance IS DISTINCT FROM c.new_balance');
+    expect(supSql).toContain('public.validate_tenant_access');
+    expect(supSql).toContain('REVOKE ALL ON FUNCTION public.recalculate_supplier_balances(uuid) FROM PUBLIC, anon;');
+    expect(supSql).toContain('2026-11-28_optimize_mfg_cost_views_and_indexes.sql');
+    expect(supSql).toContain('2026-12-13_unify_supplier_balances_and_statement.sql');
+
+    expect(read('modules/inventory/DetailedStockMovementReport.tsx')).toContain('<PaginationBar');
+    expect(read('modules/inventory/DailyTransferVelocityReport.tsx')).toContain('<PaginationBar');
+    expect(read('modules/purchases/PurchaseAnalysisReport.tsx')).toContain('<PaginationBar');
+  });
 });

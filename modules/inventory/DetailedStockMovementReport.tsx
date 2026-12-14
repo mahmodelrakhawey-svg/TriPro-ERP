@@ -5,6 +5,7 @@ import { useAccounting } from '../../context/AccountingContext';
 import { Search, Download, Printer, Loader2, ArrowRightLeft } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import ReportHeader from '../../components/ReportHeader';
+import PaginationBar from '../../components/PaginationBar';
 import ProductSearchSelect from '../../components/ProductSearchSelect';
 import { fetchCompleteDataset } from '../../services/balanceService';
 import {
@@ -45,6 +46,13 @@ const DetailedStockMovementReport = () => {
   const [openingBalance, setOpeningBalance] = useState(0);
   const [uoms, setUoms] = useState<any[]>([]);
   const [displayUnit, setDisplayUnit] = useState<'base' | 'original'>('base');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+
+  // إعادة ضبط الصفحة للأولى عند تغيير الفلاتر أو وحدة العرض
+  useEffect(() => {
+    setPage(1);
+  }, [selectedProduct, selectedWarehouse, startDate, endDate, displayUnit]);
 
   // مزامنة التواريخ تلقائياً عند تغيير السنة المالية المختارة من شريط النظام
   useEffect(() => {
@@ -832,6 +840,12 @@ const DetailedStockMovementReport = () => {
     return (openingBalance || 0) + totalIn - totalOut;
   }, [openingBalance, totalIn, totalOut]);
 
+  const totalPages = Math.max(1, Math.ceil(processedMovements.length / pageSize));
+  const paginatedMovements = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return processedMovements.slice(start, start + pageSize);
+  }, [processedMovements, page, pageSize]);
+
   const selectedProductObj = useMemo(() => {
     return products.find(p => p.id === selectedProduct);
   }, [products, selectedProduct]);
@@ -965,7 +979,7 @@ const DetailedStockMovementReport = () => {
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                        {openingBalance !== 0 && (
+                        {openingBalance !== 0 && page === 1 && (
                             <tr className="bg-blue-50/90 font-bold border-b-2 border-blue-200">
                                 <td className="p-3 text-blue-900">{startDate}</td>
                                 <td className="p-3 text-blue-900" colSpan={4}>
@@ -983,8 +997,8 @@ const DetailedStockMovementReport = () => {
                                 <td className="p-3 text-blue-800 text-xs">رصيد المخزون الدفتري قبل بداية الفترة المختارة</td>
                             </tr>
                         )}
-                        {processedMovements.map((move, idx) => (
-                            <tr key={idx} className="hover:bg-slate-50">
+                        {paginatedMovements.map((move, idx) => (
+                            <tr key={move.id || idx} className="hover:bg-slate-50">
                                 <td className="p-3 whitespace-nowrap">{move.date}</td>
                                 <td className="p-3">
                                     <span className={`px-2 py-1 rounded text-xs font-bold ${
@@ -1031,6 +1045,19 @@ const DetailedStockMovementReport = () => {
                         </tr>
                     </tfoot>
                 </table>
+                <PaginationBar
+                  currentCount={paginatedMovements.length}
+                  totalCount={processedMovements.length}
+                  page={page}
+                  totalPages={totalPages}
+                  pageSize={pageSize}
+                  onPageChange={setPage}
+                  onPageSizeChange={(size) => {
+                    setPageSize(size);
+                    setPage(1);
+                  }}
+                  itemLabel="حركة"
+                />
             </div>
         )}
       </div>

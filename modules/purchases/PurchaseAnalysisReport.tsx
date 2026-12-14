@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import ReportHeader from '../../components/ReportHeader';
+import PaginationBar from '../../components/PaginationBar';
 import { fetchCompleteDataset } from '../../services/balanceService';
 
 // دالة الحصول على تاريخ اليوم بالصيغة المحلية YYYY-MM-DD دون أي انزياح زمني
@@ -335,6 +336,12 @@ export default function PurchaseAnalysisReport() {
   // فلاتر التاريخ الخاصة بقسم مقارنة الأسعار
   const [compareStartDate, setCompareStartDate] = useState('');
   const [compareEndDate, setCompareEndDate] = useState('');
+  const [comparePage, setComparePage] = useState(1);
+  const [comparePageSize, setComparePageSize] = useState(50);
+
+  useEffect(() => {
+    setComparePage(1);
+  }, [searchTerm, supplierFilter, categoryFilter, changeFilter, uomFilter, anomalyFilter, sortBy, sortDir, compareStartDate, compareEndDate, activeTab]);
 
   const [bySupplier, setBySupplier] = useState<SupplierAnalysis[]>([]);
   const [byItem, setByItem] = useState<ItemAnalysis[]>([]);
@@ -698,6 +705,12 @@ export default function PurchaseAnalysisReport() {
         return sortDir === 'desc' ? bv - av : av - bv;
       });
   }, [priceComparison, searchTerm, supplierFilter, categoryFilter, changeFilter, uomFilter, anomalyFilter, sortBy, sortDir]);
+
+  const totalComparePages = Math.max(1, Math.ceil(filteredComparison.length / comparePageSize));
+  const paginatedComparison = useMemo(() => {
+    const start = (comparePage - 1) * comparePageSize;
+    return filteredComparison.slice(start, start + comparePageSize);
+  }, [filteredComparison, comparePage, comparePageSize]);
 
   const handleSort = (col: 'name' | 'diff' | 'diffPct' | 'date') => {
     if (sortBy === col) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -1343,7 +1356,7 @@ export default function PurchaseAnalysisReport() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredComparison.map(row => {
+                  {paginatedComparison.map(row => {
                     const isUp = row.diff > 0;
                     const isDown = row.diff < 0;
                     const rowBg = row.isAnomaly 
@@ -1511,6 +1524,20 @@ export default function PurchaseAnalysisReport() {
                   )}
                 </tbody>
               </table>
+              <PaginationBar
+                currentCount={paginatedComparison.length}
+                totalCount={filteredComparison.length}
+                page={comparePage}
+                totalPages={totalComparePages}
+                pageSize={comparePageSize}
+                onPageChange={setComparePage}
+                onPageSizeChange={(size) => {
+                  setComparePageSize(size);
+                  setComparePage(1);
+                }}
+                itemLabel="صنف"
+                onInvalidPage={(msg) => showToast(msg, 'warning')}
+              />
             </div>
           </div>
         </div>
