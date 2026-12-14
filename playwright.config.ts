@@ -63,11 +63,22 @@ export default defineConfig({
     },
   ],
 
-  /* Run server in test mode (--mode test) to force loading .env.test and isolate from production */
+  /* Run server in test mode (--mode test) with safe mock fallback when .env.test is absent (e.g. CI) */
   webServer: {
     command: 'npx vite --port 4173 --host 127.0.0.1 --mode test',
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: true,
     timeout: 60000,
+    env: fs.existsSync(path.resolve(process.cwd(), '.env.test'))
+      ? undefined
+      : {
+          VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL || 'https://e2e-mock-placeholder.supabase.co',
+          VITE_SUPABASE_KEY:
+            process.env.VITE_SUPABASE_KEY ||
+            'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e2e-mock-placeholder.signature',
+          VITE_SUPABASE_ANON_KEY:
+            process.env.VITE_SUPABASE_ANON_KEY ||
+            'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e2e-mock-placeholder.signature',
+        },
   },
 });

@@ -176,6 +176,9 @@ jobs:
         run: npm run test:e2e
         env:
           CI: 'true'
+          VITE_SUPABASE_URL: 'https://e2e-mock-placeholder.supabase.co'
+          VITE_SUPABASE_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e2e-mock-placeholder.signature'
+          VITE_SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e2e-mock-placeholder.signature'
 
       - name: Upload Playwright Report on Failure
         if: failure()
