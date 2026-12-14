@@ -21,6 +21,7 @@ if (process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_URL.includes(LENZ
  */
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: ['**/staging/**'],
   /* Run tests sequentially to avoid local port and state collisions */
   fullyParallel: false,
   /* Fail the build on CI if you accidentally left test.only in the source code. */

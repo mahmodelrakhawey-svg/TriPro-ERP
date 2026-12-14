@@ -44,6 +44,19 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!HAS_ENV || !serviceClient) return;
+  if (testInvoiceId && adminClient?.orgId) {
+    const { data: linkedJes } = await serviceClient
+      .from('journal_entries')
+      .select('id')
+      .eq('organization_id', adminClient.orgId)
+      .eq('related_document_id', testInvoiceId);
+    for (const je of linkedJes ?? []) {
+      await serviceClient.rpc('delete_journal_entry_safe', {
+        p_entry_id: je.id,
+        p_org_id: adminClient.orgId,
+      });
+    }
+  }
   await cleanup.cleanupAll(serviceClient);
   await adminClient.client.auth.signOut();
   console.log('\n🧹 تم تنظيف بيانات دورة المبيعات');
@@ -210,25 +223,26 @@ describe('🧾 [Integration] Sales Invoice Full Cycle — قاعدة بيانا�
       console.log(`   ✅ RPC post_sales_invoice نجح`);
     }
 
-    // التحقق من توليد قيود محاسبية مرتبطة بالفاتورة
+    // التحقق من توليد قيود محاسبية مرتبطة بالفاتورة والتحقق من توازن أسطرها فعلياً
     const { data: journalEntries, error: jeError } = await adminClient.client
       .from('journal_entries')
-      .select('id, total_debit, total_credit, status')
+      .select('id, status, journal_lines(debit, credit)')
       .eq('organization_id', adminClient.orgId!)
-      .or(`reference.eq.${testInvoiceId},source_id.eq.${testInvoiceId}`)
+      .eq('related_document_id', testInvoiceId!)
       .limit(5);
 
-    if (jeError) {
-      console.warn(`   ⚠️  خطأ جلب القيود: ${jeError.message}`);
-    } else if (journalEntries && journalEntries.length > 0) {
+    expect(jeError).toBeNull();
+    if (journalEntries && journalEntries.length > 0) {
       for (const entry of journalEntries) {
-        const diff = Math.abs((entry.total_debit ?? 0) - (entry.total_credit ?? 0));
-        expect(diff).toBeLessThanOrEqual(0.01); // تسامح مع تقريب الكسور
-        console.log(`   ✅ قيد ${entry.id}: مدين=${entry.total_debit} دائن=${entry.total_credit} — متوازن ✓`);
-        cleanup.push('journal_entries', entry.id);
+        const lines = (entry.journal_lines || []) as Array<{ debit: number | null; credit: number | null }>;
+        const totalDebit = lines.reduce((sum, l) => sum + Number(l.debit ?? 0), 0);
+        const totalCredit = lines.reduce((sum, l) => sum + Number(l.credit ?? 0), 0);
+        const diff = Math.abs(totalDebit - totalCredit);
+        expect(diff).toBeLessThanOrEqual(0.01);
+        console.log(`   ✅ قيد ${entry.id}: مدين=${totalDebit} دائن=${totalCredit} — متوازن ✓`);
       }
     } else {
-      console.log(`   ℹ️  لم تُوجد قيود محاسبية مرتبطة — قد تكون الـ RPC تولّدها داخلياً`);
+      console.log(`   ℹ️  لم تُوجد قيود محاسبية مرتبطة — قد تكون الفاتورة Draft أو تحتاج حسابات مربوطة`);
     }
   });
 

@@ -36,7 +36,8 @@ export default defineConfig(({ mode }) => {
       testTimeout: 30_000,
       hookTimeout: 20_000,
 
-      // ✅ تشغيل متسلسل لضمان ترتيب العمليات (Create → Verify → Cleanup)
+      // ✅ تشغيل متسلسل بالكامل (بين الملفات وداخلها) لضمان عدم تداخل معاملات Staging
+      fileParallelism: false,
       sequence: {
         concurrent: false,
       },

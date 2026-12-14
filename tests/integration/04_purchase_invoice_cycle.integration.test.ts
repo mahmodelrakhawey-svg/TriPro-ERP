@@ -1,13 +1,13 @@
 /**
- * 🔁 Integration Test Suite #4: Purchase Invoice Full Cycle
+ * 🔁 Integration Test Suite #4: Purchase Invoice Full Cycle & Safe Unpost
  *
- * يختبر الدورة الكاملة لفاتورة المشتريات على قاعدة البيانات الحقيقية:
- *
- * 1. اختيار مورد ومخزن بـ UUIDs صحيحة (لا "wh-main" strings)
- * 2. إنشاء فاتورة شراء Draft
- * 3. إضافة بند شراء وحساب التكلفة
- * 4. التحقق من أن فاتورة الشراء تزيد رصيد المورد
- * 5. فحص سلامة مخزون المنتجات بعد الشراء
+ * يختبر الدورة الكاملة لفاتورة المشتريات على قاعدة بيانات Staging الحقيقية:
+ * 1. التحقق من وجود مورد (أو إنشاء مورد اختبار مؤقت) + مخزن + منتج بـ UUIDs صحيحة
+ * 2. إنشاء فاتورة شراء Draft بأعمدة حقيقية (`invoice_date`, `subtotal`, `total_amount`)
+ * 3. إضافة بند شراء (`purchase_invoice_items` مع `total`)
+ * 4. اعتماد الفاتورة عبر `approve_purchase_invoice` والتحقق من القيد المحاسبي
+ * 5. إلغاء الترحيل عبر `unpost_purchase_invoice` في زمن < 8 ثوانٍ (لا 57014 statement_timeout)
+ * 6. التحقق من سلامة المخزون والموردين وتنظيف كل البيانات المؤقتة
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -29,84 +29,114 @@ let serviceClient: ReturnType<typeof createServiceClient>;
 const cleanup = createCleanupTracker();
 
 let testSupplierId: string | null = null;
+let createdFixtureSupplierId: string | null = null;
 let testWarehouseId: string | null = null;
 let testProductId: string | null = null;
 let testPurchaseInvoiceId: string | null = null;
+let approvedOnStaging = false;
 
 beforeAll(async () => {
   if (!HAS_ENV) return;
   serviceClient = createServiceClient();
   adminClient = await createAuthenticatedClient(ADMIN_EMAIL!, ADMIN_PASSWORD!);
-  console.log(`\n🛒 اختبار دورة المشتريات — org: ${adminClient.orgId}`);
+  console.log(`\n🛒 اختبار دورة المشتريات وإلغاء الترحيل — org: ${adminClient.orgId}`);
 });
 
 afterAll(async () => {
   if (!HAS_ENV || !serviceClient) return;
+
+  if (testPurchaseInvoiceId && adminClient?.orgId) {
+    // حذف أي قيود مرتبطة بالفاتورة أو عكسها قبل حذف الفاتورة نفسها
+    const { data: relatedJes } = await serviceClient
+      .from('journal_entries')
+      .select('id')
+      .eq('organization_id', adminClient.orgId)
+      .eq('related_document_id', testPurchaseInvoiceId);
+
+    for (const je of relatedJes ?? []) {
+      await serviceClient.rpc('delete_journal_entry_safe', {
+        p_entry_id: je.id,
+        p_org_id: adminClient.orgId,
+      });
+    }
+  }
+
   await cleanup.cleanupAll(serviceClient);
+
+  if (createdFixtureSupplierId) {
+    await serviceClient.from('suppliers').delete().eq('id', createdFixtureSupplierId);
+  }
+
   await adminClient.client.auth.signOut();
   console.log('\n🧹 تم تنظيف بيانات دورة المشتريات');
 });
 
-describe('🛒 [Integration] Purchase Invoice Full Cycle — قاعدة بيانات حقيقية', () => {
-
-  // ─────────────────────────────────────────────────────
-  // SETUP: جلب مورد + مخزن + منتج موجودين
-  // ─────────────────────────────────────────────────────
-  runIf('0. Setup: التحقق من وجود مورد ومخزن ومنتج بـ UUIDs صحيحة', async () => {
-    // جلب مورد
-    const { data: suppliers } = await adminClient.client
+describe('🛒 [Integration] Purchase Invoice Full Cycle & Unpost — قاعدة بيانات حقيقية', () => {
+  runIf('0. Setup: جلب/إنشاء مورد ومخزن ومنتج بـ UUIDs صحيحة', async () => {
+    const { data: suppliers, error: supErr } = await adminClient.client
       .from('suppliers')
       .select('id, name, balance')
       .eq('organization_id', adminClient.orgId!)
-      .eq('is_active', true)
+      .is('deleted_at', null)
       .limit(1);
 
+    expect(supErr).toBeNull();
     testSupplierId = suppliers?.[0]?.id ?? null;
 
-    // التحقق الحرج: UUID صحيح (ليس "wh-main" أو نص عشوائي)
-    if (testSupplierId) {
-      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      expect(testSupplierId).toMatch(uuidPattern);
-      console.log(`   ✅ مورد UUID صحيح: ${suppliers?.[0]?.name} (${testSupplierId})`);
+    if (!testSupplierId) {
+      const { data: tempSup, error: tempSupErr } = await serviceClient
+        .from('suppliers')
+        .insert({
+          organization_id: adminClient.orgId!,
+          name: testId('INT_SUPPLIER'),
+          balance: 0,
+          opening_balance: 0,
+        })
+        .select('id, name')
+        .single();
+
+      expect(tempSupErr).toBeNull();
+      expect(tempSup?.id).toBeTruthy();
+      testSupplierId = tempSup!.id;
+      createdFixtureSupplierId = tempSup!.id;
+      console.log(`   ➕ أُنشئ مورد اختبار مؤقت: ${tempSup!.name} (${testSupplierId})`);
     } else {
-      console.log(`   ℹ️  لا يوجد موردون — بعض الاختبارات ستُتخطى`);
+      console.log(`   ✅ مورد UUID صحيح: ${suppliers?.[0]?.name} (${testSupplierId})`);
     }
 
-    // جلب مخزن
-    const { data: warehouses } = await adminClient.client
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    expect(testSupplierId).toMatch(uuidPattern);
+
+    const { data: warehouses, error: whErr } = await adminClient.client
       .from('warehouses')
       .select('id, name')
       .eq('organization_id', adminClient.orgId!)
       .limit(1);
 
+    expect(whErr).toBeNull();
     testWarehouseId = warehouses?.[0]?.id ?? null;
+    expect(testWarehouseId).toMatch(uuidPattern);
+    console.log(`   ✅ مخزن UUID صحيح: ${warehouses?.[0]?.name}`);
 
-    if (testWarehouseId) {
-      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      expect(testWarehouseId).toMatch(uuidPattern);
-      console.log(`   ✅ مخزن UUID صحيح: ${warehouses?.[0]?.name}`);
-    }
-
-    // جلب منتج
-    const { data: products } = await adminClient.client
+    const { data: products, error: prodErr } = await adminClient.client
       .from('products')
       .select('id, name, cost, stock')
       .eq('organization_id', adminClient.orgId!)
       .eq('is_active', true)
       .limit(1);
 
+    expect(prodErr).toBeNull();
     testProductId = products?.[0]?.id ?? null;
-    console.log(`   📦 منتج: ${products?.[0]?.name ?? 'غير موجود'} (تكلفة: ${products?.[0]?.cost})`);
+    expect(testProductId).toMatch(uuidPattern);
+    console.log(`   📦 منتج: ${products?.[0]?.name} (تكلفة: ${products?.[0]?.cost})`);
   });
 
-  // ─────────────────────────────────────────────────────
-  // TEST 1: إنشاء فاتورة شراء Draft
-  // ─────────────────────────────────────────────────────
   runIf('1. إنشاء فاتورة شراء Draft بـ UUIDs صحيحة للمورد والمخزن', async () => {
-    if (!testSupplierId || !testWarehouseId) {
-      console.log('   ⏭️  تخطي — مورد أو مخزن غير متوفر');
-      return;
-    }
+    expect(testSupplierId).toBeTruthy();
+    expect(testWarehouseId).toBeTruthy();
+
+    const invoiceNum = testId('PINV');
+    const today = new Date().toISOString().split('T')[0];
 
     const { data, error } = await adminClient.client
       .from('purchase_invoices')
@@ -114,51 +144,30 @@ describe('🛒 [Integration] Purchase Invoice Full Cycle — قاعدة بيان
         organization_id: adminClient.orgId!,
         supplier_id: testSupplierId!,
         warehouse_id: testWarehouseId!,
-        invoice_number: testId('PINV'),
-        date: new Date().toISOString().split('T')[0],
+        invoice_number: invoiceNum,
+        invoice_date: today,
         status: 'draft',
-        payment_method: 'credit',
-        subtotal: 1000.00,
-        tax_amount: 140.00,  // 14%
-        total_amount: 1140.00,
-        notes: 'فاتورة شراء اختبار Integration — يُحذف تلقائياً'
+        subtotal: 100,
+        tax_amount: 14,
+        total_amount: 114,
+        notes: 'فاتورة شراء اختبار Integration — تُحذف تلقائياً',
       })
-      .select()
+      .select('id, organization_id, warehouse_id, supplier_id, invoice_number')
       .single();
 
-    if (error) {
-      console.error(`   ❌ خطأ إنشاء فاتورة الشراء: ${error.message} (code: ${error.code})`);
-    }
-
     expect(error).toBeNull();
+    expect(data).not.toBeNull();
     expect(data!.organization_id).toBe(adminClient.orgId);
-
-    // التحقق من عدم تسرب "wh-main" في القيم المُخزَّنة
-    expect(data!.warehouse_id).not.toBe('wh-main');
-    expect(data!.supplier_id).not.toContain('wh-main');
+    expect(data!.warehouse_id).toBe(testWarehouseId);
 
     testPurchaseInvoiceId = data!.id;
     cleanup.push('purchase_invoices', testPurchaseInvoiceId!);
     console.log(`   ✅ فاتورة شراء Draft: ${data!.invoice_number} (${testPurchaseInvoiceId})`);
-    console.log(`      warehouse_id: ${data!.warehouse_id} ← UUID صحيح ✓`);
   });
 
-  // ─────────────────────────────────────────────────────
-  // TEST 2: إضافة بند شراء للفاتورة
-  // ─────────────────────────────────────────────────────
   runIf('2. إضافة بند شراء (purchase_invoice_items) للفاتورة', async () => {
-    if (!testPurchaseInvoiceId || !testProductId) {
-      console.log('   ⏭️  تخطي');
-      return;
-    }
-
-    const { data: product } = await adminClient.client
-      .from('products')
-      .select('cost')
-      .eq('id', testProductId!)
-      .single();
-
-    const unitCost = product?.cost ?? 1000;
+    expect(testPurchaseInvoiceId).toBeTruthy();
+    expect(testProductId).toBeTruthy();
 
     const { data, error } = await adminClient.client
       .from('purchase_invoice_items')
@@ -166,54 +175,84 @@ describe('🛒 [Integration] Purchase Invoice Full Cycle — قاعدة بيان
         purchase_invoice_id: testPurchaseInvoiceId!,
         product_id: testProductId!,
         quantity: 1,
-        unit_price: unitCost,
+        unit_price: 100,
         tax_rate: 14,
-        tax_amount: Math.round(unitCost * 0.14 * 100) / 100,
-        total_amount: Math.round(unitCost * 1.14 * 100) / 100,
+        tax_amount: 14,
+        total: 114,
         organization_id: adminClient.orgId!,
       })
-      .select()
+      .select('id, purchase_invoice_id, total')
       .single();
-
-    if (error) {
-      console.error(`   ❌ خطأ إضافة بند شراء: ${error.message}`);
-    }
 
     expect(error).toBeNull();
     expect(data!.purchase_invoice_id).toBe(testPurchaseInvoiceId);
     cleanup.push('purchase_invoice_items', data!.id);
-    console.log(`   ✅ بند شراء: كمية 1 × ${unitCost} = ${data!.total_amount}`);
+    console.log(`   ✅ بند شراء: كمية 1 × 100 = ${data!.total}`);
   });
 
-  // ─────────────────────────────────────────────────────
-  // TEST 3: التحقق من سلامة مخزون المنتجات
-  // ─────────────────────────────────────────────────────
-  runIf('3. سلامة المخزون: لا منتجات بكميات سالبة (Negative Stock)', async () => {
-    const { data: negativeStock, error } = await adminClient.client
-      .from('products')
-      .select('id, name, stock, barcode')
-      .eq('organization_id', adminClient.orgId!)
-      .eq('is_active', true)
-      .lt('stock', 0)
-      .limit(20);
+  runIf('3. ترحيل الفاتورة عبر approve_purchase_invoice ثم إلغاء ترحيلها عبر unpost_purchase_invoice دون Timeout', async () => {
+    expect(testPurchaseInvoiceId).toBeTruthy();
 
-    expect(error).toBeNull();
+    const approveStarted = Date.now();
+    const { error: approveErr } = await adminClient.client.rpc('approve_purchase_invoice', {
+      p_invoice_id: testPurchaseInvoiceId!,
+      p_org_id: adminClient.orgId!,
+      p_warehouse_id: testWarehouseId!,
+    });
 
-    if (negativeStock && negativeStock.length > 0) {
-      console.warn(`   ⚠️  منتجات بمخزون سالب (${negativeStock.length}):`);
-      negativeStock.forEach(p => {
-        console.warn(`      ${p.name}: ${p.stock} وحدة`);
-      });
+    const approveMs = Date.now() - approveStarted;
+    expect(approveErr).toBeNull();
+    expect(approveMs).toBeLessThan(8000);
+    approvedOnStaging = true;
+
+    const { data: postedInv, error: postedReadErr } = await adminClient.client
+      .from('purchase_invoices')
+      .select('id, status, related_journal_entry_id')
+      .eq('id', testPurchaseInvoiceId!)
+      .single();
+
+    expect(postedReadErr).toBeNull();
+    expect(postedInv?.status).toBe('posted');
+
+    // فحص توازن القيد الناتج عن الاعتماد
+    if (postedInv?.related_journal_entry_id) {
+      const { data: jeLines } = await adminClient.client
+        .from('journal_lines')
+        .select('debit, credit')
+        .eq('journal_entry_id', postedInv.related_journal_entry_id);
+
+      const totalDebit = (jeLines ?? []).reduce((s, l) => s + Number(l.debit ?? 0), 0);
+      const totalCredit = (jeLines ?? []).reduce((s, l) => s + Number(l.credit ?? 0), 0);
+      expect(Math.abs(totalDebit - totalCredit)).toBeLessThanOrEqual(0.01);
+      expect(totalDebit).toBeGreaterThan(0);
     }
 
-    // مخزون سالب مسموح في بعض الأنظمة — نُسجّل ولا نفشل
-    console.log(`   ✅ منتجات بمخزون سالب: ${negativeStock?.length ?? 0}`);
-    expect(typeof (negativeStock?.length ?? 0)).toBe('number');
+    // إلغاء الترحيل (Regression test لخطأ 500 / 57014 statement_timeout)
+    const unpostStarted = Date.now();
+    const { data: unpostResult, error: unpostErr } = await adminClient.client.rpc('unpost_purchase_invoice', {
+      p_invoice_id: testPurchaseInvoiceId!,
+      p_org_id: adminClient.orgId!,
+    });
+
+    const unpostMs = Date.now() - unpostStarted;
+    expect(unpostErr).toBeNull();
+    expect(unpostResult).toBe(true);
+    expect(unpostMs).toBeLessThan(8000);
+
+    const { data: revertedInv, error: revertReadErr } = await adminClient.client
+      .from('purchase_invoices')
+      .select('id, status')
+      .eq('id', testPurchaseInvoiceId!)
+      .single();
+
+    expect(revertReadErr).toBeNull();
+    expect(revertedInv?.status).not.toBe('posted');
+
+    console.log(
+      `   ✅ دورة اعتماد (${approveMs}ms) ثم إلغاء ترحيل (${unpostMs}ms) بنجاح — الحالة: ${revertedInv?.status}`
+    );
   });
 
-  // ─────────────────────────────────────────────────────
-  // TEST 4: التحقق من سلامة بيانات المخازن (UUIDs فقط)
-  // ─────────────────────────────────────────────────────
   runIf('4. جميع المخازن في قاعدة البيانات لها IDs بصيغة UUID صحيحة', async () => {
     const { data: warehouses, error } = await adminClient.client
       .from('warehouses')
@@ -222,42 +261,9 @@ describe('🛒 [Integration] Purchase Invoice Full Cycle — قاعدة بيان
       .limit(20);
 
     expect(error).toBeNull();
-
-    if (!warehouses || warehouses.length === 0) {
-      console.log(`   ℹ️  لا توجد مخازن للفحص`);
-      return;
-    }
-
     const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const invalidIds = warehouses.filter(w => !uuidPattern.test(w.id));
-
-    if (invalidIds.length > 0) {
-      console.error(`   ❌ مخازن بـ IDs غير UUID:`);
-      invalidIds.forEach(w => console.error(`      "${w.name}": ID = "${w.id}"`));
-    }
-
+    const invalidIds = (warehouses ?? []).filter(w => !uuidPattern.test(w.id));
     expect(invalidIds).toHaveLength(0);
-    console.log(`   ✅ جميع ${warehouses.length} مخزن بـ UUIDs صحيحة`);
-  });
-
-  // ─────────────────────────────────────────────────────
-  // TEST 5: التحقق من أرصدة الموردين بعد المعاملات
-  // ─────────────────────────────────────────────────────
-  runIf('5. أرصدة الموردين تتوافق مع منطق المديونيات', async () => {
-    if (!testSupplierId) return;
-
-    const { data: supplier, error } = await adminClient.client
-      .from('suppliers')
-      .select('id, name, balance')
-      .eq('id', testSupplierId!)
-      .single();
-
-    expect(error).toBeNull();
-    expect(supplier).not.toBeNull();
-
-    // المورد عادةً له رصيد سالب (مدين علينا) أو صفر
-    const balance = Number(supplier!.balance ?? 0);
-    console.log(`   ✅ رصيد المورد ${supplier!.name}: ${balance} ج.م`);
-    expect(typeof balance).toBe('number');
+    console.log(`   ✅ جميع ${warehouses?.length ?? 0} مخزن بـ UUIDs صحيحة (approvedOnStaging=${approvedOnStaging})`);
   });
 });

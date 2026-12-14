@@ -18,10 +18,22 @@ const SERVICE_KEY = process.env.INT_SUPABASE_SERVICE_KEY;
 const ADMIN_EMAIL = process.env.INT_TEST_ADMIN_EMAIL;
 const ADMIN_PASSWORD = process.env.INT_TEST_ADMIN_PASSWORD;
 
+// 🚨 صمام أمان لمنع تشغيل اختبارات Integration على قاعدة بيانات لينزا الحية
+const LENZA_PROD_PROJECT_ID = 'jsgmrspnthtlsracbmcq';
+
+export function assertNotLenzaProduction(): void {
+  if (SUPABASE_URL && SUPABASE_URL.includes(LENZA_PROD_PROJECT_ID)) {
+    throw new Error(
+      'SAFETY_LOCK: Integration tests are strictly forbidden from targeting Lenza production database (jsgmrspnthtlsracbmcq)!'
+    );
+  }
+}
+
 // ======================================================
 // تحقق من وجود متغيرات البيئة المطلوبة
 // ======================================================
 export function checkIntegrationEnv(): boolean {
+  assertNotLenzaProduction();
   const missing: string[] = [];
   if (!SUPABASE_URL) missing.push('INT_SUPABASE_URL');
   if (!ANON_KEY) missing.push('INT_SUPABASE_ANON_KEY');
@@ -44,6 +56,7 @@ export function checkIntegrationEnv(): boolean {
 // عميل Anon (مثل المتصفح العادي — يخضع لـ RLS)
 // ======================================================
 export function createAnonClient(): SupabaseClient {
+  assertNotLenzaProduction();
   if (!SUPABASE_URL || !ANON_KEY) throw new Error('Missing INT_SUPABASE_URL or INT_SUPABASE_ANON_KEY');
   return createClient(SUPABASE_URL, ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false }
@@ -54,6 +67,7 @@ export function createAnonClient(): SupabaseClient {
 // عميل Service Role (يتجاوز RLS — للتحقق والتنظيف فقط)
 // ======================================================
 export function createServiceClient(): SupabaseClient {
+  assertNotLenzaProduction();
   if (!SUPABASE_URL || !SERVICE_KEY) throw new Error('Missing INT_SUPABASE_URL or INT_SUPABASE_SERVICE_KEY');
   return createClient(SUPABASE_URL, SERVICE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false }
