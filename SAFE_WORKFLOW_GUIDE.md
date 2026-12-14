@@ -8,46 +8,63 @@
 
 | البيئة | المجلد المعتمد للعمل | الفرع (Git Branch) | قاعدة البيانات (Supabase) | النطاق المباشر على Vercel | الغرض والاستخدام |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **الإنتاج الحي والتشغيلي (حلواني لينزا)** | `C:\Users\pc\Desktop\TriPro-ERP` | `main` | `jsgmrspnthtlsracbmcq.supabase.co` | [tri-pro-erp-lenza.vercel.app](https://tri-pro-erp-lenza.vercel.app) | بيئة العمل الحية والتشغيلية المباشرة |
-| **الإنتاج العام / القالب الشامل** | موحد عبر Vercel | `main` | `pjvphxfschfllpawfewn.supabase.co` | [tri-pro-erp.vercel.app](https://tri-pro-erp.vercel.app) | النسخة العامة للنظام |
+| **الإنتاج الحي والتشغيلي (حلواني لينزا)** | `c:\Users\T.B\Desktop\TriPro-ERP-main` | `main` | `jsgmrspnthtlsracbmcq.supabase.co` | [tri-pro-erp-lenza.vercel.app](https://tri-pro-erp-lenza.vercel.app) | بيئة العمل الحية والتشغيلية المباشرة |
+| **الاختبار والتجربة / الإنتاج العام** | موحد عبر Vercel و `.env.integration` | `main` | `pjvphxfschfllpawfewn.supabase.co` | [tri-pro-erp.vercel.app](https://tri-pro-erp.vercel.app) | اختبار الترحيلات والتكامل + النسخة العامة للنظام |
 | **النسخة الاحتياطية الثابتة (Offline Backup)** | `F:\نسخه منضبطه من البرنامج\...\TriPro-Production` | - | - | - | أرشيف احتياطي ثابت (لا يُعتمد عليه في التطوير اليومي) |
 
 ---
 
 ## 🔄 2. آلية العمل الموحدة والآمنة (Standard Operating Procedure):
 
-للابتعاد عن التشتت وتكرار المجلدات ومخاطر الـ Robocopy:
-**يتم العمل حصرياً من مجلد سطح المكتب (`C:\Users\pc\Desktop\TriPro-ERP`) على الفرع الرسمي `main`.**
+للالتزام بمصدر حقيقة واحد وتجنب تشتت النسخ ومخاطر الـ Robocopy:
+**يتم العمل حصرياً من مجلد المشروع المعتمد (`c:\Users\T.B\Desktop\TriPro-ERP-main`) على الفرع الرسمي `main`.**
 
-### صمامات الأمان الثلاثة قبل أي رفع:
+### صمامات الأمان قبل أي رفع أو نشر:
 
 1. **صمام البيانات (Data Isolation):**
    - داخل النظام يوجد نظام تعدد الشركات (Multi-Tenancy).
-   - يتم إجراء أي تجارب أو إدخال بيانات اختبارية على الشركة التجريبية، وتبقى بيانات شركة لينزا معزولة وآمنة تماماً.
+   - يتم إجراء أي تجارب أو إدخال بيانات اختبارية على قاعدة/شركة الاختبار، وتبقى بيانات شركة لينزا معزولة وآمنة تماماً.
 
-2. **صمام فحص الأكواد الآلي (Automated Verification):**
-   - قبل أي رفع، يتم تشغيل البناء الكامل والاختبارات الآلية للتأكد من سلامة النظام:
+2. **صمام فحص الأكواد والأمان الآلي (Automated Verification):**
+   - قبل أي رفع، يتم تشغيل البناء الكامل وفحص الأنواع والاختبارات للتأكد من سلامة النظام:
      ```bash
      npm run build
      npm test
-     npx tsc --noEmit
+     npm run typecheck
      ```
-   - **قاعدة إلزامية للبناء الآمن (Zero Critical / High / Medium):** يجب التأكد قبل أي رفع من أن البناء (`npm run build`) وفحص الأمان (`npm run security-audit`) يمرّان **بصفر مشاكل حرجة وعالية ومتوسطة** (`Total Issues: 0` — أي `0 critical, 0 high, 0 medium`)، مع اجتياز `npm run schema-guard` وتطابق `supabase/schema_columns.json`.
+   - **قاعدة إلزامية للبناء الآمن (Zero Critical / High / Medium):** يجب التأكد قبل أي رفع من أن البناء (`npm run build`) وفحص الأمان (`npm run security-audit`) يمرّان **بصفر مشاكل حرجة وعالية ومتوسطة** (`Total Issues: 0` — أي `0 critical, 0 high, 0 medium`)، مع اجتياز `npm run schema-guard` وتطابق [schema_columns.json](supabase/schema_columns.json).
+   - عند إضافة أو تعديل أي عمود في قاعدة البيانات، يجب تحديث لقطة الأعمدة أولاً عبر `npm run schema-snapshot` قبل تشغيل `npm run build`.
    - يمنع منعاً باتاً رفع أي كود يحتوي على مشاكل أمنية (حرجة أو عالية أو متوسطة) أو أخطاء في مطابقة قاعدة البيانات أو أخطاء ترجمة TypeScript أو أخطاء اختبارات قد تسبب شاشة بيضاء.
 
-3. **صمام النشر والمعاينة (Deploy & Verify):**
-   - الرفع المباشر يتم عبر Git من مجلد العمل الموحد:
+3. **صمام النشر والنسخة المحمولة (Deploy & Portable Build):**
+   - الرفع المباشر للويب يتم عبر Git من مجلد العمل الموحد:
      ```bash
-     git add .
+     git add -A
      git commit -m "feat/fix: وصف دقيق للتحديث"
      git push origin main
      ```
    - يقوم Vercel فوراً بنشر النسخة المحدثة إلى موقعي العمل تلقائياً.
+   - إذا كان العميل يستخدم نسخة سطح المكتب المحمولة، يجب تشغيل `npm run desktop:portable` **بعد** نجاح `npm run build` لضمان تحديث مجلد `release/TriPro-ERP-Portable` بآخر حزمة `dist/`.
    - إذا تطلب الأمر اختبار ميزة كبيرة قبل تفعيلها للعميل، يتم رفعها على فرع تجريبي (`git push origin preview`) للحصول على رابط معاينة تجريبي مستقل تماماً دون لمس موقع لينزا الحي.
 
 ---
 
-## 🗄️ 3. تحديثات قاعدة البيانات (Database Migrations):
-- أي تعديل في بنية الجداول أو ملفات SQL في `sql_updates/` أو `services/migrations/`:
-  - يتم تطبيقه على قاعدة لينزا التشغيلية (`jsgmrspnthtlsracbmcq`) لتفعيل الميزة للعميل.
-  - ويتم تطبيقه على قاعدة الإنتاج العام (`pjvphxfschfllpawfewn`) للحفاظ على التزامن التام.
+## 🗄️ 3. ضوابط تحديثات قاعدة البيانات والأداء (Database Migrations & RPC Safety):
+
+1. **الترتيب الإلزامي للتطبيق والاختبار (Staging First):**
+   - أي ملف SQL جديد يُطبق أولاً على قاعدة الاختبار (`pjvphxfschfllpawfewn.supabase.co`) ويُختبر فعلياً عبر `npm run test:integration` أو باختبار الـ RPC المعدّل (لأن اختبارات `npm test` تستخدم Mocks ولا تكشف أخطاء PostgreSQL الفعلية مثل التريجرات أو انتهاء المهلة).
+   - بعد التأكد من نجاحه 100%، يُطبق على قاعدة لينزا التشغيلية (`jsgmrspnthtlsracbmcq.supabase.co`).
+
+2. **حوكمة ملفات الترحيل والتتبع (`sql_updates/` فقط):**
+   - تُوضع جميع ملفات الترحيلات الجديدة حصراً داخل `sql_updates/` (وليس في `services/migrations/` غير المتتبع) مع تسجيلها في `_schema_migrations`.
+   - **يُمنع تعديل أي ملف SQL بعد تطبيقه وتسجيله** (لأن فحص البصمة SHA-256 سيرصده ولن يُعاد تنفيذه تلقائياً)؛ لأي تعديل لاحق يُنشأ ملف migration جديد بتاريخ لاحق.
+   - التحقق الدوري من التزامن والأمان قبل وبعد الرفع:
+     ```bash
+     npm run db:status
+     npm run db:verify
+     ```
+
+3. **حماية دوال الـ RPC من مهلة الـ 8 ثوانٍ (`57014 statement timeout`):**
+   - مهلة استعلامات دور `authenticated` في Supabase هي 8 ثوانٍ، وتعيين `SET LOCAL statement_timeout` داخل الدالة لا يمدد مؤقت الاستعلام الجاري.
+   - **يُمنع** استدعاء دوال المسح الشامل (`recalculate_all_system_balances` أو `auto_reconcile_all_vouchers_with_gl` أو مسح كل العملاء والموردين N+1) من داخل دوال العمليات التشغيلية اليومية (التحويلات النقدية، الترحيل، فك الترحيل، اعتماد السندات).
+   - يجب أن تقتصر الدوال التشغيلية على تحديث أرصدة الحسابات أو الأطراف المتأثرة فقط (مثل `recalculate_account_balances_subset`)، مع وجود حارس منع تكرار عودي (`app.in_auto_reconcile`) في دوال المطابقة الشاملة.
