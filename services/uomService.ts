@@ -53,7 +53,7 @@ export async function fetchUoms(orgId?: string | null): Promise<UomItem[]> {
   // 3. تنفيذ الاستعلام الفعلي
   const promise = (async () => {
     try {
-      let q = supabase.from('uoms').select('*');
+      let q = supabase.from('uoms').select('id, name, category_id, uom_type, ratio, organization_id, is_base');
       if (orgId) {
         q = q.or(`organization_id.eq.${orgId},organization_id.is.null`);
       }

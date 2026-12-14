@@ -216,7 +216,7 @@ const SecurityLogs = () => {
 
         let query = supabase
           .from('security_logs')
-          .select('*')
+          .select('id, created_at, event_type, description, severity, module, performed_by, metadata, ip_address, target_user_id, organization_id')
           .eq('organization_id', userOrgId)
           .order('created_at', { ascending: false })
           .limit(800);

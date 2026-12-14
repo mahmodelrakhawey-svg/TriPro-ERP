@@ -38,7 +38,7 @@ export const getAccounts = async () => {
 
   const { data, error } = await supabase
     .from('accounts')
-    .select('*')
+    .select('id, code, name, type, sub_type, balance, is_group, is_active, parent_id, organization_id, deleted_at, created_at')
     .eq('organization_id', orgId) // 🔒 فلترة تلقائية بناءً على المنظمة الحالية
     .order('code', { ascending: true });
 

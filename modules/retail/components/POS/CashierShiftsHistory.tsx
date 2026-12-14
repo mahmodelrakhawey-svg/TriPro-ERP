@@ -9,6 +9,7 @@ import { getCategoryPathLabel } from '../../../../utils/categoryTree';
 import { getLocalDateString } from '../../../../utils/formatters';
 import { POS_FRONTLINE_ROLES } from '../../../../utils/permissionEngine';
 import PosBookingsReportModal from './PosBookingsReportModal';
+import PaginationBar from '../../../../components/PaginationBar';
 import {
   Clock,
   Printer,
@@ -172,6 +173,8 @@ export default function CashierShiftsHistory() {
   const [shiftStatus, setShiftStatus] = useState<'ALL' | 'CLOSED' | 'OPEN'>('ALL');
   const [diffFilter, setDiffFilter] = useState<'ALL' | 'BALANCED' | 'DEFICIT' | 'SURPLUS'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(20);
 
   // 3. Drill-down Order Details Modal
   const [selectedShiftForOrders, setSelectedShiftForOrders] = useState<ShiftRecord | null>(null);
@@ -240,7 +243,7 @@ export default function CashierShiftsHistory() {
     try {
       let query = supabase
         .from('shifts')
-        .select('*')
+        .select('id, organization_id, user_id, terminal_id, cashier_id, start_time, end_time, status, opening_balance, closing_balance, actual_cash, expected_cash, difference, total_gross_sales, total_cash_sales, total_card_sales, total_instapay_sales, total_wallet_sales, total_redeemed_deposits, total_credit_sales, total_paid_ins, total_paid_outs, total_safe_drops, total_custodian_advances, total_cash_returns, total_cash_deposits_in, total_wallet_deposits_in, total_instapay_deposits_in, total_card_deposits_in, total_cash_deposits_refund, total_wallet_deposits_refund, total_instapay_deposits_refund, non_cash_reconciliation, notes, closing_journal_entry_id, treasury_account_id')
         .order('start_time', { ascending: false });
 
       if (selectedOrgId && selectedOrgId !== 'ALL') {
@@ -452,6 +455,16 @@ export default function CashierShiftsHistory() {
       return true;
     });
   }, [shifts, shiftPeriod, diffFilter, searchQuery]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedOrgId, selectedCashierId, startDate, endDate, shiftPeriod, shiftStatus, diffFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredShifts.length / pageSize));
+  const paginatedShifts = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return filteredShifts.slice(start, start + pageSize);
+  }, [filteredShifts, page, pageSize]);
 
   // KPI calculations
   const kpis = useMemo(() => {
@@ -1382,7 +1395,7 @@ export default function CashierShiftsHistory() {
                   </td>
                 </tr>
               ) : (
-                filteredShifts.map(s => {
+                paginatedShifts.map(s => {
                   const isMorning = getShiftPeriodType(s.start_time) === 'MORNING';
                   const diff = s.difference ?? 0;
                   const isClosed = s.status === 'CLOSED';
@@ -1595,6 +1608,20 @@ export default function CashierShiftsHistory() {
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          currentCount={paginatedShifts.length}
+          totalCount={filteredShifts.length}
+          page={page}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          itemLabel="وردية"
+          onInvalidPage={(msg) => showToast(msg, 'warning')}
+        />
       </div>
 
       {/* 🧾 Drill-down Modal: Shift Orders Details & Statements */}

@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../supabaseClient';
 import { useAccounting } from '../../context/AccountingContext';
 import { TableSkeleton } from '../../components/TableSkeleton';
+import PaginationBar from '../../components/PaginationBar';
 import { auditDaemonService, SystemAuditReport } from '../../services/auditDaemonService';
 import { 
   ShieldCheck, 
@@ -52,6 +53,8 @@ export const AuditTrailViewer: React.FC = () => {
   const [tableFilter, setTableFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedLog, setSelectedLog] = useState<AuditLogEntry | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   // Financial Integrity state
   const [auditReport, setAuditReport] = useState<SystemAuditReport | null>(null);
@@ -77,9 +80,9 @@ export const AuditTrailViewer: React.FC = () => {
       // المحاولة الاحتياطية المباشرة
       let query = supabase
         .from('system_audit_logs')
-        .select('*')
+        .select('id, table_name, record_id, action, old_data, new_data, changed_fields, user_email, created_at')
         .order('created_at', { ascending: false })
-        .limit(100);
+        .limit(200);
 
       if (tableFilter !== 'all') {
         query = query.eq('table_name', tableFilter);
@@ -140,6 +143,13 @@ export const AuditTrailViewer: React.FC = () => {
       log.table_name.toLowerCase().includes(term)
     );
   });
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm, tableFilter, activeTab]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredLogs.length / pageSize));
+  const paginatedLogs = filteredLogs.slice((page - 1) * pageSize, page * pageSize);
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6" dir="rtl">
@@ -255,7 +265,7 @@ export const AuditTrailViewer: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
-                    {filteredLogs.map(log => {
+                    {paginatedLogs.map(log => {
                       const actionBg = 
                         log.action === 'UPDATE' ? 'bg-amber-50 text-amber-700 border-amber-200' :
                         log.action === 'DELETE' ? 'bg-rose-50 text-rose-700 border-rose-200' :
@@ -314,6 +324,20 @@ export const AuditTrailViewer: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+              <PaginationBar
+                currentCount={paginatedLogs.length}
+                totalCount={filteredLogs.length}
+                page={page}
+                totalPages={totalPages}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={(size) => {
+                  setPageSize(size);
+                  setPage(1);
+                }}
+                pageSizeOptions={[20, 50, 100]}
+                itemLabel="حركة"
+              />
             </div>
           )}
         </div>

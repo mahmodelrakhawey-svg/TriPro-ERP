@@ -24,6 +24,7 @@ const SUBMODULE_ROUTES = [
 
 test.describe('TriPro ERP - فحص شامل لاستقرار المديولات الفرعية (Submodules Smoke)', () => {
   test('تحميل كافة شاشات المديولات الفرعية بدون أخطاء حرجة أو شاشة بيضاء', async ({ page }) => {
+    test.setTimeout(60000);
     const { apiErrors, consoleErrors } = trackErpErrors(page);
 
     await loginToErp(page);

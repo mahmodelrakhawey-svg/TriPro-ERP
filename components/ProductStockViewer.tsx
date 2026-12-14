@@ -15,7 +15,10 @@ export const ProductStockViewer: React.FC<ProductStockViewerProps> = ({ productI
 
   React.useEffect(() => {
     const fetchUoms = async () => {
-      const { data } = await supabase.from('uoms').select('*').eq('organization_id', (currentUser as any)?.organization_id);
+      const { data } = await supabase
+        .from('uoms')
+        .select('id, name')
+        .eq('organization_id', (currentUser as any)?.organization_id);
       if (data) setUoms(data);
     };
     fetchUoms();

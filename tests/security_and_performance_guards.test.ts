@@ -123,4 +123,26 @@ describe('🛡️ Security & Performance Regression Guards', () => {
     expect(read('modules/inventory/DailyTransferVelocityReport.tsx')).toContain('<PaginationBar');
     expect(read('modules/purchases/PurchaseAnalysisReport.tsx')).toContain('<PaginationBar');
   });
+
+  it('CI runs Playwright E2E, shifts/audit logs are paginated, key select(*) trimmed, and November checksums sync safely', () => {
+    expect(read('.github/workflows/ci.yml')).toContain('npm run test:e2e');
+
+    const shiftsHistory = read('modules/retail/components/POS/CashierShiftsHistory.tsx');
+    expect(shiftsHistory).toContain('<PaginationBar');
+    expect(shiftsHistory).not.toContain(".from('shifts')\n        .select('*')");
+
+    const auditViewer = read('modules/admin/AuditTrailViewer.tsx');
+    expect(auditViewer).toContain('<PaginationBar');
+    expect(auditViewer).not.toContain(".select('*')");
+
+    expect(read('components/ProductStockViewer.tsx')).not.toContain(".select('*')");
+    expect(read('components/SecurityLogs.tsx')).not.toContain(".select('*')");
+    expect(read('services/uomService.ts')).not.toContain(".select('*')");
+    expect(read('services/accountService.ts')).not.toContain(".select('*')");
+
+    const novSql = read('sql_updates/2026-12-14_sync_november_migration_checksums.sql');
+    expect(novSql).toContain('2026-11-20_prevent_duplicate_journal_entries_and_harden_vouchers.sql');
+    expect(novSql).toContain('2026-11-25_fix_journal_guards_for_security_definer_rpcs.sql');
+    expect(novSql).toContain('2026-12-14_sync_november_migration_checksums');
+  });
 });
