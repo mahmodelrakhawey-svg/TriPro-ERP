@@ -6,13 +6,13 @@ import { useAccounting } from '../../../context/AccountingContext';
 import { useToast } from '../../../context/ToastContext';
 import { useAuth } from '../../../context/AuthContext';
 import { ApprovalWorkflowService } from '../../../services/approvalWorkflowService';
-import { Factory, Plus, Play, CheckCircle, XCircle, Save, DollarSign, Eye, BarChart3, Settings2, Printer, Trash2, Clock } from 'lucide-react';
+import { Factory, Plus, Play, CheckCircle, XCircle, Save, DollarSign, Eye, BarChart3, Settings2, Printer, Trash2, Clock, Search, X, RotateCcw, Pencil } from 'lucide-react';
 import { z } from 'zod';
 import { useReactToPrint } from 'react-to-print';
 import StageLedger from './StageLedger';
 import StageVarianceReport from '../reports/StageVarianceReport';
 import AdvancedCostingReports from '../reports/AdvancedCostingReports';
-import ProductSearchSelect from '../../../components/ProductSearchSelect';
+import ProductSearchSelect, { normalizeArabic } from '../../../components/ProductSearchSelect';
 import { completeOrderLifecycle } from '../utils/productionExecution';
 import { getLocalDateString } from '../../../utils/formatters';
 
@@ -24,10 +24,16 @@ const WorkOrderManager = () => {
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingOrder, setEditingOrder] = useState<Record<string, any> | null>(null);
   const [viewMode, setViewMode] = useState<'list' | 'details'>('list');
   const [selectedOrder, setSelectedOrder] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<'info' | 'ledger' | 'variance' | 'advanced'>('info');
   const [approvalMap, setApprovalMap] = useState<Record<string, { status: string; workflowName?: string | null; approverName?: string | null }>>({});
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [warehouseFilter, setWarehouseFilter] = useState<string>('all');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
   
   // Form State
   const [steps, setSteps] = useState<any[]>([]);
@@ -67,6 +73,73 @@ const WorkOrderManager = () => {
       );
     });
   }, [products]);
+
+  // خريطة سريعة للمنتجات لدعم البحث بالباركود والكود والاسم
+  const productMap = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const p of products || []) {
+      if (p?.id) map.set(p.id, p);
+    }
+    return map;
+  }, [products]);
+
+  // تصفية وبحث أوامر الإنتاج لحظياً
+  const filteredOrders = useMemo(() => {
+    const normalizedQuery = normalizeArabic(searchTerm);
+    const queryWords = normalizedQuery ? normalizedQuery.split(/\s+/).filter(Boolean) : [];
+
+    return orders.filter(order => {
+      if (statusFilter === 'pending_approval') {
+        if (!(order.status === 'draft' && approvalMap[order.id]?.status === 'PENDING')) {
+          return false;
+        }
+      } else if (statusFilter !== 'all' && order.status !== statusFilter) {
+        return false;
+      }
+
+      if (warehouseFilter !== 'all' && order.warehouse_id !== warehouseFilter) {
+        return false;
+      }
+
+      if (dateFrom && (!order.start_date || order.start_date < dateFrom)) {
+        return false;
+      }
+
+      if (dateTo && (!order.start_date || order.start_date > dateTo)) {
+        return false;
+      }
+
+      if (queryWords.length === 0) return true;
+
+      const linkedProduct = order.product_id ? productMap.get(order.product_id) : undefined;
+      const searchableText = normalizeArabic([
+        order.order_number,
+        order.products?.name,
+        order.products?.sku,
+        linkedProduct?.name,
+        linkedProduct?.sku,
+        linkedProduct?.barcode,
+        linkedProduct?.code,
+        order.warehouses?.name,
+        order.notes,
+        order.start_date,
+      ].filter(Boolean).join(' '));
+
+      return queryWords.every(word => searchableText.includes(word));
+    });
+  }, [orders, searchTerm, statusFilter, warehouseFilter, dateFrom, dateTo, approvalMap, productMap]);
+
+  const hasActiveFilters = Boolean(
+    searchTerm.trim() || statusFilter !== 'all' || warehouseFilter !== 'all' || dateFrom || dateTo
+  );
+
+  const resetFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+    setWarehouseFilter('all');
+    setDateFrom('');
+    setDateTo('');
+  };
 
   // Costs State
   const [costs, setCosts] = useState<any[]>([]);
@@ -190,7 +263,56 @@ const WorkOrderManager = () => {
       setCosts(data || []);
   };
 
-  const handleCreateOrder = async (e: React.FormEvent) => {
+  const canEditOrder = (order: Record<string, any> | null | undefined) => {
+    if (!order) return false;
+    return order.status === 'draft' || order.status === 'in_progress';
+  };
+
+  const isOrderCoreLocked = (order: Record<string, any> | null | undefined) => {
+    if (!order) return false;
+    return order.status === 'in_progress' || (order.status === 'draft' && approvalMap[order.id]?.status === 'APPROVED');
+  };
+
+  const resetOrderForm = () => {
+    setFormData({
+      productId: '',
+      warehouseId: '',
+      quantity: 1,
+      startDate: getLocalDateString(),
+      endDate: '',
+      notes: '',
+    });
+  };
+
+  const openCreateModal = () => {
+    setEditingOrder(null);
+    resetOrderForm();
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (order: Record<string, any>) => {
+    if (!canEditOrder(order)) {
+      showToast('لا يمكن تعديل أمر تشغيل مكتمل أو ملغي.', 'warning');
+      return;
+    }
+    setEditingOrder(order);
+    setFormData({
+      productId: order.product_id || '',
+      warehouseId: order.warehouse_id || '',
+      quantity: Number(order.quantity_to_produce || 1),
+      startDate: order.start_date || getLocalDateString(),
+      endDate: order.end_date || '',
+      notes: order.notes || '',
+    });
+    setIsModalOpen(true);
+  };
+
+  const closeOrderModal = () => {
+    setIsModalOpen(false);
+    setEditingOrder(null);
+  };
+
+  const handleSaveOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     
     const workOrderSchema = z.object({
@@ -206,7 +328,60 @@ const WorkOrderManager = () => {
         return;
     }
 
+    if (formData.endDate && formData.endDate < formData.startDate) {
+        showToast('تاريخ الانتهاء يجب أن يكون مساوياً أو بعد تاريخ البدء', 'warning');
+        return;
+    }
+
     try {
+        if (editingOrder) {
+            const targetOrgId = activeOrgId || editingOrder.organization_id;
+            if (!targetOrgId) {
+                showToast('تعذر تحديد المنظمة النشطة لتعديل أمر التشغيل.', 'error');
+                return;
+            }
+
+            const coreLocked = isOrderCoreLocked(editingOrder);
+            const updatePayload = coreLocked
+                ? {
+                    start_date: formData.startDate,
+                    end_date: formData.endDate || null,
+                    notes: formData.notes,
+                  }
+                : {
+                    product_id: formData.productId,
+                    warehouse_id: formData.warehouseId,
+                    quantity_to_produce: formData.quantity,
+                    start_date: formData.startDate,
+                    end_date: formData.endDate || null,
+                    notes: formData.notes,
+                  };
+
+            const { error } = await supabase
+                .from('mfg_production_orders')
+                .update(updatePayload)
+                .eq('id', editingOrder.id)
+                .eq('organization_id', targetOrgId);
+
+            if (error) throw error;
+
+            if (selectedOrder?.id === editingOrder.id) {
+                const updatedProduct = products.find(p => p.id === (coreLocked ? editingOrder.product_id : formData.productId));
+                const updatedWarehouse = warehouses.find(w => w.id === (coreLocked ? editingOrder.warehouse_id : formData.warehouseId));
+                setSelectedOrder((prev: Record<string, any> | null) => prev ? {
+                    ...prev,
+                    ...updatePayload,
+                    products: updatedProduct ? { name: updatedProduct.name, sku: updatedProduct.sku } : prev.products,
+                    warehouses: updatedWarehouse ? { name: updatedWarehouse.name } : prev.warehouses,
+                } : prev);
+            }
+
+            showToast(`تم تعديل أمر التشغيل (${editingOrder.order_number}) بنجاح ✅`, 'success');
+            closeOrderModal();
+            fetchOrders();
+            return;
+        }
+
         const orderNumber = `WO-${Date.now().toString().slice(-6)}`;
         const newOrderId = crypto.randomUUID();
         const { error } = await supabase.from('mfg_production_orders').insert({
@@ -249,7 +424,7 @@ const WorkOrderManager = () => {
             showToast('تم إنشاء أمر التشغيل بنجاح ✅', 'success');
         }
 
-        setIsModalOpen(false);
+        closeOrderModal();
         fetchOrders();
     } catch (error: unknown) {
         logger.error(error);
@@ -480,7 +655,7 @@ const WorkOrderManager = () => {
             <p className="text-slate-500">إدارة عمليات التصنيع ومتابعة التكاليف</p>
         </div>
         {viewMode === 'list' && (
-            <button onClick={() => setIsModalOpen(true)} className="bg-purple-600 text-white px-4 py-2 rounded-lg font-bold flex items-center gap-2 hover:bg-purple-700">
+            <button onClick={openCreateModal} className="bg-purple-600 text-white px-4 py-2 rounded-lg font-bold flex items-center gap-2 hover:bg-purple-700">
                 <Plus size={18} /> أمر تشغيل جديد
             </button>
         )}
@@ -492,6 +667,15 @@ const WorkOrderManager = () => {
                 >
                     <Printer size={18} /> طباعة أمر الشغل
                 </button>
+                {selectedOrder && canEditOrder(selectedOrder) && (
+                    <button
+                        onClick={() => openEditModal(selectedOrder)}
+                        className="bg-amber-50 text-amber-700 border border-amber-200 px-4 py-2 rounded-lg font-bold hover:bg-amber-100 flex items-center gap-2 shadow-sm transition-all"
+                        title="تعديل بيانات الأمر"
+                    >
+                        <Pencil size={18} /> تعديل الأمر
+                    </button>
+                )}
                 {selectedOrder && (
                     <button 
                         onClick={() => handleDeleteOrder(selectedOrder.id, selectedOrder.order_number)}
@@ -509,50 +693,179 @@ const WorkOrderManager = () => {
       </div>
 
       {viewMode === 'list' ? (
-          <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-            <table className="w-full text-right">
-                <thead className="bg-slate-50 text-slate-600 font-bold text-sm">
-                    <tr>
-                        <th className="p-4">رقم الأمر</th>
-                        <th className="p-4">المنتج</th>
-                        <th className="p-4">الكمية</th>
-                        <th className="p-4">المستودع</th>
-                        <th className="p-4">تاريخ البدء</th>
-                        <th className="p-4">الحالة</th>
-                        <th className="p-4 text-center">إجراءات</th>
-                    </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                    {orders.map(order => (
-                        <tr key={order.id} className="hover:bg-slate-50">
-                            <td className="p-4 font-mono text-purple-600">{order.order_number}</td>
-                            <td className="p-4 font-bold">{order.products?.name}</td>
-                            <td className="p-4 font-bold">{order.quantity_to_produce}</td>
-                            <td className="p-4 text-sm">{order.warehouses?.name}</td>
-                            <td className="p-4 text-sm">{order.start_date}</td>
-                            <td className="p-4">{getStatusBadge(order.status, order.id)}</td>
-                            <td className="p-4 flex justify-center items-center gap-1.5">
-                                <button onClick={() => openDetails(order)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title="التفاصيل والتكاليف">
-                                    <Eye size={18} />
-                                </button>
-                                {order.status === 'draft' && (
-                                    <button onClick={() => handleStatusChange(order.id, 'in_progress')} className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="بدء التشغيل">
-                                        <Play size={18} />
-                                    </button>
-                                )}
-                                <button 
-                                    onClick={() => handleDeleteOrder(order.id, order.order_number)} 
-                                    className="p-2 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors" 
-                                    title="حذف أمر التشغيل"
-                                >
-                                    <Trash2 size={18} />
-                                </button>
-                            </td>
+          <div className="space-y-4">
+              {/* شريط البحث والفلترة */}
+              <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+                  <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center">
+                      <div className="relative flex-1 min-w-[240px]">
+                          <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={18} />
+                          <input
+                              type="text"
+                              value={searchTerm}
+                              onChange={(e) => setSearchTerm(e.target.value)}
+                              placeholder="ابحث برقم الأمر، اسم المنتج، الكود (SKU)، الباركود، المستودع، أو الملاحظات..."
+                              aria-label="بحث في أوامر الإنتاج"
+                              className="w-full pr-10 pl-9 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500 transition-all"
+                          />
+                          {searchTerm && (
+                              <button
+                                  type="button"
+                                  onClick={() => setSearchTerm('')}
+                                  title="مسح نص البحث"
+                                  aria-label="مسح نص البحث"
+                                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded"
+                              >
+                                  <X size={16} />
+                              </button>
+                          )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                          <select
+                              value={statusFilter}
+                              onChange={(e) => setStatusFilter(e.target.value)}
+                              aria-label="تصفية حسب الحالة"
+                              className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm font-bold text-slate-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                          >
+                              <option value="all">كل الحالات</option>
+                              <option value="draft">مسودة</option>
+                              <option value="pending_approval">بانتظار الاعتماد</option>
+                              <option value="in_progress">قيد التشغيل</option>
+                              <option value="completed">مكتمل</option>
+                              <option value="cancelled">ملغي</option>
+                          </select>
+
+                          <select
+                              value={warehouseFilter}
+                              onChange={(e) => setWarehouseFilter(e.target.value)}
+                              aria-label="تصفية حسب المستودع"
+                              className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm font-bold text-slate-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
+                          >
+                              <option value="all">كل المستودعات</option>
+                              {warehouses.map(w => (
+                                  <option key={w.id} value={w.id}>{w.name}</option>
+                              ))}
+                          </select>
+
+                          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                              <span className="text-xs font-bold text-slate-500">من</span>
+                              <input
+                                  type="date"
+                                  value={dateFrom}
+                                  onChange={(e) => setDateFrom(e.target.value)}
+                                  aria-label="تاريخ البدء من"
+                                  className="bg-transparent text-xs font-bold text-slate-700 focus:outline-none"
+                              />
+                              <span className="text-xs font-bold text-slate-500">إلى</span>
+                              <input
+                                  type="date"
+                                  value={dateTo}
+                                  onChange={(e) => setDateTo(e.target.value)}
+                                  aria-label="تاريخ البدء إلى"
+                                  className="bg-transparent text-xs font-bold text-slate-700 focus:outline-none"
+                              />
+                          </div>
+
+                          {hasActiveFilters && (
+                              <button
+                                  type="button"
+                                  onClick={resetFilters}
+                                  className="px-3 py-2.5 bg-rose-50 text-rose-600 border border-rose-200 rounded-lg text-xs font-bold hover:bg-rose-100 flex items-center gap-1.5 transition-colors"
+                              >
+                                  <RotateCcw size={14} /> مسح الفلاتر
+                              </button>
+                          )}
+                      </div>
+                  </div>
+
+                  {!loading && (
+                      <div className="flex items-center justify-between text-xs text-slate-500 pt-1 border-t border-slate-100">
+                          <span>
+                              عرض <strong className="text-slate-700">{filteredOrders.length}</strong> من أصل <strong className="text-slate-700">{orders.length}</strong> أمر تشغيل
+                          </span>
+                      </div>
+                  )}
+              </div>
+
+              <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                <table className="w-full text-right">
+                    <thead className="bg-slate-50 text-slate-600 font-bold text-sm">
+                        <tr>
+                            <th className="p-4">رقم الأمر</th>
+                            <th className="p-4">المنتج</th>
+                            <th className="p-4">الكمية</th>
+                            <th className="p-4">المستودع</th>
+                            <th className="p-4">تاريخ البدء</th>
+                            <th className="p-4">الحالة</th>
+                            <th className="p-4 text-center">إجراءات</th>
                         </tr>
-                    ))}
-                    {orders.length === 0 && !loading && <tr><td colSpan={7} className="p-8 text-center text-slate-400">لا توجد أوامر تشغيل</td></tr>}
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                        {filteredOrders.map(order => (
+                            <tr key={order.id} className="hover:bg-slate-50">
+                                <td className="p-4 font-mono text-purple-600">{order.order_number}</td>
+                                <td className="p-4">
+                                    <span className="font-bold block">{order.products?.name}</span>
+                                    {order.products?.sku && (
+                                        <span className="text-xs text-slate-400 font-mono">{order.products.sku}</span>
+                                    )}
+                                </td>
+                                <td className="p-4 font-bold">{order.quantity_to_produce}</td>
+                                <td className="p-4 text-sm">{order.warehouses?.name}</td>
+                                <td className="p-4 text-sm">{order.start_date}</td>
+                                <td className="p-4">{getStatusBadge(order.status, order.id)}</td>
+                                <td className="p-4 flex justify-center items-center gap-1.5">
+                                    <button onClick={() => openDetails(order)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors" title="التفاصيل والتكاليف">
+                                        <Eye size={18} />
+                                    </button>
+                                    {canEditOrder(order) && (
+                                        <button
+                                            onClick={() => openEditModal(order)}
+                                            className="p-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
+                                            title="تعديل أمر التشغيل"
+                                            aria-label={`تعديل أمر التشغيل ${order.order_number}`}
+                                        >
+                                            <Pencil size={18} />
+                                        </button>
+                                    )}
+                                    {order.status === 'draft' && (
+                                        <button onClick={() => handleStatusChange(order.id, 'in_progress')} className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="بدء التشغيل">
+                                            <Play size={18} />
+                                        </button>
+                                    )}
+                                    <button 
+                                        onClick={() => handleDeleteOrder(order.id, order.order_number)} 
+                                        className="p-2 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors" 
+                                        title="حذف أمر التشغيل"
+                                    >
+                                        <Trash2 size={18} />
+                                    </button>
+                                </td>
+                            </tr>
+                        ))}
+                        {filteredOrders.length === 0 && !loading && (
+                            <tr>
+                                <td colSpan={7} className="p-8 text-center text-slate-400">
+                                    {orders.length === 0 ? (
+                                        'لا توجد أوامر تشغيل'
+                                    ) : (
+                                        <div className="space-y-2">
+                                            <p className="font-bold text-slate-500">لا توجد أوامر تشغيل مطابقة لبحثك</p>
+                                            <button
+                                                type="button"
+                                                onClick={resetFilters}
+                                                className="text-xs font-bold text-purple-600 hover:underline"
+                                            >
+                                                إعادة ضبط البحث والفلاتر
+                                            </button>
+                                        </div>
+                                    )}
+                                </td>
+                            </tr>
+                        )}
+                    </tbody>
+                </table>
+              </div>
           </div>
       ) : (
           <div className="space-y-6">
@@ -752,12 +1065,21 @@ const WorkOrderManager = () => {
           </div>
       )}
 
-      {/* Create Modal */}
+      {/* Create / Edit Modal */}
       {isModalOpen && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
               <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg p-6">
-                  <h3 className="font-bold text-xl mb-4">أمر تشغيل جديد</h3>
-                  <form onSubmit={handleCreateOrder} className="space-y-4">
+                  <h3 className="font-bold text-xl mb-4">
+                      {editingOrder ? `تعديل أمر التشغيل (${editingOrder.order_number})` : 'أمر تشغيل جديد'}
+                  </h3>
+                  {editingOrder && isOrderCoreLocked(editingOrder) && (
+                      <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                          {editingOrder.status === 'in_progress'
+                              ? 'الأمر قيد التشغيل حالياً: يُسمح بتعديل التواريخ والملاحظات فقط حفاظاً على تناسق مراحل التشغيل والمواد.'
+                              : 'الأمر معتمد من الإدارة: يُسمح بتعديل التواريخ والملاحظات فقط دون تغيير الصنف أو الكمية أو المستودع.'}
+                      </div>
+                  )}
+                  <form onSubmit={handleSaveOrder} className="space-y-4">
                       <div>
                           <label className="block text-sm font-bold text-slate-700 mb-1">المنتج المراد تصنيعه <span className="text-red-500">*</span></label>
                           <ProductSearchSelect
@@ -765,6 +1087,7 @@ const WorkOrderManager = () => {
                               value={formData.productId}
                               onChange={(productId) => setFormData(prev => ({ ...prev, productId }))}
                               warehouseId={formData.warehouseId}
+                              disabled={isOrderCoreLocked(editingOrder)}
                               placeholder="ابحث بالاسم، الكود (SKU)، الباركود أو الحروف..."
                               className="w-full"
                           />
@@ -775,27 +1098,52 @@ const WorkOrderManager = () => {
                           )}
                       </div>
                       <div>
-                          <label className="block text-sm font-bold mb-1">الكمية</label>
-                          <input type="number" required min="1" className="w-full border rounded p-2" value={formData.quantity} onChange={e => setFormData({...formData, quantity: parseFloat(e.target.value)})} />
+                          <label htmlFor="wo-quantity" className="block text-sm font-bold mb-1">الكمية</label>
+                          <input
+                              id="wo-quantity"
+                              type="number"
+                              required
+                              min="0.01"
+                              step="any"
+                              disabled={isOrderCoreLocked(editingOrder)}
+                              className="w-full border rounded p-2 disabled:bg-slate-100 disabled:text-slate-500"
+                              value={formData.quantity}
+                              onChange={e => setFormData({...formData, quantity: parseFloat(e.target.value) || 0})}
+                          />
                       </div>
                       <div>
-                          <label className="block text-sm font-bold mb-1">مستودع الإنتاج</label>
-                          <select required className="w-full border rounded p-2" value={formData.warehouseId} onChange={e => setFormData({...formData, warehouseId: e.target.value})}>
+                          <label htmlFor="wo-warehouse" className="block text-sm font-bold mb-1">مستودع الإنتاج</label>
+                          <select
+                              id="wo-warehouse"
+                              required
+                              disabled={isOrderCoreLocked(editingOrder)}
+                              className="w-full border rounded p-2 disabled:bg-slate-100 disabled:text-slate-500"
+                              value={formData.warehouseId}
+                              onChange={e => setFormData({...formData, warehouseId: e.target.value})}
+                          >
                               <option value="">-- اختر المستودع --</option>
                               {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
                           </select>
                       </div>
-                      <div>
-                          <label className="block text-sm font-bold mb-1">تاريخ البدء</label>
-                          <input type="date" required className="w-full border rounded p-2" value={formData.startDate} onChange={e => setFormData({...formData, startDate: e.target.value})} />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                              <label htmlFor="wo-start-date" className="block text-sm font-bold mb-1">تاريخ البدء</label>
+                              <input id="wo-start-date" type="date" required className="w-full border rounded p-2" value={formData.startDate} onChange={e => setFormData({...formData, startDate: e.target.value})} />
+                          </div>
+                          <div>
+                              <label htmlFor="wo-end-date" className="block text-sm font-bold mb-1">تاريخ الانتهاء المتوقع</label>
+                              <input id="wo-end-date" type="date" className="w-full border rounded p-2" value={formData.endDate} onChange={e => setFormData({...formData, endDate: e.target.value})} />
+                          </div>
                       </div>
                       <div>
-                          <label className="block text-sm font-bold mb-1">ملاحظات</label>
-                          <textarea className="w-full border rounded p-2" value={formData.notes} onChange={e => setFormData({...formData, notes: e.target.value})}></textarea>
+                          <label htmlFor="wo-notes" className="block text-sm font-bold mb-1">ملاحظات</label>
+                          <textarea id="wo-notes" className="w-full border rounded p-2" value={formData.notes} onChange={e => setFormData({...formData, notes: e.target.value})}></textarea>
                       </div>
                       <div className="flex gap-2 pt-2">
-                          <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 bg-slate-100 text-slate-600 py-2 rounded font-bold">إلغاء</button>
-                          <button type="submit" className="flex-1 bg-purple-600 text-white py-2 rounded font-bold">إنشاء</button>
+                          <button type="button" onClick={closeOrderModal} className="flex-1 bg-slate-100 text-slate-600 py-2 rounded font-bold">إلغاء</button>
+                          <button type="submit" className="flex-1 bg-purple-600 text-white py-2 rounded font-bold">
+                              {editingOrder ? 'حفظ التعديلات' : 'إنشاء'}
+                          </button>
                       </div>
                   </form>
               </div>

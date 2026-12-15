@@ -1,5 +1,5 @@
 import { logger } from '../../../utils/logger';
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { supabase } from '../../../supabaseClient';
 import { useAccounting } from '../../../context/AccountingContext';
 import { useToast } from '../../../context/ToastContext';
@@ -9,7 +9,7 @@ import {
 } from 'recharts';
 import { 
   Factory, Activity, AlertOctagon, ClipboardCheck, CheckCircle2, RefreshCcw, Trash2,
-  TrendingUp, Package, Users, Clock, Loader2, ArrowRight, List, CheckCircle, type LucideIcon
+  TrendingUp, Package, Users, Clock, Loader2, ArrowRight, List, CheckCircle, X, type LucideIcon
 } from 'lucide-react';
 
 const ManufacturingDashboard = () => {
@@ -31,12 +31,17 @@ const ManufacturingDashboard = () => {
     rework: 0,
   });
   const [loading, setLoading] = useState(true);
+  const [actionModal, setActionModal] = useState<{
+    orderId: string;
+    orderNumber: string;
+    status: 'rework' | 'rejected';
+    notes: string;
+  } | null>(null);
   const isFinalizingRef = useRef(false);
 
   const COLORS = ['#10b981', '#ef4444', '#f59e0b', '#3b82f6'];
 
-  useEffect(() => {
-    const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
       if (!orgId) return;
 
       const [
@@ -64,7 +69,7 @@ const ManufacturingDashboard = () => {
           .order('created_at', { ascending: false }),
         supabase
           .from('v_mfg_bom_variance')
-          .select('*', { count: 'exact', head: true })
+          .select('variance_percentage')
           .gt('variance_percentage', 10)
           .eq('organization_id', orgId),
         supabase
@@ -96,28 +101,29 @@ const ManufacturingDashboard = () => {
         else if (row.status === 'rework') qcCounts.rework += 1;
       }
 
+      if (varianceCountRes.error) {
+        logger.warn('تعذر تحميل إحصائيات انحراف المواد:', varianceCountRes.error.message);
+      }
+
       setStats({
         activeOrders: activeCountRes.count || 0,
         avgEfficiency: avgEff,
-        highVarianceCount: varianceCountRes.count || 0,
+        highVarianceCount: varianceCountRes.error ? 0 : (varianceCountRes.data || []).length,
         pendingQC: pendingQcCountRes.count || 0,
       });
       setEfficiencyData(effData);
       setQcSummary(qcCounts);
       setOrders(ordersRes.data || []);
       setLoading(false);
-    };
+    }, [orgId, showToast]);
 
+  useEffect(() => {
     fetchDashboardData();
-  }, [orgId]);
+  }, [fetchDashboardData]);
 
   // دالة الإغلاق الذكية الجديدة
-  const handleFinalizeOrder = async (id: string, status: 'completed' | 'rework' | 'rejected') => {
+  const executeFinalizeOrder = async (id: string, status: 'completed' | 'rework' | 'rejected', notes: string) => {
     if (isFinalizingRef.current) return;
-    const statusText = status === 'completed' ? 'اعتماد ونجاح' : status === 'rework' ? 'إعادة تشغيل' : 'رفض (هالك)';
-    const notes = status !== 'completed' ? window.prompt(`سبب الـ ${statusText}:`) : 'مطابق للمواصفات';
-
-    if (status !== 'completed' && notes === null) return;
 
     isFinalizingRef.current = true;
     setFinishingId(id);
@@ -125,7 +131,8 @@ const ManufacturingDashboard = () => {
       const { error } = await supabase.rpc('mfg_finalize_order', {
         p_order_id: id,
         p_final_status: status,
-        p_qc_notes: notes
+        p_qc_notes: notes,
+        p_skip_recalc: false,
       });
 
       if (error) throw error;
@@ -137,15 +144,36 @@ const ManufacturingDashboard = () => {
         'success'
       );
 
-      // تحديث القائمة بحذف الأمر المغلق
-      setOrders(prev => prev.filter(o => o.order_id !== id));
+      setActionModal(null);
+      if (status === 'rework') {
+        await fetchDashboardData();
+      } else {
+        setOrders(prev => prev.filter(o => o.order_id !== id));
+      }
     } catch (error: unknown) {
-      const errMsg = error instanceof Error ? error.message : 'حدث خطأ أثناء إغلاق الأمر';
+      const errObj = error as { message?: string; details?: string; hint?: string } | null;
+      const errMsg =
+        error instanceof Error
+          ? error.message
+          : errObj?.message || errObj?.details || 'حدث خطأ أثناء إغلاق الأمر';
       showToast(errMsg, 'error');
     } finally {
       isFinalizingRef.current = false;
       setFinishingId(null);
     }
+  };
+
+  const handleFinalizeOrder = (order: Record<string, any>, status: 'completed' | 'rework' | 'rejected') => {
+    if (status === 'completed') {
+      executeFinalizeOrder(order.order_id, 'completed', 'مطابق للمواصفات');
+      return;
+    }
+    setActionModal({
+      orderId: order.order_id,
+      orderNumber: order.order_number || '',
+      status,
+      notes: '',
+    });
   };
 
   const StatCard = ({ title, value, icon: Icon, color, suffix = "" }: { title: string; value: number; icon: LucideIcon; color: string; suffix?: string }) => (
@@ -318,17 +346,26 @@ const ManufacturingDashboard = () => {
                       </button>
                     )}
                     {order.can_finalize || order.status === 'in_progress' ? (
-                      <div className="flex gap-1">
+                      <div className="flex items-center gap-1">
+                        {order.can_finalize || Number(order.total_steps || 0) === 0 ? (
+                          <button
+                            onClick={() => handleFinalizeOrder(order, 'completed')}
+                            disabled={finishingId === order.order_id}
+                            className="flex items-center gap-1 bg-emerald-600 text-white px-2 py-1 rounded text-[10px] font-bold hover:bg-emerald-700 disabled:opacity-50"
+                            title="اعتماد نهائي"
+                          >
+                            {finishingId === order.order_id ? <Loader2 size={10} className="animate-spin" /> : <CheckCircle size={10} />} اعتماد
+                          </button>
+                        ) : (
+                          <span
+                            className="text-[10px] text-amber-700 font-bold bg-amber-50 border border-amber-200 px-2 py-1 rounded"
+                            title="يجب إكمال جميع المراحل واعتمادها من مركز مراقبة الجودة أولاً"
+                          >
+                            بانتظار الجودة
+                          </span>
+                        )}
                         <button
-                          onClick={() => handleFinalizeOrder(order.order_id, 'completed')}
-                          disabled={finishingId === order.order_id}
-                          className="flex items-center gap-1 bg-emerald-600 text-white px-2 py-1 rounded text-[10px] font-bold hover:bg-emerald-700 disabled:opacity-50"
-                          title="اعتماد نهائي"
-                        >
-                          {finishingId === order.order_id ? <Loader2 size={10} className="animate-spin" /> : <CheckCircle size={10} />} اعتماد
-                        </button>
-                        <button
-                          onClick={() => handleFinalizeOrder(order.order_id, 'rework')}
+                          onClick={() => handleFinalizeOrder(order, 'rework')}
                           disabled={finishingId === order.order_id}
                           className="flex items-center gap-1 bg-amber-500 text-white px-2 py-1 rounded text-[10px] font-bold hover:bg-amber-600 disabled:opacity-50"
                           title="إعادة للإنتاج"
@@ -336,7 +373,7 @@ const ManufacturingDashboard = () => {
                           <RefreshCcw size={10} /> إصلاح
                         </button>
                         <button
-                          onClick={() => handleFinalizeOrder(order.order_id, 'rejected')}
+                          onClick={() => handleFinalizeOrder(order, 'rejected')}
                           disabled={finishingId === order.order_id}
                           className="flex items-center gap-1 bg-red-600 text-white px-2 py-1 rounded text-[10px] font-bold hover:bg-red-700 disabled:opacity-50"
                           title="إغلاق كهالك"
@@ -356,6 +393,64 @@ const ManufacturingDashboard = () => {
           </tbody>
         </table>
       </div>
+
+      {actionModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className={`p-4 flex justify-between items-center border-b ${
+              actionModal.status === 'rework' ? 'bg-amber-50 border-amber-100' : 'bg-red-50 border-red-100'
+            }`}>
+              <h3 className={`font-bold ${actionModal.status === 'rework' ? 'text-amber-800' : 'text-red-800'}`}>
+                {actionModal.status === 'rework'
+                  ? `إعادة تشغيل وإصلاح (${actionModal.orderNumber})`
+                  : `إغلاق الأمر كهالك (${actionModal.orderNumber})`}
+              </h3>
+              <button type="button" onClick={() => setActionModal(null)} className="text-gray-400 hover:text-gray-600">
+                <X size={20} />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!actionModal.notes.trim()) {
+                  showToast('يرجى إدخال السبب أولاً', 'warning');
+                  return;
+                }
+                executeFinalizeOrder(actionModal.orderId, actionModal.status, actionModal.notes.trim());
+              }}
+              className="p-5 space-y-4"
+            >
+              <div>
+                <label htmlFor="dash-qc-notes" className="block text-sm font-bold text-gray-700 mb-1">
+                  {actionModal.status === 'rework' ? 'سبب إعادة التشغيل / الإصلاح' : 'سبب الرفض والهالك'}
+                </label>
+                <textarea
+                  id="dash-qc-notes"
+                  required
+                  value={actionModal.notes}
+                  onChange={(e) => setActionModal({ ...actionModal, notes: e.target.value })}
+                  className="w-full border border-gray-200 rounded-lg p-2.5 text-sm h-24 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  placeholder="أدخل الملاحظات..."
+                />
+              </div>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setActionModal(null)} className="flex-1 bg-slate-100 text-slate-700 py-2 rounded-lg font-bold">
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(finishingId)}
+                  className={`flex-1 text-white py-2 rounded-lg font-bold disabled:opacity-50 ${
+                    actionModal.status === 'rework' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-red-600 hover:bg-red-700'
+                  }`}
+                >
+                  تأكيد
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

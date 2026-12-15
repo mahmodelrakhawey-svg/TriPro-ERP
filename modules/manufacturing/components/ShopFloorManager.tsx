@@ -110,22 +110,26 @@ const ShopFloorManager = () => {
   }, [orgId]);
 
   const executeProcess = async (barcode: string) => {
-    if (!barcode || isProcessingRef.current) return;
+    const cleanedBarcode = barcode.trim();
+    if (!cleanedBarcode || isProcessingRef.current) return;
 
     isProcessingRef.current = true;
     setProcessing(true);
     try {
       showToast('جاري معالجة العملية...', 'info');
-      const { data, error } = await supabase.rpc('mfg_process_scan', { p_barcode: barcode });
+      const { data, error } = await supabase.rpc('mfg_process_scan', { p_barcode: cleanedBarcode });
       if (error) {
         showToast(error.message, 'error');
-      } else if (data.success) {
+      } else if (data?.success) {
         showToast(data.message, 'success');
         setScanValue('');
         fetchTasks();
       } else {
-        showToast(data.message, 'warning');
+        showToast(data?.message || 'تعذر معالجة الباركود', 'warning');
       }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة الباركود';
+      showToast(msg, 'error');
     } finally {
       isProcessingRef.current = false;
       setProcessing(false);
@@ -170,13 +174,14 @@ const ShopFloorManager = () => {
   };
 
   const handleCompleteStep = async () => {
-    if (!completeModalTask || !completeQty || isProcessingRef.current) return;
+    const parsedQty = parseFloat(completeQty);
+    if (!completeModalTask || !Number.isFinite(parsedQty) || parsedQty <= 0 || isProcessingRef.current) return;
     isProcessingRef.current = true;
     setProcessing(true);
     try {
       const { error } = await supabase.rpc('mfg_complete_step', {
         p_progress_id: completeModalTask.progress_id,
-        p_qty: parseFloat(completeQty)
+        p_qty: parsedQty
       });
 
       if (error) {
@@ -188,6 +193,9 @@ const ShopFloorManager = () => {
         fetchTasks();
         refreshData();
       }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'حدث خطأ غير متوقع أثناء إكمال المرحلة';
+      showToast('خطأ في إكمال الخطوة: ' + msg, 'error');
     } finally {
       isProcessingRef.current = false;
       setProcessing(false);
@@ -371,8 +379,8 @@ const ShopFloorManager = () => {
                       onClick={() => {
                         if (task.status === 'active') {
                           setCompleteModalTask(task);
-                          const remaining = task.target_qty - (task.produced_qty || 0);
-                          setCompleteQty(remaining > 0 ? remaining.toString() : '0');
+                          const remaining = Number(task.target_qty || 0) - Number(task.produced_qty || 0);
+                          setCompleteQty(remaining > 0 ? remaining.toString() : String(task.target_qty || 1));
                         } else {
                           executeProcess(task.progress_id);
                         }
@@ -466,7 +474,7 @@ const ShopFloorManager = () => {
         )}
         {/* Complete Task Modal - نافذة إدخال كمية الإكمال */}
         {completeModalTask && (() => {
-          const remainingQty = completeModalTask.target_qty - (completeModalTask.produced_qty || 0);
+          const remainingQty = Math.max(0, completeModalTask.target_qty - (completeModalTask.produced_qty || 0));
           return (
             <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
               <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
@@ -479,6 +487,11 @@ const ShopFloorManager = () => {
                   </button>
                 </div>
                 <div className="p-6 space-y-4 text-right">
+                  {remainingQty === 0 && (
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                      هذه المرحلة معادة من مراقبة الجودة للإصلاح — أدخل الكمية المعاد تشغيلها لإكمال المرحلة وإعادة إرسالها للفحص.
+                    </div>
+                  )}
                   <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 text-sm space-y-1">
                     <p><span className="text-slate-500 font-bold">المنتج:</span> {completeModalTask.product_name}</p>
                     <p><span className="text-slate-500 font-bold">المرحلة:</span> {completeModalTask.operation_name}</p>
