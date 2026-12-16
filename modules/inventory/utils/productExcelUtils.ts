@@ -182,7 +182,7 @@ export const exportScalePLUToExcel = async (showToast: (msg: string, type?: stri
       const rawCode = (item.sku || '').replace(/\D/g, '');
       const pluNumber = item.plu_number || (rawCode ? parseInt(rawCode, 10) : (idx + 1));
       const paddedPlu = String(pluNumber).padStart(5, '0');
-      const prefix = item.scale_prefix || '22';
+      const prefix = String(item.scale_prefix || '22').replace(/P$/i, '');
 
       return {
         'رقم الميزان (PLU)': pluNumber,

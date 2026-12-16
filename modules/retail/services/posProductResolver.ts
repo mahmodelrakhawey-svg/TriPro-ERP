@@ -7,8 +7,46 @@ import type { CachedProduct } from '../../../services/offlineService';
 import { supabase } from '../../../supabaseClient';
 import { parseGS1Barcode, type ParsedGS1Data } from '../../../utils/gs1BarcodeParser';
 import { isPosSellableProduct, type PosCategoryLike } from '../utils/posProductFilter';
+import { getItemEffectivePrice } from '../hooks/usePosCart';
+import { secureStorage } from '../../../utils/securityMiddleware';
 
 export { parseGS1Barcode, type ParsedGS1Data };
+
+export type ScaleBarcodeMode = 'WEIGHT' | 'PRICE';
+
+const SCALE_BARCODE_MODE_STORAGE_KEY = 'tripro_scale_barcode_mode';
+
+export function getScaleBarcodeMode(): ScaleBarcodeMode {
+  try {
+    if (typeof window !== 'undefined') {
+      const saved = secureStorage.getItem<string>(SCALE_BARCODE_MODE_STORAGE_KEY);
+      if (saved === 'PRICE' || saved === 'WEIGHT') {
+        return saved;
+      }
+    }
+  } catch {
+    // Ignore storage access errors in restricted environments
+  }
+  return 'WEIGHT';
+}
+
+export function setScaleBarcodeMode(mode: ScaleBarcodeMode): void {
+  try {
+    if (typeof window !== 'undefined') {
+      secureStorage.setItem(SCALE_BARCODE_MODE_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage access errors in restricted environments
+  }
+}
+
+export interface ParsedScaleBarcode {
+  prefix: string;
+  productCode: string;
+  rawValue: string;
+  weight: number;
+  totalPrice: number;
+}
 
 export interface ScannedUomInfo {
   uom_name?: string;
@@ -27,21 +65,59 @@ export interface ResolvedScannedProduct {
 }
 
 /**
- * فك تشفير باركود الميزان المتغير (Embedded Weight Barcode)
- * البنية: PP CCCCC WWWWW X (البادئة 2 رقم، كود الصنف 5 أرقام، الوزن 5 أرقام، رقم التحقق 1)
+ * فك تشفير باركود الميزان المتغير (Embedded Weight / Price Barcode)
+ * البنية: PP CCCCC VVVVV X (البادئة 2 رقم، كود الصنف 5 أرقام، القيمة 5 أرقام، رقم التحقق 1)
+ * القيمة قد تكون الوزن (VVVVV / 1000) أو السعر الإجمالي (VVVVV / 100)
  */
-export function parseWeightBarcode(barcode: string): { productCode: string; weight: number } | null {
-  if (barcode.length === 13) {
+export function parseScaleBarcode(barcode: string): ParsedScaleBarcode | null {
+  if (barcode.length === 13 && /^\d{13}$/.test(barcode)) {
     const prefix = barcode.substring(0, 2);
     const validPrefixes = ['20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '99'];
     if (validPrefixes.includes(prefix)) {
       const productCode = barcode.substring(2, 7);
-      const weightString = barcode.substring(7, 12);
-      const weight = Number(weightString) / 1000; // e.g. 01250 -> 1.250 kg
-      return { productCode, weight };
+      const rawValue = barcode.substring(7, 12);
+      const numericValue = Number(rawValue);
+      return {
+        prefix,
+        productCode,
+        rawValue,
+        weight: numericValue / 1000,      // e.g. 01250 -> 1.250 kg
+        totalPrice: numericValue / 100    // e.g. 32400 -> 324.00
+      };
     }
   }
   return null;
+}
+
+/**
+ * فك تشفير باركود الميزان المتغير (Embedded Weight Barcode) - للتوافق مع الاستدعاءات السابقة
+ */
+export function parseWeightBarcode(barcode: string): { productCode: string; weight: number } | null {
+  const parsed = parseScaleBarcode(barcode);
+  if (!parsed) return null;
+  return { productCode: parsed.productCode, weight: parsed.weight };
+}
+
+/**
+ * حساب الوزن الفعلي للصنف من باركود الميزان (سواء كان مضمّن بالوزن أو بالسعر الإجمالي)
+ */
+export function resolveScaleWeight(
+  parsedScale: ParsedScaleBarcode,
+  matchedProduct?: CachedProduct | null,
+  mode: ScaleBarcodeMode = getScaleBarcodeMode()
+): number | undefined {
+  const productPrefix = String(matchedProduct?.scale_prefix || '').trim().toUpperCase();
+  const isPriceEmbedded = productPrefix.endsWith('P') || mode === 'PRICE';
+
+  if (isPriceEmbedded) {
+    const unitPrice = matchedProduct ? getItemEffectivePrice(matchedProduct) : 0;
+    if (unitPrice > 0) {
+      return Math.max(0.001, Number((parsedScale.totalPrice / unitPrice).toFixed(3)));
+    }
+    return undefined;
+  }
+
+  return parsedScale.weight;
 }
 
 /**
@@ -75,7 +151,8 @@ export function parseBarcodeMultiplier(rawCode: string): { code: string; multipl
 export async function resolveScannedBarcode(
   rawCode: string,
   organizationId?: string,
-  categories?: PosCategoryLike[]
+  categories?: PosCategoryLike[],
+  scaleBarcodeMode: ScaleBarcodeMode = getScaleBarcodeMode()
 ): Promise<ResolvedScannedProduct> {
   const { code, multiplier } = parseBarcodeMultiplier(rawCode);
   if (!code) {
@@ -86,10 +163,10 @@ export async function resolveScannedBarcode(
   let matchedUomInfo: ScannedUomInfo | undefined;
   let weight: number | undefined;
 
-  // 1. فحص باركود الميزان
-  const weightParse = parseWeightBarcode(code);
-  if (weightParse) {
-    const { productCode, weight: parsedWeight } = weightParse;
+  // 1. فحص باركود الميزان (مضمّن بالوزن أو بالسعر الإجمالي)
+  const scaleParse = parseScaleBarcode(code);
+  if (scaleParse) {
+    const { productCode } = scaleParse;
     const numericPlu = parseInt(productCode, 10);
 
     // البحث في كاش Dexie المحلي
@@ -116,7 +193,7 @@ export async function resolveScannedBarcode(
         try { await db.products.put(matchedProduct as any); } catch (e) {}
       }
     }
-    weight = parsedWeight;
+    weight = resolveScaleWeight(scaleParse, matchedProduct, scaleBarcodeMode);
   } else {
     // 2. البحث بالباركود العادي أو كود GTIN / GS1 الدوائي أو SKU أو barcode2
     const parsedGS1 = parseGS1Barcode(code);

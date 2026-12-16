@@ -666,16 +666,20 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       className="w-full border border-sky-300 rounded-lg p-2 text-sm bg-sky-50 focus:ring-2 focus:ring-sky-500 outline-none font-mono font-bold"
                     >
                       <option value="20">20 — وزن مباشر عام</option>
+                      <option value="20P">20P — سعر إجمالي مضمّن (Rongta Price)</option>
                       <option value="21">21 — وزن + سعر</option>
+                      <option value="21P">21P — سعر إجمالي مضمّن (Price)</option>
                       <option value="22">22 — CAS / Dibal Standard</option>
                       <option value="23">23 — Toledo Standard</option>
-                      <option value="24">24 — Rongta Standard</option>
+                      <option value="24">24 — Rongta Standard (وزن)</option>
+                      <option value="24P">24P — Rongta سعر إجمالي مضمّن (Price)</option>
                       <option value="25">25 — وزن + تاريخ صلاحية</option>
                       <option value="29">29 — وزن + رقم دفعة</option>
                       <option value="99">99 — مخصص / Custom</option>
                     </select>
                     <p className="text-[10px] text-sky-500 mt-1">
-                      باركود الميزان سيكون: <span className="font-mono font-bold text-sky-700">{formData.scale_prefix}{String(formData.plu_number || 0).padStart(5, '0')}WWWWWX</span>
+                      باركود الميزان سيكون: <span className="font-mono font-bold text-sky-700">{(formData.scale_prefix || '22').replace(/P$/i, '')}{String(formData.plu_number || 0).padStart(5, '0')}{String(formData.scale_prefix || '').toUpperCase().endsWith('P') ? 'PPPPP' : 'WWWWW'}X</span>
+                      {String(formData.scale_prefix || '').toUpperCase().endsWith('P') && ' (يحسب الوزن تلقائياً = السعر ÷ سعر الكيلو)'}
                     </p>
                   </div>
                 </div>

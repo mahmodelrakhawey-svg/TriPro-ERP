@@ -50,7 +50,12 @@ import {
   getDisplayUnitLabel,
   getProductAvailableStock,
 } from '../utils/posProductFilter';
-import { resolveScannedBarcode } from '../services/posProductResolver';
+import {
+  resolveScannedBarcode,
+  parseScaleBarcode,
+  getScaleBarcodeMode,
+  setScaleBarcodeMode,
+} from '../services/posProductResolver';
 import { processPosCheckout } from '../services/posCheckoutService';
 import { db } from '../../../services/offlineService';
 
@@ -154,6 +159,76 @@ describe('Pastry POS Product Filtering, Cart Lines, Tax & Offline Checkout', () 
       ]);
       expect(res.rejectedReason).toBe('NOT_SELLABLE');
       expect(res.matchedProduct).toBeUndefined();
+    });
+
+    it('resolves Rongta price-embedded scale barcode (2000153324006) using PRICE mode', async () => {
+      (db.products.toArray as any).mockResolvedValue([
+        {
+          id: 'ice-153',
+          name: 'كيلو أيس كريم',
+          plu_number: 153,
+          scale_prefix: '20',
+          sales_price: 300,
+          is_scale_item: true,
+          is_active: true,
+        },
+      ]);
+
+      const parsed = parseScaleBarcode('2000153324006');
+      expect(parsed).toEqual({
+        prefix: '20',
+        productCode: '00153',
+        rawValue: '32400',
+        weight: 32.4,
+        totalPrice: 324,
+      });
+
+      const res = await resolveScannedBarcode('2000153324006', 'org-1', undefined, 'PRICE');
+      expect(res.matchedProduct?.id).toBe('ice-153');
+      expect(res.weight).toBe(1.08);
+    });
+
+    it('resolves price-embedded scale barcode when product scale_prefix ends with P even in WEIGHT mode', async () => {
+      (db.products.toArray as any).mockResolvedValue([
+        {
+          id: 'ice-153',
+          name: 'كيلو أيس كريم',
+          plu_number: 153,
+          scale_prefix: '20P',
+          sales_price: 300,
+          is_scale_item: true,
+          is_active: true,
+        },
+      ]);
+
+      const res = await resolveScannedBarcode('2000153324006', 'org-1', undefined, 'WEIGHT');
+      expect(res.matchedProduct?.id).toBe('ice-153');
+      expect(res.weight).toBe(1.08);
+    });
+
+    it('preserves standard weight-embedded scale barcode behavior in WEIGHT mode', async () => {
+      (db.products.toArray as any).mockResolvedValue([
+        {
+          id: 'ice-153',
+          name: 'كيلو أيس كريم',
+          plu_number: 153,
+          scale_prefix: '22',
+          sales_price: 300,
+          is_scale_item: true,
+          is_active: true,
+        },
+      ]);
+
+      const res = await resolveScannedBarcode('2200153010805', 'org-1', undefined, 'WEIGHT');
+      expect(res.matchedProduct?.id).toBe('ice-153');
+      expect(res.weight).toBe(1.08);
+    });
+
+    it('persists scale barcode mode in localStorage via setScaleBarcodeMode/getScaleBarcodeMode', () => {
+      setScaleBarcodeMode('PRICE');
+      expect(getScaleBarcodeMode()).toBe('PRICE');
+      setScaleBarcodeMode('WEIGHT');
+      expect(getScaleBarcodeMode()).toBe('WEIGHT');
     });
   });
 

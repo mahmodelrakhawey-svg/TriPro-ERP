@@ -1814,8 +1814,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         }
         @media print {
           html, body {
+            width: 80mm !important;
+            max-width: 80mm !important;
             height: auto !important;
             min-height: 0 !important;
+            overflow: hidden !important;
             background: #fff !important;
             margin: 0 !important;
             padding: 0 !important;
@@ -1827,10 +1830,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             visibility: visible;
           }
           .print-area {
-            position: absolute;
-            right: 0;
+            position: fixed;
+            left: 0;
             top: 0;
             width: 80mm; /* Standard thermal roll width */
+            max-width: 100%;
             padding: 3mm;
             box-sizing: border-box;
           }

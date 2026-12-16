@@ -4,6 +4,7 @@ import { supabase } from '../../../supabaseClient';
 import { useAccounting } from '../../../context/AccountingContext';
 import { db } from '../../../services/offlineService';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../../services/tenantContext';
+import { parseScaleBarcode, resolveScaleWeight } from '../services/posProductResolver';
 import { 
   Barcode, 
   Sparkles, 
@@ -80,21 +81,6 @@ export default function PriceCheckerKiosk() {
     }
   };
 
-  // Barcode scale parser
-  const parseWeightBarcode = (barcode: string) => {
-    if (barcode.length === 13) {
-      const prefix = barcode.substring(0, 2);
-      const validPrefixes = ['20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '99'];
-      if (validPrefixes.includes(prefix)) {
-        const productCode = barcode.substring(2, 7);
-        const weightString = barcode.substring(7, 12);
-        const weight = Number(weightString) / 1000;
-        return { productCode, weight };
-      }
-    }
-    return null;
-  };
-
   const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = barcodeInput.trim();
@@ -113,13 +99,15 @@ export default function PriceCheckerKiosk() {
       let calculatedWeight: number | undefined;
       const cleanCode = code.trim().toLowerCase();
 
-      const scaleInfo = parseWeightBarcode(code);
+      const scaleInfo = parseScaleBarcode(code);
       if (scaleInfo) {
-        const { productCode, weight } = scaleInfo;
-        calculatedWeight = weight;
+        const { productCode } = scaleInfo;
+        const numericPlu = parseInt(productCode, 10);
         const allCached = await db.products.toArray();
         matched = allCached.find(p => 
+          (p.plu_number && p.plu_number === numericPlu) ||
           (p.sku && p.sku.toLowerCase() === productCode.toLowerCase()) || 
+          (p.sku && p.sku === String(numericPlu)) ||
           (p.barcode && p.barcode.toLowerCase() === productCode.toLowerCase()) || 
           (p.sku && p.sku.toLowerCase() === cleanCode) || 
           (p.barcode && p.barcode.toLowerCase() === cleanCode) ||
@@ -157,13 +145,14 @@ export default function PriceCheckerKiosk() {
       // 2. If not found in local cache, query Supabase
       if (!matched) {
         const userOrgId = getActiveOrgIdSync(organization?.id) || await resolveActiveOrgId(organization?.id);
-        const productCols = 'id, name, sku, barcode, barcode2, sales_price, offer_price, offer_start_date, offer_end_date, image_url, unit, unit_barcodes, category, organization_id';
+        const productCols = 'id, name, sku, barcode, barcode2, plu_number, scale_prefix, sales_price, offer_price, offer_start_date, offer_end_date, image_url, unit, unit_barcodes, category, organization_id';
 
         let query = supabase.from('products').select(productCols);
         if (userOrgId) query = query.eq('organization_id', userOrgId);
 
         if (scaleInfo) {
-          query = query.or(`sku.ilike.${scaleInfo.productCode},barcode.ilike.${scaleInfo.productCode},sku.ilike.${cleanCode},barcode.ilike.${cleanCode}`);
+          const numericPlu = parseInt(scaleInfo.productCode, 10);
+          query = query.or(`plu_number.eq.${numericPlu},sku.ilike.${scaleInfo.productCode},sku.eq.${numericPlu},barcode.ilike.${scaleInfo.productCode},sku.ilike.${cleanCode},barcode.ilike.${cleanCode}`);
         } else {
           query = query.or(`barcode.ilike.${cleanCode},sku.ilike.${cleanCode},barcode2.ilike.${cleanCode}`);
         }
@@ -193,6 +182,9 @@ export default function PriceCheckerKiosk() {
       }
 
       if (matched) {
+        if (scaleInfo) {
+          calculatedWeight = resolveScaleWeight(scaleInfo, matched as any);
+        }
         // Calculate offer price if active
         const now = new Date().toISOString().split('T')[0];
         const isOfferActive = matched.offer_price && matched.offer_price > 0 &&

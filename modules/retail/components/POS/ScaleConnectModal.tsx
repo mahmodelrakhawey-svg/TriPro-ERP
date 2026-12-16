@@ -1,7 +1,8 @@
 import React, { useState, useEffect, memo } from 'react';
 import { scaleService, ScaleReading, ScaleConfig } from '../../services/scaleService';
+import { getScaleBarcodeMode, setScaleBarcodeMode, ScaleBarcodeMode } from '../../services/posProductResolver';
 import { useToast } from '../../../../context/ToastContext';
-import { Scale, X, Check, RefreshCw, Power, Radio, Sliders, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Scale, X, Check, Power, Radio, Sliders, CheckCircle2, Barcode } from 'lucide-react';
 
 interface ScaleConnectModalProps {
   isOpen: boolean;
@@ -45,10 +46,22 @@ export default function ScaleConnectModal({ isOpen, onClose, onApplyWeight }: Sc
   const { showToast } = useToast();
   const [scaleReading, setScaleReading] = useState<ScaleReading>(scaleService.currentReading);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [barcodeMode, setBarcodeMode] = useState<ScaleBarcodeMode>(() => getScaleBarcodeMode());
   const [config, setConfig] = useState<ScaleConfig>({
     baudRate: 9600,
     protocol: 'STANDARD'
   });
+
+  const handleBarcodeModeChange = (mode: ScaleBarcodeMode) => {
+    setBarcodeMode(mode);
+    setScaleBarcodeMode(mode);
+    showToast(
+      mode === 'PRICE'
+        ? 'تم تفعيل قراءة باركود الميزان بالسعر الإجمالي (Rongta Price Mode) ✅'
+        : 'تم تفعيل قراءة باركود الميزان بالوزن المباشر (Weight Mode) ✅',
+      'success'
+    );
+  };
 
   // Throttled subscription to prevent rapid re-rendering
   useEffect(() => {
@@ -131,6 +144,51 @@ export default function ScaleConnectModal({ isOpen, onClose, onApplyWeight }: Sc
 
         {/* ⚙️ Stable Interactive Selection Cards (No Jitter) */}
         <div className="space-y-4">
+
+          {/* 0. Scale Barcode Label Format (Weight vs Price Embedded) */}
+          <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3 space-y-2">
+            <label className="block text-xs font-black text-amber-300 flex items-center gap-1.5">
+              <Barcode size={15} className="text-amber-400" />
+              صيغة باركود ملصقات الميزان (Scale Label Barcode):
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleBarcodeModeChange('WEIGHT')}
+                className={`p-2.5 rounded-xl border text-right transition-all flex items-center justify-between cursor-pointer ${
+                  barcodeMode === 'WEIGHT'
+                    ? 'bg-emerald-950/80 border-emerald-500 text-white shadow-md'
+                    : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-400'
+                }`}
+              >
+                <div>
+                  <span className="font-bold text-xs block">الوزن (Weight)</span>
+                  <span className="text-[10px] text-slate-400 font-mono">PP CCCCC WWWWW X</span>
+                </div>
+                {barcodeMode === 'WEIGHT' && <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBarcodeModeChange('PRICE')}
+                className={`p-2.5 rounded-xl border text-right transition-all flex items-center justify-between cursor-pointer ${
+                  barcodeMode === 'PRICE'
+                    ? 'bg-amber-950/80 border-amber-500 text-white shadow-md'
+                    : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-400'
+                }`}
+              >
+                <div>
+                  <span className="font-bold text-xs block">السعر (Rongta Price)</span>
+                  <span className="text-[10px] text-slate-400 font-mono">PP CCCCC PPPPP X</span>
+                </div>
+                {barcodeMode === 'PRICE' && <CheckCircle2 size={16} className="text-amber-400 shrink-0" />}
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-400">
+              {barcodeMode === 'PRICE'
+                ? 'يحسب الوزن تلقائياً = السعر الإجمالي بالباركود ÷ سعر الكيلو في النظام (مثلاً 324.00 ÷ 300 = 1.080 كجم).'
+                : 'يقرأ الخانات الخمس الأخيرة كوزن بالكيلوجرام مباشرة (مثلاً 01080 = 1.080 كجم).'}
+            </p>
+          </div>
           
           {/* 1. Baud Rate Selector */}
           <div>
