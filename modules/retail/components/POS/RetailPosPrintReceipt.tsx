@@ -26,38 +26,61 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
   const branchLabel = selectedTerminal?.name || organization?.address || 'نقطة البيع';
 
   return (
-    <div className="hidden print:block">
-      <div ref={printAreaRef} className="print-area p-2 text-black" dir="rtl" style={{ fontFamily: 'monospace', fontSize: '12px' }}>
-        <div className="space-y-4">
-          <div className="text-center space-y-1">
-            <h2 className="font-black text-lg">{organization?.name || 'TriPro POS'}</h2>
-            <p>{branchLabel}</p>
-            {organization?.phone && <p className="text-xs">تلفون: {organization.phone}</p>}
+    <div className="hidden print:block retail-pos-receipt-host">
+      <div
+        ref={printAreaRef}
+        className="print-area text-black bg-white"
+        dir="rtl"
+        style={{
+          fontFamily: "'Tajawal', 'Tahoma', 'Arial', sans-serif",
+          fontSize: '11px',
+          lineHeight: 1.35,
+          width: '100%',
+          maxWidth: '70mm',
+          margin: '0 auto',
+          padding: '1.5mm 2mm',
+          boxSizing: 'border-box',
+          backgroundColor: '#ffffff',
+          color: '#000000',
+        }}
+      >
+        <div className="space-y-2">
+          <div className="text-center space-y-0.5">
+            <h2 className="font-black text-base leading-tight">{organization?.name || 'TriPro POS'}</h2>
+            <p className="text-[11px] font-bold">{branchLabel}</p>
+            {organization?.phone && <p className="text-[10px]">تلفون: {organization.phone}</p>}
           </div>
           <hr style={{ borderTop: '1px dashed black' }} />
-          <div>
-            <p className="font-bold text-sm">رقم الفاتورة: {receiptOrder.orderNumber}</p>
+          <div className="space-y-0.5 text-[10.5px]" style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+            <p className="font-bold text-xs">رقم الفاتورة: {receiptOrder.orderNumber}</p>
             <p>التاريخ: {receiptOrder.date} | الوقت: {receiptOrder.time}</p>
             <p>الكاشير: {cashierDisplayName}</p>
-            <p>الجهاز: {selectedTerminal?.name}</p>
+            {selectedTerminal?.name && <p>الجهاز: {selectedTerminal.name}</p>}
             {receiptOrder.customerName && (
               <p>العميل: {receiptOrder.customerName}{receiptOrder.customerPhone ? ` (${receiptOrder.customerPhone})` : ''}</p>
             )}
           </div>
           <div 
-            className="my-1.5 flex justify-center overflow-hidden" 
+            className="my-1 flex justify-center overflow-hidden"
+            style={{ maxWidth: '100%' }}
             dangerouslySetInnerHTML={{ 
-              __html: generateCode128Svg(receiptOrder.orderNumber, { height: 36, barWidth: 1.5, showText: false }) 
+              __html: generateCode128Svg(receiptOrder.orderNumber, { height: 32, barWidth: 1.2, showText: false }) 
             }} 
           />
           <hr style={{ borderTop: '1px dashed black' }} />
-          <table className="w-full text-right" style={{ fontSize: '11px' }}>
+          <table className="w-full text-right" style={{ fontSize: '10.5px', tableLayout: 'fixed', width: '100%', borderCollapse: 'collapse' }}>
+            <colgroup>
+              <col style={{ width: '44%' }} />
+              <col style={{ width: '18%' }} />
+              <col style={{ width: '18%' }} />
+              <col style={{ width: '20%' }} />
+            </colgroup>
             <thead>
               <tr style={{ borderBottom: '1px solid black' }}>
-                <th className="pb-1">الصنف</th>
-                <th className="pb-1 text-center">الكمية</th>
-                <th className="pb-1 text-left">السعر</th>
-                <th className="pb-1 text-left">الإجمالي</th>
+                <th className="pb-1 font-bold">الصنف</th>
+                <th className="pb-1 text-center font-bold">الكمية</th>
+                <th className="pb-1 text-left font-bold">السعر</th>
+                <th className="pb-1 text-left font-bold">الإجمالي</th>
               </tr>
             </thead>
             <tbody>
@@ -67,116 +90,116 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
                     ? `${Number(item.quantity).toFixed(3)} كجم`
                     : `${item.quantity}${item.unit ? ` ${item.unit}` : ''}`;
                 return (
-                  <tr key={idx} style={{ borderBottom: '1px dashed #eee' }}>
-                    <td className="py-1">
-                      <div>{item.name}</div>
+                  <tr key={idx} style={{ borderBottom: '1px dashed #ccc', verticalAlign: 'top' }}>
+                    <td className="py-1 pl-1" style={{ wordBreak: 'break-word', overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
+                      <div className="font-bold">{item.name}</div>
                       {item.note && (
-                        <div style={{ fontSize: '10px', color: '#333' }}>* {item.note}</div>
+                        <div style={{ fontSize: '9.5px', color: '#333' }}>* {item.note}</div>
                       )}
                     </td>
-                    <td className="py-1 text-center">{qtyText}</td>
-                    <td className="py-1 text-left">{item.price.toFixed(2)}</td>
-                    <td className="py-1 text-left">{(item.quantity * item.price).toFixed(2)}</td>
+                    <td className="py-1 text-center" style={{ wordBreak: 'break-word' }}>{qtyText}</td>
+                    <td className="py-1 text-left whitespace-nowrap">{Number(item.price || 0).toFixed(2)}</td>
+                    <td className="py-1 text-left whitespace-nowrap font-bold">{(Number(item.quantity || 0) * Number(item.price || 0)).toFixed(2)}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
           <hr style={{ borderTop: '1px dashed black' }} />
-          <div className="space-y-1 text-left" style={{ fontSize: '12px', fontWeight: 'bold' }}>
-            <div className="flex justify-between">
+          <div className="space-y-1 text-right" style={{ fontSize: '11px', fontWeight: 'bold' }}>
+            <div className="flex justify-between gap-2">
               <span>المجموع الفرعي:</span>
-              <span>{receiptOrder.subtotal.toFixed(2)} {currencySymbol}</span>
+              <span className="whitespace-nowrap">{receiptOrder.subtotal.toFixed(2)} {currencySymbol}</span>
             </div>
 
             {receiptOrder.promoDiscount > 0 && (
-              <div className="flex justify-between text-xs" style={{ color: '#000' }}>
+              <div className="flex justify-between gap-2 text-[10.5px]" style={{ color: '#000' }}>
                 <span>خصم العروض الترويجية:</span>
-                <span>-{receiptOrder.promoDiscount.toFixed(2)} {currencySymbol}</span>
+                <span className="whitespace-nowrap">-{receiptOrder.promoDiscount.toFixed(2)} {currencySymbol}</span>
               </div>
             )}
 
             {receiptOrder.appliedPromotions && receiptOrder.appliedPromotions.length > 0 && (
               <div className="space-y-0.5 pr-2 my-0.5">
                 {receiptOrder.appliedPromotions.map((p: Record<string, any>, idx: number) => (
-                  <div key={idx} className="flex justify-between text-[10px]" style={{ color: '#333' }}>
+                  <div key={idx} className="flex justify-between gap-2 text-[10px]" style={{ color: '#333' }}>
                     <span>• {p.promoName || 'عرض خاص'}:</span>
-                    <span>-{Number(p.discountAmount).toFixed(2)} {currencySymbol}</span>
+                    <span className="whitespace-nowrap">-{Number(p.discountAmount).toFixed(2)} {currencySymbol}</span>
                   </div>
                 ))}
               </div>
             )}
 
             {receiptOrder.couponDiscount > 0 && (
-              <div className="flex justify-between text-xs" style={{ color: '#000' }}>
+              <div className="flex justify-between gap-2 text-[10.5px]" style={{ color: '#000' }}>
                 <span>خصم الكوبون ({receiptOrder.appliedCoupon || 'كوبون'}):</span>
-                <span>-{receiptOrder.couponDiscount.toFixed(2)} {currencySymbol}</span>
+                <span className="whitespace-nowrap">-{receiptOrder.couponDiscount.toFixed(2)} {currencySymbol}</span>
               </div>
             )}
 
             {receiptOrder.totalSavings > 0 && (
-              <div className="flex justify-between text-xs font-black py-1 border-y border-dashed border-black my-1" style={{ backgroundColor: '#f5f5f5' }}>
+              <div className="flex justify-between gap-2 text-[10.5px] font-black py-1 border-y border-dashed border-black my-1">
                 <span>🎉 إجمالي ما وفرته:</span>
-                <span>{receiptOrder.totalSavings.toFixed(2)} {currencySymbol}</span>
+                <span className="whitespace-nowrap">{receiptOrder.totalSavings.toFixed(2)} {currencySymbol}</span>
               </div>
             )}
 
             {receiptOrder.tax > 0 && (
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span>الضريبة ({(vatRate * 100).toFixed(0)}%):</span>
-                <span>{receiptOrder.tax.toFixed(2)} {currencySymbol}</span>
+                <span className="whitespace-nowrap">{receiptOrder.tax.toFixed(2)} {currencySymbol}</span>
               </div>
             )}
 
-            <div className="flex justify-between" style={{ fontSize: '14px', borderTop: '1px solid black', paddingTop: '4px' }}>
+            <div className="flex justify-between gap-2" style={{ fontSize: '12.5px', borderTop: '1px solid black', paddingTop: '4px' }}>
               <span>الإجمالي الكلي:</span>
-              <span>{receiptOrder.total.toFixed(2)} {currencySymbol}</span>
+              <span className="whitespace-nowrap">{receiptOrder.total.toFixed(2)} {currencySymbol}</span>
             </div>
             <hr style={{ borderTop: '1px dashed black' }} />
             
             {receiptOrder.splitDetails ? (
-              <div className="space-y-0.5 text-xs">
+              <div className="space-y-0.5 text-[10.5px]">
                 <p style={{ fontWeight: 'bold' }}>تفاصيل الدفع المجزأ:</p>
                 {receiptOrder.splitDetails.cash > 0 && (
-                  <div className="flex justify-between"><span>- كاش:</span><span>{receiptOrder.splitDetails.cash.toFixed(2)} {currencySymbol}</span></div>
+                  <div className="flex justify-between gap-2"><span>- كاش:</span><span className="whitespace-nowrap">{receiptOrder.splitDetails.cash.toFixed(2)} {currencySymbol}</span></div>
                 )}
                 {receiptOrder.splitDetails.card > 0 && (
-                  <div className="flex justify-between"><span>- بطاقة فيزا:</span><span>{receiptOrder.splitDetails.card.toFixed(2)} {currencySymbol}</span></div>
+                  <div className="flex justify-between gap-2"><span>- بطاقة فيزا:</span><span className="whitespace-nowrap">{receiptOrder.splitDetails.card.toFixed(2)} {currencySymbol}</span></div>
                 )}
                 {receiptOrder.splitDetails.instapay > 0 && (
-                  <div className="flex justify-between"><span>- إنستاباي (InstaPay):</span><span>{receiptOrder.splitDetails.instapay.toFixed(2)} {currencySymbol}</span></div>
+                  <div className="flex justify-between gap-2"><span>- إنستاباي (InstaPay):</span><span className="whitespace-nowrap">{receiptOrder.splitDetails.instapay.toFixed(2)} {currencySymbol}</span></div>
                 )}
                 {receiptOrder.splitDetails.wallet > 0 && (
-                  <div className="flex justify-between"><span>- محفظة إلكترونية:</span><span>{receiptOrder.splitDetails.wallet.toFixed(2)} {currencySymbol}</span></div>
+                  <div className="flex justify-between gap-2"><span>- محفظة إلكترونية:</span><span className="whitespace-nowrap">{receiptOrder.splitDetails.wallet.toFixed(2)} {currencySymbol}</span></div>
                 )}
                 {receiptOrder.splitDetails.deposit > 0 && (
-                  <div className="flex justify-between"><span>- عربون محجوز:</span><span>{receiptOrder.splitDetails.deposit.toFixed(2)} {currencySymbol}</span></div>
+                  <div className="flex justify-between gap-2"><span>- عربون محجوز:</span><span className="whitespace-nowrap">{receiptOrder.splitDetails.deposit.toFixed(2)} {currencySymbol}</span></div>
                 )}
                 {receiptOrder.splitDetails.credit > 0 && (
-                  <div className="flex justify-between"><span>- آجل / ذمة:</span><span>{receiptOrder.splitDetails.credit.toFixed(2)} {currencySymbol}</span></div>
+                  <div className="flex justify-between gap-2"><span>- آجل / ذمة:</span><span className="whitespace-nowrap">{receiptOrder.splitDetails.credit.toFixed(2)} {currencySymbol}</span></div>
                 )}
                 {receiptOrder.splitDetails.loyalty > 0 && (
-                  <div className="flex justify-between"><span>- نقاط ولاء:</span><span>{receiptOrder.splitDetails.loyalty.toFixed(2)} {currencySymbol}</span></div>
+                  <div className="flex justify-between gap-2"><span>- نقاط ولاء:</span><span className="whitespace-nowrap">{receiptOrder.splitDetails.loyalty.toFixed(2)} {currencySymbol}</span></div>
                 )}
               </div>
             ) : (
-              <div className="flex justify-between text-xs"><span>المدفوع:</span><span>{receiptOrder.amountPaid.toFixed(2)} {currencySymbol}</span></div>
+              <div className="flex justify-between gap-2 text-[10.5px]"><span>المدفوع:</span><span className="whitespace-nowrap">{receiptOrder.amountPaid.toFixed(2)} {currencySymbol}</span></div>
             )}
 
-            <div className="flex justify-between text-xs"><span>الفكة (المتبقي):</span><span>{receiptOrder.change.toFixed(2)} {currencySymbol}</span></div>
+            <div className="flex justify-between gap-2 text-[10.5px]"><span>الفكة (المتبقي):</span><span className="whitespace-nowrap">{receiptOrder.change.toFixed(2)} {currencySymbol}</span></div>
           </div>
 
           {receiptOrder.totalSavings > 0 && (
-            <div className="text-center my-2 p-1.5 border border-dashed border-black rounded" style={{ fontSize: '11px', backgroundColor: '#fafafa' }}>
-              <p className="font-black text-xs">
+            <div className="text-center my-1.5 p-1 border border-dashed border-black rounded" style={{ fontSize: '10.5px' }}>
+              <p className="font-black text-[11px]">
                 🎉 لقد وفرت في هذه الفاتورة: {receiptOrder.totalSavings.toFixed(2)} {currencySymbol} 🎉
               </p>
-              <p className="text-[10px] text-gray-700">شكراً لتسوقكم معنا واستفادتكم من عروضنا!</p>
+              <p className="text-[10px]">شكراً لتسوقكم معنا واستفادتكم من عروضنا!</p>
             </div>
           )}
 
           <hr style={{ borderTop: '1px dashed black' }} />
-          <div className="text-center text-xs space-y-1 pt-4">
+          <div className="text-center text-[10.5px] space-y-0.5 pt-2">
             <p>شكراً لزيارتكم</p>
             {receiptOrder.tax > 0 ? (
               <p>الفاتورة خاضعة لضريبة القيمة المضافة</p>

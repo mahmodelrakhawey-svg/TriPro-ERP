@@ -20,7 +20,12 @@ import { evaluatePromotions, type PromotionRule } from '../../services/promotion
 import { couponService, RetailCoupon } from '../../services/couponService';
 import { generateCode128Svg } from '../../utils/barcodeSvg';
 import { getLiveShiftFinancials, calculateClosingShiftSummary } from '../../services/posShiftService';
-import { resolveScannedBarcode } from '../../services/posProductResolver';
+import {
+  resolveScannedBarcode,
+  getScaleBarcodeMode,
+  setScaleBarcodeMode,
+  type ScaleBarcodeMode,
+} from '../../services/posProductResolver';
 import { usePosCart, PosCartItem, isItemOfferActive, calculateCartTax, normalizeCartLineIds } from '../../hooks/usePosCart';
 import { processPosCheckout } from '../../services/posCheckoutService';
 import { filterTerminalsForUser } from '../../utils/terminalFilter';
@@ -185,6 +190,19 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     } catch {}
     return isBakeryContext ? 'pastry_touch' : 'classic_barcode';
   });
+
+  const [scaleBarcodeMode, setScaleBarcodeModeState] = useState<ScaleBarcodeMode>(() => getScaleBarcodeMode());
+
+  const handleChangeScaleBarcodeMode = (mode: ScaleBarcodeMode) => {
+    setScaleBarcodeModeState(mode);
+    setScaleBarcodeMode(mode);
+    showToast(
+      mode === 'PRICE'
+        ? 'تم تفعيل قراءة باركود الميزان بالسعر الإجمالي ✅'
+        : 'تم تفعيل قراءة باركود الميزان بالوزن المباشر ✅',
+      'info'
+    );
+  };
 
   useEffect(() => {
     if (defaultLayoutMode) {
@@ -1322,10 +1340,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
     try {
       const targetOrgId = effectiveOrgId || currentUser?.organization_id;
-      const { matchedProduct, matchedUomInfo, weight, multiplier, cleanCode, parsedGS1, rejectedReason } = await resolveScannedBarcode(
+      const { matchedProduct, matchedUomInfo, weight, multiplier, cleanCode, parsedGS1, parsedScale, scalePriceFallback, rejectedReason } = await resolveScannedBarcode(
         rawCode,
         targetOrgId,
-        menuCategories
+        menuCategories,
+        scaleBarcodeMode
       );
 
       if (rejectedReason === 'NOT_SELLABLE') {
@@ -1344,7 +1363,12 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             matchedUomInfo?.uom_id,
             { skipAgeConfirm: true }
           );
-          if (parsedGS1?.isGS1 && (parsedGS1.batchNumber || parsedGS1.expiryDate)) {
+          if (scalePriceFallback && parsedScale) {
+            showToast(
+              `تمت قراءة باركود الميزان كسعر إجمالي (${parsedScale.totalPrice.toFixed(2)} ${currencySymbol}) بدلاً من ${parsedScale.weight.toFixed(3)} كجم — فعّل وضع "بالسعر" من شريط الميزان`,
+              'warning'
+            );
+          } else if (parsedGS1?.isGS1 && (parsedGS1.batchNumber || parsedGS1.expiryDate)) {
             showToast(`تم مسح باركود دوائي (GS1): تشغيلة ${parsedGS1.batchNumber || '-'} | صلاحية ${parsedGS1.expiryDate || '-'}`, 'info');
           }
         };
@@ -1698,6 +1722,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                 quickPresets: PASTRY_NOTE_PRESETS,
                 targetCartItem: item,
               })}
+              scaleBarcodeMode={scaleBarcodeMode}
+              onChangeScaleBarcodeMode={handleChangeScaleBarcodeMode}
             />
           </section>
 
@@ -1810,33 +1836,60 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       <style>{`
         @page {
           size: 80mm auto;
-          margin: 2mm;
+          margin: 0;
         }
         @media print {
           html, body {
-            width: 80mm !important;
-            max-width: 80mm !important;
+            width: 100% !important;
+            max-width: 72mm !important;
             height: auto !important;
             min-height: 0 !important;
-            overflow: hidden !important;
-            background: #fff !important;
-            margin: 0 !important;
+            overflow: visible !important;
+            background: #ffffff !important;
+            color: #000000 !important;
+            margin: 0 auto !important;
             padding: 0 !important;
           }
-          body * {
-            visibility: hidden;
+          body > *:not(#root) {
+            display: none !important;
           }
-          .print-area, .print-area * {
-            visibility: visible;
+          .pos-shell {
+            width: 100% !important;
+            max-width: 72mm !important;
+            min-height: 0 !important;
+            height: auto !important;
+            margin: 0 auto !important;
+            padding: 0 !important;
+            background: #ffffff !important;
+            border: 0 !important;
+            box-shadow: none !important;
+          }
+          .pos-shell > *:not(.retail-pos-receipt-host) {
+            display: none !important;
+          }
+          .retail-pos-receipt-host {
+            display: block !important;
+            width: 100% !important;
+            max-width: 72mm !important;
+            margin: 0 auto !important;
+            padding: 0 !important;
+            background: #ffffff !important;
           }
           .print-area {
-            position: fixed;
-            left: 0;
-            top: 0;
-            width: 80mm; /* Standard thermal roll width */
-            max-width: 100%;
-            padding: 3mm;
-            box-sizing: border-box;
+            position: static !important;
+            width: 100% !important;
+            max-width: 70mm !important;
+            margin: 0 auto !important;
+            padding: 1.5mm 2mm !important;
+            box-sizing: border-box !important;
+            background: #ffffff !important;
+            color: #000000 !important;
+            border: 0 !important;
+            box-shadow: none !important;
+          }
+          .print-area svg {
+            max-width: 100% !important;
+            height: auto !important;
           }
         }
       `}</style>
@@ -2101,6 +2154,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       <ScaleConnectModal
         isOpen={isScaleModalOpen}
         onClose={() => setIsScaleModalOpen(false)}
+        barcodeMode={scaleBarcodeMode}
+        onBarcodeModeChange={setScaleBarcodeModeState}
       />
 
       {/* 🔢 Touch Numpad Modal (Weight / Quantity / Cash / Barcode) */}

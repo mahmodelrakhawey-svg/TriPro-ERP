@@ -296,6 +296,9 @@ describe('Pastry POS Touch & Component Enhancements', () => {
     expect(screen.getByText('1.250 كجم')).toBeDefined();
     expect(screen.getByText('- إنستاباي (InstaPay):')).toBeDefined();
     expect(screen.getByText('فاتورة مبيعات مبسطة')).toBeDefined();
+
+    const printArea = document.querySelector('.print-area') as HTMLElement | null;
+    expect(printArea?.style.maxWidth).toBe('70mm');
   });
 
   it('PosReturnModal supports decimal weight returns via +0.25 step and touch numpad', async () => {

@@ -61,6 +61,8 @@ export interface ResolvedScannedProduct {
   multiplier: number;
   cleanCode: string;
   parsedGS1?: ParsedGS1Data;
+  parsedScale?: ParsedScaleBarcode;
+  scalePriceFallback?: boolean;
   rejectedReason?: 'NOT_SELLABLE';
 }
 
@@ -107,7 +109,10 @@ export function resolveScaleWeight(
   mode: ScaleBarcodeMode = getScaleBarcodeMode()
 ): number | undefined {
   const productPrefix = String(matchedProduct?.scale_prefix || '').trim().toUpperCase();
-  const isPriceEmbedded = productPrefix.endsWith('P') || mode === 'PRICE';
+  // Explicit price-embedded config (prefix ends with 'P' or terminal in PRICE mode),
+  // plus safety guard: retail counter scales max out at <= 30 kg, so > 30.000 kg (e.g. 55000 -> 55.000 kg)
+  // represents an embedded price (e.g. 550.00) scanned while still in WEIGHT mode.
+  const isPriceEmbedded = productPrefix.endsWith('P') || mode === 'PRICE' || parsedScale.weight > 30;
 
   if (isPriceEmbedded) {
     const unitPrice = matchedProduct ? getItemEffectivePrice(matchedProduct) : 0;
@@ -162,10 +167,13 @@ export async function resolveScannedBarcode(
   let matchedProduct: CachedProduct | undefined;
   let matchedUomInfo: ScannedUomInfo | undefined;
   let weight: number | undefined;
+  let parsedScale: ParsedScaleBarcode | undefined;
+  let scalePriceFallback = false;
 
   // 1. فحص باركود الميزان (مضمّن بالوزن أو بالسعر الإجمالي)
   const scaleParse = parseScaleBarcode(code);
   if (scaleParse) {
+    parsedScale = scaleParse;
     const { productCode } = scaleParse;
     const numericPlu = parseInt(productCode, 10);
 
@@ -193,6 +201,8 @@ export async function resolveScannedBarcode(
         try { await db.products.put(matchedProduct as any); } catch (e) {}
       }
     }
+    const productPrefix = String(matchedProduct?.scale_prefix || '').trim().toUpperCase();
+    scalePriceFallback = !productPrefix.endsWith('P') && scaleBarcodeMode !== 'PRICE' && scaleParse.weight > 30;
     weight = resolveScaleWeight(scaleParse, matchedProduct, scaleBarcodeMode);
   } else {
     // 2. البحث بالباركود العادي أو كود GTIN / GS1 الدوائي أو SKU أو barcode2
@@ -318,6 +328,8 @@ export async function resolveScannedBarcode(
     weight,
     multiplier,
     cleanCode: parsed.isGS1 && parsed.gtin ? parsed.gtin : code,
-    parsedGS1: parsed.isGS1 ? parsed : undefined
+    parsedGS1: parsed.isGS1 ? parsed : undefined,
+    parsedScale,
+    scalePriceFallback
   };
 }

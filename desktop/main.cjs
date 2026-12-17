@@ -354,7 +354,7 @@ app.whenReady().then(() => {
 
       const printOptions = {
         silent: true,
-        printBackground: true,
+        printBackground: false,
         margins: { marginType: 'none' },
         ...(options && typeof options === 'object' ? options : {})
       };

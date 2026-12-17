@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { PosCartItem, isItemOfferActive, getItemEffectivePrice } from '../../hooks/usePosCart';
 import { getDisplayUnitLabel } from '../../utils/posProductFilter';
+import type { ScaleBarcodeMode } from '../../services/posProductResolver';
 import type { CachedProduct } from '../../../../services/offlineService';
 import './retailPosLayout.css';
 
@@ -49,6 +50,8 @@ export interface RetailPosCartTableProps {
   onOpenTouchSearchKeyboard?: () => void;
   onEditItemQuantityTouch?: (item: PosCartItem) => void;
   onEditItemNote?: (item: PosCartItem) => void;
+  scaleBarcodeMode?: ScaleBarcodeMode;
+  onChangeScaleBarcodeMode?: (mode: ScaleBarcodeMode) => void;
 }
 
 export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
@@ -81,7 +84,9 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
   onOpenTouchBarcodePad,
   onOpenTouchSearchKeyboard,
   onEditItemQuantityTouch,
-  onEditItemNote
+  onEditItemNote,
+  scaleBarcodeMode = 'WEIGHT',
+  onChangeScaleBarcodeMode
 }) => {
   const effectiveTotalDiscount = totalDiscount !== undefined ? totalDiscount : totalPromoDiscount;
 
@@ -180,8 +185,8 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
         </div>
       </div>
 
-      {/* Pricing Tier Selector Bar */}
-      <div className="pos-tier-bar bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between">
+      {/* Pricing Tier & Scale Barcode Mode Selector Bar */}
+      <div className="pos-tier-bar bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-[11px] font-bold text-slate-400">فئة السعر:</span>
           <div className="flex bg-slate-900 p-0.5 rounded-lg border border-slate-800">
@@ -205,8 +210,42 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
             ))}
           </div>
         </div>
-        <div className="pos-tier-hint text-[11px] text-slate-500 font-medium whitespace-nowrap">
-          {pricingTier === 'wholesale' ? '⚡ أسعار بيع الجملة مفعلة' : pricingTier === 'half' ? '⚡ أسعار نصف الجملة مفعلة' : '🏷️ أسعار البيع بالتجزئة'}
+        <div className="flex items-center gap-2 flex-wrap">
+          {onChangeScaleBarcodeMode && (
+            <div className="flex items-center gap-1.5" title="صيغة قراءة باركود ملصقات الميزان (بالوزن أو بالسعر الإجمالي)">
+              <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                <Scale size={12} className="text-amber-400" />
+                الميزان:
+              </span>
+              <div className="flex bg-slate-900 p-0.5 rounded-lg border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => onChangeScaleBarcodeMode('WEIGHT')}
+                  className={`px-2 py-0.5 text-[11px] font-bold rounded-md transition-all whitespace-nowrap ${
+                    scaleBarcodeMode === 'WEIGHT'
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  بالوزن
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeScaleBarcodeMode('PRICE')}
+                  className={`px-2 py-0.5 text-[11px] font-bold rounded-md transition-all whitespace-nowrap ${
+                    scaleBarcodeMode === 'PRICE'
+                      ? 'bg-amber-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  بالسعر
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="pos-tier-hint text-[11px] text-slate-500 font-medium whitespace-nowrap">
+            {pricingTier === 'wholesale' ? '⚡ أسعار بيع الجملة مفعلة' : pricingTier === 'half' ? '⚡ أسعار نصف الجملة مفعلة' : '🏷️ أسعار البيع بالتجزئة'}
+          </div>
         </div>
       </div>
 

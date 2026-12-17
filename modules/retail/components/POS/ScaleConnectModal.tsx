@@ -8,6 +8,8 @@ interface ScaleConnectModalProps {
   isOpen: boolean;
   onClose: () => void;
   onApplyWeight?: (weight: number) => void;
+  barcodeMode?: ScaleBarcodeMode;
+  onBarcodeModeChange?: (mode: ScaleBarcodeMode) => void;
 }
 
 // 📟 Separate memoized Digital LCD Display to prevent jittering of config controls
@@ -42,19 +44,33 @@ const ScaleDisplayScreen = memo(({ reading }: { reading: ScaleReading }) => {
   );
 });
 
-export default function ScaleConnectModal({ isOpen, onClose, onApplyWeight }: ScaleConnectModalProps) {
+export default function ScaleConnectModal({
+  isOpen,
+  onClose,
+  onApplyWeight,
+  barcodeMode: controlledBarcodeMode,
+  onBarcodeModeChange,
+}: ScaleConnectModalProps) {
   const { showToast } = useToast();
   const [scaleReading, setScaleReading] = useState<ScaleReading>(scaleService.currentReading);
   const [isConnecting, setIsConnecting] = useState(false);
-  const [barcodeMode, setBarcodeMode] = useState<ScaleBarcodeMode>(() => getScaleBarcodeMode());
+  const [internalBarcodeMode, setInternalBarcodeMode] = useState<ScaleBarcodeMode>(() => getScaleBarcodeMode());
+  const barcodeMode = controlledBarcodeMode ?? internalBarcodeMode;
   const [config, setConfig] = useState<ScaleConfig>({
     baudRate: 9600,
     protocol: 'STANDARD'
   });
 
+  useEffect(() => {
+    if (isOpen && !controlledBarcodeMode) {
+      setInternalBarcodeMode(getScaleBarcodeMode());
+    }
+  }, [isOpen, controlledBarcodeMode]);
+
   const handleBarcodeModeChange = (mode: ScaleBarcodeMode) => {
-    setBarcodeMode(mode);
+    setInternalBarcodeMode(mode);
     setScaleBarcodeMode(mode);
+    onBarcodeModeChange?.(mode);
     showToast(
       mode === 'PRICE'
         ? 'تم تفعيل قراءة باركود الميزان بالسعر الإجمالي (Rongta Price Mode) ✅'

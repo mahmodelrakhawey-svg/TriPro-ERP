@@ -230,6 +230,30 @@ describe('Pastry POS Product Filtering, Cart Lines, Tax & Offline Checkout', () 
       setScaleBarcodeMode('WEIGHT');
       expect(getScaleBarcodeMode()).toBe('WEIGHT');
     });
+
+    it('protects against 55kg / 33000 EGP misread on price-embedded scale sticker (2000104550003) even in WEIGHT mode', async () => {
+      (db.products.toArray as any).mockResolvedValue([
+        {
+          id: 'baklava-104',
+          name: 'بقلاوة أساور فستق',
+          plu_number: 104,
+          scale_prefix: '20',
+          sales_price: 550,
+          is_scale_item: true,
+          is_active: true,
+        },
+      ]);
+
+      const resFallback = await resolveScannedBarcode('2000104550003', 'org-1', undefined, 'WEIGHT');
+      expect(resFallback.matchedProduct?.id).toBe('baklava-104');
+      expect(resFallback.weight).toBe(1);
+      expect(resFallback.scalePriceFallback).toBe(true);
+      expect(resFallback.parsedScale?.totalPrice).toBe(550);
+
+      const resPriceMode = await resolveScannedBarcode('2000104550003', 'org-1', undefined, 'PRICE');
+      expect(resPriceMode.weight).toBe(1);
+      expect(resPriceMode.scalePriceFallback).toBe(false);
+    });
   });
 
   describe('usePosCart line isolation, splitting, and item tax overrides', () => {
