@@ -88,7 +88,11 @@ vi.mock('../../context/ToastContext', () => ({
 }));
 
 vi.mock('../../services/uomService', () => ({
-  fetchUoms: vi.fn().mockResolvedValue([]),
+  fetchUoms: vi.fn().mockResolvedValue([
+    { id: 'uom-kg', name: 'كجم', category_id: 'cat-weight', ratio: 1, is_base: true },
+    { id: 'uom-bag', name: 'شيكارة', category_id: 'cat-weight', ratio: 5, is_base: false },
+    { id: 'uom-carton', name: 'كرتونة', category_id: 'cat-weight', ratio: 12, is_base: false },
+  ]),
 }));
 
 vi.mock('../../services/sequenceService', () => ({
@@ -266,5 +270,40 @@ describe('📦 GRN to Purchase Invoice Conversion (تحويل إذن الاست�
       expect(getByText(/فاتورة مرتبطة بإذن استلام مخزني \(GRN\):/)).toBeTruthy();
       expect(getByText('دقيق فاخر')).toBeTruthy();
     });
+  });
+
+  it('يدعم اختيار الوحدة (كرتونة / شيكارة / كجم) داخل إذن الاستلام ويحدث تكلفة الوحدة تلقائياً حسب معامل التحويل', async () => {
+    const { getByText, getByPlaceholderText, getByLabelText } = render(
+      <MemoryRouter>
+        <GoodsReceiptManager />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(getByText('إنشاء إذن استلام وفحص جديد'));
+
+    await waitFor(() => {
+      expect(getByText('ماسح الباركود')).toBeTruthy();
+    });
+
+    fireEvent.click(getByText('ماسح الباركود'));
+    const barcodeInput = getByPlaceholderText('امسح باركود الصنف المستلم هنا لزيادة الكمية ومطابقتها مباشرة...');
+    fireEvent.change(barcodeInput, { target: { value: '111222333' } });
+    fireEvent.submit(barcodeInput.closest('form')!);
+
+    await waitFor(() => {
+      expect(getByText('دقيق فاخر')).toBeTruthy();
+    });
+
+    const uomSelect = getByLabelText('وحدة دقيق فاخر') as HTMLSelectElement;
+    const costInput = getByLabelText('تكلفة دقيق فاخر') as HTMLInputElement;
+
+    // السعر الأساسي 100 وافتراضياً وحدة الشراء uom-bag (معامل 5) => 500
+    expect(uomSelect.value).toBe('uom-bag');
+    expect(Number(costInput.value)).toBe(500);
+
+    // تغيير الوحدة إلى كرتونة (معامل 12) => 100 * 12 = 1200
+    fireEvent.change(uomSelect, { target: { value: 'uom-carton' } });
+    expect(uomSelect.value).toBe('uom-carton');
+    expect(Number(costInput.value)).toBe(1200);
   });
 });

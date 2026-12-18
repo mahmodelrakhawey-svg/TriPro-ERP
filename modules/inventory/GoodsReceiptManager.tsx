@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import ProductSearchSelect from '../../components/ProductSearchSelect';
 import { Product } from '../../types';
+import { fetchUoms, UomItem } from '../../services/uomService';
 import { fetchLinkedInvoicesByGrnIds, LinkedInvoiceSummary } from '../purchases/utils/grnToInvoiceHelpers';
 
 export interface GRNItem {
@@ -85,10 +86,45 @@ export default function GoodsReceiptManager() {
   });
 
   const [items, setItems] = useState<GRNItem[]>([]);
+  const [uoms, setUoms] = useState<UomItem[]>([]);
   const [selectedGrnForView, setSelectedGrnForView] = useState<GoodsReceiptNote | null>(null);
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
 
   const orgId = currentUser?.organization_id;
+
+  useEffect(() => {
+    let active = true;
+    const loadUoms = async () => {
+      const data = await fetchUoms(orgId);
+      if (active && data) setUoms(data);
+    };
+    if (currentUser) loadUoms();
+    return () => {
+      active = false;
+    };
+  }, [currentUser, orgId]);
+
+  const getCompatibleUoms = (productId: string): UomItem[] => {
+    const prod = products.find(p => p.id === productId);
+    const baseUom = uoms.find(u => u.id === prod?.base_uom_id);
+    if (!baseUom || !baseUom.category_id) return uoms;
+    return uoms.filter(u => u.category_id === baseUom.category_id);
+  };
+
+  const resolveUomName = (uomId?: string, prod?: Product | null, fallbackName?: string): string => {
+    if (uomId) {
+      const found = uoms.find(u => u.id === uomId);
+      if (found?.name) return found.name;
+    }
+    return fallbackName || prod?.unit || 'قطعة';
+  };
+
+  const resolveUnitCostForUom = (prod: Product | undefined, uomId?: string, fallbackCost?: number): number => {
+    const basePrice = Number(prod?.purchase_price || (prod as any)?.cost || fallbackCost || 0);
+    if (!uomId) return basePrice;
+    const selectedUom = uoms.find(u => u.id === uomId);
+    return selectedUom ? Number((basePrice * (Number(selectedUom.ratio) || 1)).toFixed(4)) : basePrice;
+  };
 
   // 🔊 Audio Beep on Scan
   const playBeep = () => {
@@ -188,16 +224,17 @@ export default function GoodsReceiptManager() {
 
         const mappedItems: GRNItem[] = (poItems || []).map(pi => {
           const prod = products.find(p => p.id === pi.product_id);
+          const resolvedUomId = pi.uom_id || (prod as any)?.purchase_uom_id || prod?.base_uom_id || undefined;
           return {
             product_id: pi.product_id,
             product_name: prod?.name || 'صنف',
             barcode: prod?.barcode || prod?.sku || '',
-            uom_id: pi.uom_id || prod?.base_uom_id || undefined,
-            uom_name: prod?.unit || 'قطعة',
+            uom_id: resolvedUomId,
+            uom_name: resolveUomName(resolvedUomId, prod),
             ordered_quantity: Number(pi.quantity || 0),
             received_quantity: Number(pi.quantity || 0), // Default to full matching
             rejected_quantity: 0,
-            unit_cost: Number(pi.unit_price || prod?.purchase_price || 0),
+            unit_cost: Number(pi.unit_price ?? resolveUnitCostForUom(prod, resolvedUomId)),
             batch_number: `BATCH-${Date.now().toString().slice(-4)}`,
             expiry_date: prod?.expiry_date || undefined
           };
@@ -220,7 +257,7 @@ export default function GoodsReceiptManager() {
     playBeep();
 
     // Check if product matches in existing items
-    const itemIndex = items.findIndex(it => 
+    const itemIndex = items.findIndex(it =>
       it.barcode.toLowerCase() === scannedCode ||
       (it.barcode_scanned && it.barcode_scanned.toLowerCase() === scannedCode) ||
       it.product_name.toLowerCase().includes(scannedCode)
@@ -231,12 +268,14 @@ export default function GoodsReceiptManager() {
       updated[itemIndex].received_quantity += 1;
       updated[itemIndex].barcode_scanned = scannedCode;
       setItems(updated);
-      showToast(`+1 ${updated[itemIndex].product_name} (المستلم: ${updated[itemIndex].received_quantity})`, 'success');
+      showToast(`+1 ${updated[itemIndex].product_name} (${updated[itemIndex].uom_name || 'وحدة'}) (المستلم: ${updated[itemIndex].received_quantity})`, 'success');
     } else {
       // Find product in catalog
+      let matchedUomId: string | undefined;
       let matchedUomName: string | undefined;
-      let matchedProd = products.find(p => 
-        p.barcode?.toLowerCase() === scannedCode || 
+      let matchedCustomCost: number | undefined;
+      let matchedProd = products.find(p =>
+        p.barcode?.toLowerCase() === scannedCode ||
         p.sku?.toLowerCase() === scannedCode ||
         (p as any).barcode2?.toLowerCase() === scannedCode
       );
@@ -247,30 +286,62 @@ export default function GoodsReceiptManager() {
             const foundUom = (p as any).unit_barcodes.find((ub: Record<string, any>) => ub.barcode && ub.barcode.trim().toLowerCase() === scannedCode);
             if (foundUom) {
               matchedProd = p;
+              matchedUomId = foundUom.uom_id || undefined;
               matchedUomName = foundUom.uom_name;
+              if (foundUom.price && Number(foundUom.price) > 0) {
+                matchedCustomCost = Number(foundUom.price);
+              }
               break;
             }
+          }
+        }
+      } else if (Array.isArray((matchedProd as any).unit_barcodes)) {
+        const foundUom = (matchedProd as any).unit_barcodes.find((ub: Record<string, any>) => ub.barcode && ub.barcode.trim().toLowerCase() === scannedCode);
+        if (foundUom) {
+          matchedUomId = foundUom.uom_id || undefined;
+          matchedUomName = foundUom.uom_name;
+          if (foundUom.price && Number(foundUom.price) > 0) {
+            matchedCustomCost = Number(foundUom.price);
           }
         }
       }
 
       if (matchedProd) {
-        setItems(prev => [
-          ...prev,
-          {
-            product_id: matchedProd.id,
-            product_name: matchedProd.name,
-            barcode: matchedProd.barcode || matchedProd.sku || '',
-            uom_name: matchedUomName || matchedProd.unit || 'قطعة',
-            ordered_quantity: 0, // Unlisted in PO
-            received_quantity: 1,
-            rejected_quantity: 0,
-            unit_cost: matchedProd.purchase_price || 0,
-            barcode_scanned: scannedCode,
-            batch_number: `BATCH-${Date.now().toString().slice(-4)}`
-          }
-        ]);
-        showToast(`تمت إضافة صنف جديد للاستلام: ${matchedProd.name}`, 'info');
+        const targetUomId = matchedUomId || (matchedProd as any).purchase_uom_id || matchedProd.base_uom_id || undefined;
+        const targetUomName = matchedUomName || resolveUomName(targetUomId, matchedProd);
+        const unitCost = matchedCustomCost !== undefined
+          ? matchedCustomCost
+          : resolveUnitCostForUom(matchedProd, targetUomId);
+
+        const existingSameUomIdx = items.findIndex(
+          it => it.product_id === matchedProd!.id && (!targetUomId || it.uom_id === targetUomId)
+        );
+
+        if (existingSameUomIdx >= 0) {
+          const updated = [...items];
+          updated[existingSameUomIdx].received_quantity += 1;
+          updated[existingSameUomIdx].barcode_scanned = scannedCode;
+          setItems(updated);
+          showToast(`+1 ${updated[existingSameUomIdx].product_name} (${targetUomName})`, 'success');
+        } else {
+          setItems(prev => [
+            ...prev,
+            {
+              product_id: matchedProd.id,
+              product_name: matchedProd.name,
+              barcode: matchedProd.barcode || matchedProd.sku || '',
+              uom_id: targetUomId,
+              uom_name: targetUomName,
+              ordered_quantity: 0, // Unlisted in PO
+              received_quantity: 1,
+              rejected_quantity: 0,
+              unit_cost: unitCost,
+              barcode_scanned: scannedCode,
+              batch_number: `BATCH-${Date.now().toString().slice(-4)}`
+            }
+          ]);
+          showToast(`تمت إضافة صنف جديد للاستلام: ${matchedProd.name} (${targetUomName})`, 'info');
+        }
       } else {
         showToast(`باركود غير مسجل بالنظام: ${scannedCode}`, 'error');
       }
@@ -300,13 +371,17 @@ export default function GoodsReceiptManager() {
     const qtyToAdd = Number(entryQuantity) > 0 ? Number(entryQuantity) : 1;
     playBeep();
 
-    const existingIndex = items.findIndex(it => it.product_id === prod.id);
+    const targetUomId = (prod as any).purchase_uom_id || prod.base_uom_id || undefined;
+    const targetUomName = resolveUomName(targetUomId, prod);
+    const existingIndex = items.findIndex(
+      it => it.product_id === prod.id && (!targetUomId || it.uom_id === targetUomId)
+    );
 
     if (existingIndex >= 0) {
       const updated = [...items];
       updated[existingIndex].received_quantity += qtyToAdd;
       setItems(updated);
-      showToast(`تمت زيادة كمية (${updated[existingIndex].product_name}) بمقدار +${qtyToAdd} (الإجمالي المستلم: ${updated[existingIndex].received_quantity}) ✅`, 'success');
+      showToast(`تمت زيادة كمية (${updated[existingIndex].product_name}) بمقدار +${qtyToAdd} ${updated[existingIndex].uom_name || targetUomName} (الإجمالي المستلم: ${updated[existingIndex].received_quantity}) ✅`, 'success');
     } else {
       setItems(prev => [
         ...prev,
@@ -314,16 +389,17 @@ export default function GoodsReceiptManager() {
           product_id: prod.id,
           product_name: prod.name,
           barcode: prod.barcode || prod.sku || '',
-          uom_name: prod.unit || 'قطعة',
+          uom_id: targetUomId,
+          uom_name: targetUomName,
           ordered_quantity: 0,
           received_quantity: qtyToAdd,
           rejected_quantity: 0,
-          unit_cost: Number(prod.purchase_price || (prod as any).cost || 0),
+          unit_cost: resolveUnitCostForUom(prod, targetUomId),
           batch_number: `BATCH-${Date.now().toString().slice(-4)}`,
           expiry_date: prod.expiry_date || undefined
         }
       ]);
-      showToast(`تمت إضافة الصنف (${prod.name}) للاستلام بكمية ${qtyToAdd} ${prod.unit || 'قطعة'} ✅`, 'success');
+      showToast(`تمت إضافة الصنف (${prod.name}) للاستلام بكمية ${qtyToAdd} ${targetUomName} ✅`, 'success');
     }
 
     setSelectedProductId('');
@@ -446,7 +522,7 @@ export default function GoodsReceiptManager() {
           ...gi,
           product_name: prod?.name || 'صنف',
           barcode: prod?.barcode || prod?.sku || '',
-          uom_name: prod?.unit || 'قطعة'
+          uom_name: resolveUomName(gi.uom_id, prod)
         };
       });
 
@@ -901,6 +977,7 @@ export default function GoodsReceiptManager() {
               <thead>
                 <tr className="bg-slate-900/70 border-b border-slate-800 font-black text-slate-400">
                   <th className="p-3.5">الصنف والباركود</th>
+                  <th className="p-3.5 text-center">الوحدة</th>
                   <th className="p-3.5 text-center">المطلوب بأمر الشراء</th>
                   <th className="p-3.5 text-center">المستلم الفعلي</th>
                   <th className="p-3.5 text-center">المرفوض (تالف/خطأ)</th>
@@ -913,7 +990,7 @@ export default function GoodsReceiptManager() {
               <tbody>
                 {items.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="text-center py-12 text-slate-500">
+                    <td colSpan={9} className="text-center py-12 text-slate-500">
                       لم يتم إدراج أي أصناف بعد. اختر أمر شراء أو امسح الباركود لبدء الاستلام.
                     </td>
                   </tr>
@@ -923,12 +1000,58 @@ export default function GoodsReceiptManager() {
                     const isPartial = it.ordered_quantity > 0 && it.received_quantity < it.ordered_quantity;
                     const isOver = it.ordered_quantity > 0 && it.received_quantity > it.ordered_quantity;
                     const hasRejection = it.rejected_quantity > 0;
+                    const compatibleUoms = getCompatibleUoms(it.product_id);
 
                     return (
                       <tr key={idx} className="border-b border-slate-850 hover:bg-slate-900/40 transition-all">
                         <td className="p-3.5">
                           <div className="font-bold text-white">{it.product_name}</div>
                           <div className="font-mono text-[11px] text-slate-500">{it.barcode}</div>
+                        </td>
+
+                        {/* Unit of Measure (UOM) Selector */}
+                        <td className="p-3.5 text-center">
+                          <select
+                            aria-label={`وحدة ${it.product_name}`}
+                            value={it.uom_id || ''}
+                            onChange={e => {
+                              const newUomId = e.target.value;
+                              const updated = [...items];
+                              const prod = products.find(p => p.id === it.product_id);
+                              const oldUom = uoms.find(u => u.id === it.uom_id);
+                              const newUom = uoms.find(u => u.id === newUomId);
+                              const basePrice = Number(prod?.purchase_price || (prod as any)?.cost || 0);
+
+                              let nextCost = updated[idx].unit_cost;
+                              if (newUom && basePrice > 0) {
+                                nextCost = Number((basePrice * (Number(newUom.ratio) || 1)).toFixed(4));
+                              } else if (newUom && oldUom && Number(oldUom.ratio) > 0) {
+                                nextCost = Number((updated[idx].unit_cost * ((Number(newUom.ratio) || 1) / Number(oldUom.ratio))).toFixed(4));
+                              }
+
+                              updated[idx] = {
+                                ...updated[idx],
+                                uom_id: newUomId || undefined,
+                                uom_name: resolveUomName(newUomId, prod),
+                                unit_cost: nextCost
+                              };
+                              setItems(updated);
+                            }}
+                            className="min-w-[100px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-bold text-purple-300 outline-none focus:border-purple-500"
+                          >
+                            {compatibleUoms.length === 0 ? (
+                              <option value={it.uom_id || ''}>{it.uom_name || 'وحدة'}</option>
+                            ) : (
+                              <>
+                                {!it.uom_id && <option value="">{it.uom_name || '-- الوحدة --'}</option>}
+                                {compatibleUoms.map(u => (
+                                  <option key={u.id} value={u.id}>
+                                    {u.name}
+                                  </option>
+                                ))}
+                              </>
+                            )}
+                          </select>
                         </td>
 
                         <td className="p-3.5 text-center font-mono font-bold text-slate-400">
@@ -968,7 +1091,22 @@ export default function GoodsReceiptManager() {
                         </td>
 
                         <td className="p-3.5 font-mono text-slate-300">
-                          {it.unit_cost.toFixed(2)} {currencySymbol}
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              aria-label={`تكلفة ${it.product_name}`}
+                              value={it.unit_cost}
+                              onChange={e => {
+                                const updated = [...items];
+                                updated[idx].unit_cost = Math.max(0, parseFloat(e.target.value) || 0);
+                                setItems(updated);
+                              }}
+                              className="w-24 bg-slate-900 border border-slate-700 text-center font-mono font-bold text-slate-200 rounded-lg p-1.5 outline-none focus:border-purple-500"
+                            />
+                            <span className="text-[11px] text-slate-400">{currencySymbol}</span>
+                          </div>
                         </td>
 
                         <td className="p-3.5 space-y-1">
@@ -1121,6 +1259,7 @@ export default function GoodsReceiptManager() {
                 <thead>
                   <tr className="bg-slate-900 border-b border-slate-800 font-bold text-slate-400">
                     <th className="p-3">الصنف</th>
+                    <th className="p-3 text-center">الوحدة</th>
                     <th className="p-3 text-center">المطلوب</th>
                     <th className="p-3 text-center">المستلم الفعلي</th>
                     <th className="p-3 text-center">المرفوض</th>
@@ -1132,6 +1271,7 @@ export default function GoodsReceiptManager() {
                   {(selectedGrnForView.items || []).map((it, i) => (
                     <tr key={i} className="border-b border-slate-850">
                       <td className="p-3 font-bold text-white">{it.product_name}</td>
+                      <td className="p-3 text-center font-bold text-purple-300">{it.uom_name || 'قطعة'}</td>
                       <td className="p-3 text-center font-mono">{it.ordered_quantity}</td>
                       <td className="p-3 text-center font-mono font-black text-emerald-400">{it.received_quantity}</td>
                       <td className="p-3 text-center font-mono text-red-400">{it.rejected_quantity}</td>
