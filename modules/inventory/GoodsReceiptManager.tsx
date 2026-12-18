@@ -1,5 +1,6 @@
 import { logger } from '../../utils/logger';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
 import { useAccounting } from '../../context/AccountingContext';
 import { useToast } from '../../context/ToastContext';
@@ -7,10 +8,11 @@ import {
   PackageCheck, Plus, Search, Edit2, Trash2, X, Calendar, 
   Barcode, CheckCircle2, AlertTriangle, Printer, Layers, 
   TrendingUp, Clock, FileText, ArrowRight, ShieldAlert,
-  Sliders, RefreshCw, Check, ArrowDownToLine, Scale
+  Sliders, RefreshCw, Check, ArrowDownToLine, Scale, ArrowRightLeft, ExternalLink
 } from 'lucide-react';
 import ProductSearchSelect from '../../components/ProductSearchSelect';
 import { Product } from '../../types';
+import { fetchLinkedInvoicesByGrnIds, LinkedInvoiceSummary } from '../purchases/utils/grnToInvoiceHelpers';
 
 export interface GRNItem {
   id?: string;
@@ -49,10 +51,12 @@ export interface GoodsReceiptNote {
 export default function GoodsReceiptManager() {
   const { currentUser, suppliers, warehouses, products, settings, recalculateStock } = useAccounting();
   const { showToast } = useToast();
+  const navigate = useNavigate();
   const currencySymbol = settings?.currency || 'ج.م';
 
   const [activeTab, setActiveTab] = useState<'list' | 'create'>('list');
   const [grnList, setGrnList] = useState<GoodsReceiptNote[]>([]);
+  const [grnInvoiceMap, setGrnInvoiceMap] = useState<Record<string, LinkedInvoiceSummary>>({});
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -110,7 +114,7 @@ export default function GoodsReceiptManager() {
       const [grnRes, poRes] = await Promise.all([
         supabase
           .from('goods_receipt_notes')
-          .select('id, grn_number, purchase_order_id, vendor_id, warehouse_id, vendor_invoice_number, receipt_date, status, received_by, notes, created_at')
+          .select('*')
           .eq('organization_id', orgId)
           .order('created_at', { ascending: false })
           .limit(200),
@@ -132,6 +136,9 @@ export default function GoodsReceiptManager() {
       }));
       setGrnList(formattedGrns);
       setPurchaseOrders(poRes.data || []);
+
+      const linkedMap = await fetchLinkedInvoicesByGrnIds(formattedGrns, orgId);
+      setGrnInvoiceMap(linkedMap);
     } catch (err) {
       logger.error(err);
       showToast('خطأ أثناء جلب أذون الاستلام', 'error');
@@ -450,6 +457,41 @@ export default function GoodsReceiptManager() {
     }
   };
 
+  // 🧾 Convert Approved GRN to Purchase Invoice
+  const handleConvertToInvoice = async (grn: GoodsReceiptNote) => {
+    const existingInv = grnInvoiceMap[grn.id];
+    if (existingInv) {
+      navigate('/purchase-invoice', { state: { invoiceToEdit: { id: existingInv.id } } });
+      return;
+    }
+
+    if (grn.status !== 'APPROVED') {
+      showToast('يجب اعتماد إذن الاستلام أولاً قبل تحويله إلى فاتورة شراء ⚠️', 'warning');
+      return;
+    }
+
+    try {
+      const { data: grnItems, error } = await supabase
+        .from('goods_receipt_items')
+        .select('id, received_quantity')
+        .eq('grn_id', grn.id);
+
+      if (error) throw error;
+
+      const hasAccepted = (grnItems || []).some(it => Number(it.received_quantity || 0) > 0);
+      if (!hasAccepted) {
+        showToast('لا توجد كميات مستلمة مقبولة في هذا الإذن لتحويلها إلى فاتورة شراء ⚠️', 'warning');
+        return;
+      }
+
+      navigate('/purchase-invoice', { state: { fromGrnId: grn.id } });
+    } catch (e: unknown) {
+      logger.error('Failed preparing GRN for invoice conversion:', e);
+      const errMsg = e instanceof Error ? e.message : 'تعذر تجهيز إذن الاستلام للتحويل إلى فاتورة شراء';
+      showToast(errMsg, 'error');
+    }
+  };
+
   // Filtered List
   const filteredGrnList = useMemo(() => {
     return grnList.filter(g => {
@@ -547,18 +589,21 @@ export default function GoodsReceiptManager() {
                   <th className="p-3.5">فاتورة المورد</th>
                   <th className="p-3.5">تاريخ الاستلام</th>
                   <th className="p-3.5 text-center">الحالة</th>
-                  <th className="p-3.5 text-center">معاينة / طباعة</th>
+                  <th className="p-3.5 text-center">حالة الفوترة</th>
+                  <th className="p-3.5 text-center">إجراءات</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredGrnList.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="text-center py-12 text-slate-500">
+                    <td colSpan={8} className="text-center py-12 text-slate-500">
                       لا توجد أذون استلام مخزني مسجلة حتى الآن
                     </td>
                   </tr>
                 ) : (
-                  filteredGrnList.map(g => (
+                  filteredGrnList.map(g => {
+                    const linkedInvoice = grnInvoiceMap[g.id];
+                    return (
                     <tr key={g.id} className="border-b border-slate-850 hover:bg-slate-900/40 transition-all">
                       <td className="p-3.5 font-mono font-black text-purple-400">{g.grn_number}</td>
                       <td className="p-3.5 font-bold text-white">{g.vendor_name}</td>
@@ -575,15 +620,45 @@ export default function GoodsReceiptManager() {
                         </span>
                       </td>
                       <td className="p-3.5 text-center">
-                        <button
-                          onClick={() => handleViewGrn(g)}
-                          className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-purple-300 rounded-lg font-bold border border-slate-800 transition-all"
-                        >
-                          معاينة البنود
-                        </button>
+                        {linkedInvoice ? (
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-indigo-950 text-indigo-300 border border-indigo-800 inline-flex items-center gap-1">
+                            <CheckCircle2 size={11} /> مفوتر ({linkedInvoice.invoice_number})
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-900 text-slate-500 border border-slate-800">
+                            غير مفوتر
+                          </span>
+                        )}
+                      </td>
+                      <td className="p-3.5 text-center">
+                        <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                          <button
+                            onClick={() => handleViewGrn(g)}
+                            className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-purple-300 rounded-lg font-bold border border-slate-800 transition-all"
+                          >
+                            معاينة البنود
+                          </button>
+                          {linkedInvoice ? (
+                            <button
+                              onClick={() => navigate('/purchase-invoice', { state: { invoiceToEdit: { id: linkedInvoice.id } } })}
+                              className="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 rounded-lg font-bold border border-indigo-700/60 transition-all inline-flex items-center gap-1"
+                              title="فتح فاتورة المشتريات المرتبطة"
+                            >
+                              <ExternalLink size={13} /> عرض الفاتورة
+                            </button>
+                          ) : g.status === 'APPROVED' && (
+                            <button
+                              onClick={() => handleConvertToInvoice(g)}
+                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-black transition-all inline-flex items-center gap-1 shadow-sm"
+                              title="إنشاء فاتورة شراء من هذا الإذن"
+                            >
+                              <ArrowRightLeft size={13} /> تحويل لفاتورة شراء
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  ))
+                  );})
                 )}
               </tbody>
             </table>
@@ -1007,6 +1082,28 @@ export default function GoodsReceiptManager() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
+                {grnInvoiceMap[selectedGrnForView.id] ? (
+                  <button
+                    onClick={() => {
+                      const inv = grnInvoiceMap[selectedGrnForView.id];
+                      setIsViewModalOpen(false);
+                      navigate('/purchase-invoice', { state: { invoiceToEdit: { id: inv.id } } });
+                    }}
+                    className="px-3 py-1.5 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-500/40 text-xs font-bold rounded-xl flex items-center gap-1"
+                  >
+                    <ExternalLink size={14} /> عرض فاتورة الشراء ({grnInvoiceMap[selectedGrnForView.id].invoice_number})
+                  </button>
+                ) : selectedGrnForView.status === 'APPROVED' && (
+                  <button
+                    onClick={() => {
+                      setIsViewModalOpen(false);
+                      handleConvertToInvoice(selectedGrnForView);
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black rounded-xl flex items-center gap-1 shadow-lg shadow-emerald-600/20"
+                  >
+                    <ArrowRightLeft size={14} /> تحويل لفاتورة شراء
+                  </button>
+                )}
                 <button
                   onClick={() => window.print()}
                   className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl flex items-center gap-1"

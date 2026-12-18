@@ -192,6 +192,10 @@
     "p_payment_method",
     "p_warehouse_id"
   ],
+  "convert_grn_to_invoice": [
+    "p_grn_id",
+    "p_org_id"
+  ],
   "convert_po_to_invoice": [
     "p_org_id",
     "p_po_id",
@@ -450,6 +454,7 @@
   "fn_sync_delete_item_category": [],
   "fn_sync_delete_menu_category": [],
   "fn_sync_employee_names": [],
+  "fn_sync_grn_purchase_invoice_link": [],
   "fn_sync_item_to_menu_category": [],
   "fn_sync_menu_to_item_category": [],
   "fn_sync_payment_voucher_journal": [],
@@ -1003,6 +1008,9 @@
   "mfg_update_selling_price_from_cost": [
     "p_order_id"
   ],
+  "normalize_arabic_for_matching": [
+    "p_text"
+  ],
   "open_table_session": [
     "p_table_id",
     "p_user_id"
@@ -1062,6 +1070,10 @@
     "p_vat_rate"
   ],
   "purge_deleted_records": [],
+  "recalculate_account_balances_subset": [
+    "p_account_ids",
+    "p_org_id"
+  ],
   "recalculate_all_balances": [
     "p_org_id"
   ],

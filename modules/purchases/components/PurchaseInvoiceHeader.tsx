@@ -8,6 +8,7 @@ import {
   Copy,
   List,
   Loader2,
+  PackageCheck,
   Plus,
   Printer,
   Save,
@@ -35,6 +36,7 @@ export interface PurchaseInvoiceHeaderProps {
   onNewInvoice: () => void;
   onDuplicateInvoice: () => void;
   onOpenOCRModal: () => void;
+  onOpenGrnImportModal?: () => void;
   onPrintCurrent: () => void;
   onDeleteCurrent: () => void;
   onUnpostInvoice: () => void;
@@ -62,6 +64,7 @@ export const PurchaseInvoiceHeader: React.FC<PurchaseInvoiceHeaderProps> = ({
   onNewInvoice,
   onDuplicateInvoice,
   onOpenOCRModal,
+  onOpenGrnImportModal,
   onPrintCurrent,
   onDeleteCurrent,
   onUnpostInvoice,
@@ -195,6 +198,17 @@ export const PurchaseInvoiceHeader: React.FC<PurchaseInvoiceHeaderProps> = ({
               title="تكرار / استنساخ هذه الفاتورة كمسودة جديدة بجميع بنودها وأسعارها"
             >
               <Copy size={16} /> تكرار الفاتورة
+            </button>
+          )}
+
+          {!editingId && onOpenGrnImportModal && (
+            <button
+              type="button"
+              onClick={onOpenGrnImportModal}
+              className="bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-colors shadow-xs"
+              title="إنشاء فاتورة شراء من إذن استلام مخزني معتمد (GRN)"
+            >
+              <PackageCheck size={16} className="text-teal-600" /> استيراد من إذن استلام
             </button>
           )}
 

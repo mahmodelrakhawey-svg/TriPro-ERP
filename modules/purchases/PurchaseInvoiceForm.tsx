@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { logger } from '../../utils/logger';
 import { useAccounting } from '../../context/AccountingContext';
 import { useToast } from '../../context/ToastContext';
-import { Save, Loader2, CheckCircle, Unlock } from 'lucide-react';
+import { Save, Loader2, CheckCircle, Unlock, PackageCheck, X, Search, CheckCircle2 } from 'lucide-react';
 import { Product } from '../../types';
 import { supabase } from '../../supabaseClient';
 import { useNavigate, useLocation } from 'react-router-dom';
@@ -30,6 +30,15 @@ import {
   generateUniqueBarcodeForProducts,
   generateUniqueSkuForProducts,
 } from './utils/purchaseProductHelpers';
+import {
+  buildPurchaseInvoiceFromGrn,
+  fetchConvertibleGrns,
+  fetchGrnWithItems,
+  findExistingInvoiceForGrn,
+  GrnHeaderRecord,
+  LinkedInvoiceSummary,
+  linkPurchaseInvoiceToGrn,
+} from './utils/grnToInvoiceHelpers';
 
 const PurchaseInvoiceForm = () => {
   const { 
@@ -81,6 +90,15 @@ const PurchaseInvoiceForm = () => {
   const [productSearchTerm, setProductSearchTerm] = useState('');
   const [showProductResults, setShowProductResults] = useState(false);
   const [isOCRModalOpen, setIsOCRModalOpen] = useState(false);
+
+  // حالة الربط والاستيراد من إذن استلام مخزني (GRN)
+  const [linkedGrnId, setLinkedGrnId] = useState<string | null>(null);
+  const [linkedGrnNumber, setLinkedGrnNumber] = useState<string | null>(null);
+  const [linkedPurchaseOrderId, setLinkedPurchaseOrderId] = useState<string | null>(null);
+  const [isGrnModalOpen, setIsGrnModalOpen] = useState(false);
+  const [availableGrns, setAvailableGrns] = useState<Array<GrnHeaderRecord & { linked_invoice?: LinkedInvoiceSummary | null }>>([]);
+  const [loadingGrns, setLoadingGrns] = useState(false);
+  const [grnSearchTerm, setGrnSearchTerm] = useState('');
 
   // حالة كارت الصنف (إضافة / تعديل من الفاتورة)
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
@@ -207,6 +225,19 @@ const PurchaseInvoiceForm = () => {
       if (!fullInv) throw new Error('الفاتورة غير موجودة');
 
       setEditingId(fullInv.id);
+      setLinkedGrnId(fullInv.grn_id || null);
+      setLinkedPurchaseOrderId(fullInv.purchase_order_id || null);
+      setLinkedGrnNumber(null);
+      if (fullInv.grn_id) {
+        supabase
+          .from('goods_receipt_notes')
+          .select('grn_number')
+          .eq('id', fullInv.grn_id)
+          .maybeSingle()
+          .then(({ data: grnRow }) => {
+            if (grnRow?.grn_number) setLinkedGrnNumber(grnRow.grn_number);
+          });
+      }
       setInvoiceCreatedAt(fullInv.created_at || fullInv.invoice_date);
       setFormData({
         supplierId: fullInv.supplier_id || '',
@@ -336,6 +367,9 @@ const PurchaseInvoiceForm = () => {
 
       const originalNumber = fullInv.invoice_number || 'غير محدد';
       setEditingId(null);
+      setLinkedGrnId(null);
+      setLinkedGrnNumber(null);
+      setLinkedPurchaseOrderId(null);
       setCurrentIndex(-1);
       setInvoiceCreatedAt(undefined);
       setCreatorName(undefined);
@@ -404,7 +438,85 @@ const PurchaseInvoiceForm = () => {
     }
   };
 
-  // استقبال فاتورة محالة من السجل (تعديل أو استنساخ)
+  // تحميل بيانات إذن استلام مخزني معتمد (GRN) وتعبئة فاتورة الشراء منه
+  const loadFromGrn = async (grnId: string) => {
+    setLoadingInvoice(true);
+    try {
+      const explicitOrgId = currentSelectedOrgId || (currentUser as any)?.organization_id;
+      const userOrgId = getActiveOrgIdSync(explicitOrgId) || await resolveActiveOrgId(explicitOrgId);
+
+      const { grn, items: grnItems } = await fetchGrnWithItems(grnId, userOrgId);
+
+      if (grn.status !== 'APPROVED') {
+        showToast('يجب اعتماد إذن الاستلام أولاً قبل تحويله إلى فاتورة شراء ⚠️', 'warning');
+        return;
+      }
+
+      const existingInv = await findExistingInvoiceForGrn(grn.id, grn.grn_number, userOrgId);
+      if (existingInv) {
+        showToast(
+          `تم تحويل إذن الاستلام (${grn.grn_number}) مسبقاً إلى الفاتورة (${existingInv.invoice_number}) — جاري فتحها`,
+          'info'
+        );
+        await loadInvoiceById(existingInv.id);
+        return;
+      }
+
+      const prefill = buildPurchaseInvoiceFromGrn(grn, grnItems, products, settings);
+      if (prefill.items.length === 0) {
+        showToast('لا توجد أصناف مقبولة ومستلمة في إذن الاستلام لتحويلها إلى فاتورة ⚠️', 'warning');
+        return;
+      }
+
+      try {
+        secureStorage.removeItem('tripro_purchase_invoice_draft');
+      } catch (e) {}
+
+      setEditingId(null);
+      setCurrentIndex(-1);
+      setInvoiceCreatedAt(undefined);
+      setCreatorName(undefined);
+      setAttachments([]);
+      setLinkedGrnId(prefill.grnId);
+      setLinkedGrnNumber(prefill.grnNumber);
+      setLinkedPurchaseOrderId(prefill.purchaseOrderId);
+      setFormData({
+        ...prefill.formData,
+        warehouseId:
+          prefill.formData.warehouseId ||
+          settings.defaultWarehouseId ||
+          (warehouses.length > 0 ? warehouses[0].id : ''),
+      });
+      setItems(prefill.items);
+      showToast(`تم إنشاء مسودة فاتورة شراء من إذن الاستلام (${grn.grn_number}) بعدد ${prefill.items.length} صنف 📦✅`, 'success');
+    } catch (err) {
+      logger.error('Error loading GRN into purchase invoice:', err);
+      const errMsg = err instanceof Error ? err.message : 'حدث خطأ غير متوقع';
+      showToast('فشل تحميل بيانات إذن الاستلام: ' + errMsg, 'error');
+    } finally {
+      setLoadingInvoice(false);
+    }
+  };
+
+  const handleOpenGrnImportModal = async () => {
+    setIsGrnModalOpen(true);
+    setGrnSearchTerm('');
+    setLoadingGrns(true);
+    try {
+      const explicitOrgId = currentSelectedOrgId || (currentUser as any)?.organization_id;
+      const userOrgId = getActiveOrgIdSync(explicitOrgId) || await resolveActiveOrgId(explicitOrgId);
+      if (!userOrgId) return;
+      const list = await fetchConvertibleGrns(userOrgId);
+      setAvailableGrns(list);
+    } catch (err) {
+      logger.error('Error fetching convertible GRNs:', err);
+      showToast('فشل جلب قائمة أذون الاستلام المعتمدة', 'error');
+    } finally {
+      setLoadingGrns(false);
+    }
+  };
+
+  // استقبال فاتورة محالة من السجل (تعديل أو استنساخ أو تحويل من إذن استلام)
   useEffect(() => {
     if (location.state) {
       const state = location.state as any;
@@ -412,6 +524,8 @@ const PurchaseInvoiceForm = () => {
         loadInvoiceById(state.invoiceToEdit.id);
       } else if (state.invoiceToDuplicate) {
         loadAndDuplicateInvoice(state.invoiceToDuplicate.id);
+      } else if (state.fromGrnId) {
+        loadFromGrn(state.fromGrnId);
       }
     }
   }, [location.state]);
@@ -451,7 +565,11 @@ const PurchaseInvoiceForm = () => {
 
   // 🛡️ استعادة المسودة التلقائية من secureStorage عند فتح نموذج جديد
   useEffect(() => {
-    if (!editingId && (!location.state || !(location.state as any).invoiceToEdit)) {
+    const incoming = location.state as any;
+    const hasIncomingRouteIntent = Boolean(
+      incoming && (incoming.invoiceToEdit || incoming.invoiceToDuplicate || incoming.fromGrnId)
+    );
+    if (!editingId && !hasIncomingRouteIntent) {
       try {
         const savedDraft = secureStorage.getItem('tripro_purchase_invoice_draft');
         if (savedDraft) {
@@ -506,6 +624,9 @@ const PurchaseInvoiceForm = () => {
       secureStorage.removeItem('tripro_purchase_invoice_draft');
     } catch (e) {}
     setEditingId(null);
+    setLinkedGrnId(null);
+    setLinkedGrnNumber(null);
+    setLinkedPurchaseOrderId(null);
     setCurrentIndex(-1);
     setItems([]);
     setAttachments([]);
@@ -1153,6 +1274,8 @@ const PurchaseInvoiceForm = () => {
         user_id: currentUser?.id,
         paid_amount: formData.paidAmount,
         treasury_account_id: (formData.paidAmount > 0 && isValidUUID(formData.treasuryAccountId)) ? formData.treasuryAccountId : null,
+        grn_id: linkedGrnId || null,
+        purchase_order_id: linkedPurchaseOrderId || null,
         attachments: attachments.map(a => ({
           id: a.id,
           file_name: a.file_name,
@@ -1296,6 +1419,8 @@ const PurchaseInvoiceForm = () => {
             delete safeInvoiceData.discount_value;
             delete safeInvoiceData.items_discount_amount;
             delete safeInvoiceData.attachments;
+            delete safeInvoiceData.grn_id;
+            delete safeInvoiceData.purchase_order_id;
             const retry = await supabase.from('purchase_invoices').update(safeInvoiceData).eq('id', editingId);
             updateError = retry.error;
           }
@@ -1321,6 +1446,8 @@ const PurchaseInvoiceForm = () => {
             delete safeInvoiceData.discount_value;
             delete safeInvoiceData.items_discount_amount;
             delete safeInvoiceData.attachments;
+            delete safeInvoiceData.grn_id;
+            delete safeInvoiceData.purchase_order_id;
             const retry = await supabase.from('purchase_invoices').insert(safeInvoiceData).select().single();
             invoice = retry.data;
             insertError = retry.error;
@@ -1391,6 +1518,10 @@ const PurchaseInvoiceForm = () => {
             }))
           }).eq('id', invoiceId);
         } catch (e) {}
+      }
+
+      if (invoiceId && linkedGrnId) {
+        await linkPurchaseInvoiceToGrn(invoiceId, linkedGrnId, userOrgId);
       }
 
       if (post && invoiceId) {
@@ -1645,6 +1776,7 @@ const PurchaseInvoiceForm = () => {
         onNewInvoice={handleNewInvoice}
         onDuplicateInvoice={handleDuplicateCurrentInvoice}
         onOpenOCRModal={() => setIsOCRModalOpen(true)}
+        onOpenGrnImportModal={handleOpenGrnImportModal}
         onPrintCurrent={handlePrintCurrent}
         onDeleteCurrent={handleDeleteCurrent}
         onUnpostInvoice={handleUnpostInvoice}
@@ -1652,6 +1784,37 @@ const PurchaseInvoiceForm = () => {
       />
 
       <fieldset disabled={formData.status === 'posted' || formData.status === 'paid'} className="space-y-6">
+        {linkedGrnId && (
+          <div className="bg-teal-50 border border-teal-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-teal-600 text-white rounded-xl">
+                <PackageCheck size={20} />
+              </div>
+              <div>
+                <div className="text-sm font-black text-teal-900">
+                  فاتورة مرتبطة بإذن استلام مخزني (GRN):{' '}
+                  <span className="font-mono text-teal-700">{linkedGrnNumber || linkedGrnId.slice(0, 8)}</span>
+                </div>
+                <div className="text-xs text-teal-700 font-medium">
+                  تم استيراد الكميات المقبولة والتكلفة وتواريخ الصلاحية من إذن الاستلام المعتمد.
+                </div>
+              </div>
+            </div>
+            {!editingId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkedGrnId(null);
+                  setLinkedGrnNumber(null);
+                  setLinkedPurchaseOrderId(null);
+                }}
+                className="text-xs font-bold text-teal-800 hover:text-red-700 bg-white border border-teal-200 px-3 py-1.5 rounded-xl transition-colors"
+              >
+                إلغاء ربط الإذن
+              </button>
+            )}
+          </div>
+        )}
         <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="md:col-span-3">
@@ -1815,6 +1978,136 @@ const PurchaseInvoiceForm = () => {
         suppliers={suppliers}
         onApplyData={handleApplyOCRData}
       />
+
+      {/* 📦 نافذة استيراد وإنشاء فاتورة شراء من إذن استلام مخزني معتمد (GRN) */}
+      {isGrnModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4" dir="rtl">
+          <div className="bg-white rounded-3xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="p-5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-teal-100 text-teal-700 rounded-xl">
+                  <PackageCheck size={22} />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-800">إنشاء فاتورة شراء من إذن استلام مخزني (GRN)</h3>
+                  <p className="text-xs text-slate-500 font-medium">
+                    اختر إذن استلام معتمداً لتعبئة المورد والمستودع والأصناف المستلمة المقبولة تلقائياً
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsGrnModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="p-4 border-b border-slate-100">
+              <div className="relative">
+                <Search size={16} className="absolute right-3 top-3 text-slate-400" />
+                <input
+                  type="text"
+                  value={grnSearchTerm}
+                  onChange={e => setGrnSearchTerm(e.target.value)}
+                  placeholder="ابحث برقم الإذن، اسم المورد، أو رقم فاتورة المورد..."
+                  className="w-full pr-9 pl-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-teal-500"
+                />
+              </div>
+            </div>
+
+            <div className="p-4 overflow-y-auto flex-1 space-y-2.5">
+              {loadingGrns ? (
+                <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
+                  <Loader2 size={28} className="animate-spin text-teal-600" />
+                  <span className="text-xs font-bold">جاري تحميل أذون الاستلام المعتمدة...</span>
+                </div>
+              ) : (
+                (() => {
+                  const term = grnSearchTerm.trim().toLowerCase();
+                  const filtered = availableGrns.filter(g => {
+                    const vendorName = suppliers.find(s => s.id === g.vendor_id)?.name || '';
+                    return (
+                      !term ||
+                      g.grn_number.toLowerCase().includes(term) ||
+                      vendorName.toLowerCase().includes(term) ||
+                      (g.vendor_invoice_number || '').toLowerCase().includes(term)
+                    );
+                  });
+
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="py-12 text-center text-slate-400 text-xs font-bold">
+                        لا توجد أذون استلام معتمدة مطابقة للبحث.
+                      </div>
+                    );
+                  }
+
+                  return filtered.map(g => {
+                    const vendorName = suppliers.find(s => s.id === g.vendor_id)?.name || 'مورد غير معروف';
+                    const warehouseName = warehouses.find(w => w.id === g.warehouse_id)?.name || 'مستودع غير معروف';
+                    const isLinked = Boolean(g.linked_invoice);
+
+                    return (
+                      <div
+                        key={g.id}
+                        className={`p-4 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isLinked
+                            ? 'bg-slate-50 border-slate-200'
+                            : 'bg-white border-slate-200 hover:border-teal-400 hover:shadow-xs'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-black text-sm text-teal-700">{g.grn_number}</span>
+                            <span className="text-xs font-bold text-slate-800">{vendorName}</span>
+                            {isLinked ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-700 inline-flex items-center gap-1">
+                                <CheckCircle2 size={11} /> مفوتر ({g.linked_invoice?.invoice_number})
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700">
+                                جاهز للتحويل
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-500 flex items-center gap-3 flex-wrap">
+                            <span>المستودع: <strong className="text-slate-700">{warehouseName}</strong></span>
+                            <span>التاريخ: <strong className="font-mono text-slate-700">{g.receipt_date}</strong></span>
+                            {g.vendor_invoice_number && (
+                              <span>بوليصة/فاتورة المورد: <strong className="font-mono text-slate-700">{g.vendor_invoice_number}</strong></span>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsGrnModalOpen(false);
+                            if (isLinked && g.linked_invoice) {
+                              loadInvoiceById(g.linked_invoice.id);
+                            } else {
+                              loadFromGrn(g.id);
+                            }
+                          }}
+                          className={`px-4 py-2 rounded-xl text-xs font-black transition-all whitespace-nowrap ${
+                            isLinked
+                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100'
+                              : 'bg-teal-600 text-white hover:bg-teal-700 shadow-sm'
+                          }`}
+                        >
+                          {isLinked ? 'فتح الفاتورة المرتبطة' : 'استيراد وتحويل لفاتورة'}
+                        </button>
+                      </div>
+                    );
+                  });
+                })()
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 📦 كارت الصنف (إضافة صنف جديد أو تعديل صنف حالي من شاشة فاتورة الشراء) */}
       <ProductFormModal
