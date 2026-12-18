@@ -635,7 +635,7 @@ export default function GoodsReceiptManager() {
               <select
                 value={statusFilter}
                 onChange={e => setStatusFilter(e.target.value)}
-                className="bg-slate-900 border border-slate-800 text-xs text-slate-300 rounded-xl px-3 py-2 outline-none"
+                className="dark-select bg-slate-900 border border-slate-800 text-xs text-white font-bold rounded-xl px-3 py-2 outline-none"
               >
                 <option value="ALL">جميع الحالات</option>
                 <option value="APPROVED">معتمد ومستلم (Approved)</option>
@@ -769,7 +769,7 @@ export default function GoodsReceiptManager() {
                 <select
                   value={selectedPoId}
                   onChange={e => handlePoChange(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white outline-none focus:border-purple-500"
+                  className="dark-select w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-purple-500"
                 >
                   <option value="">-- استلام حر مباشر (بدون أمر شراء) --</option>
                   {purchaseOrders.map(p => (
@@ -785,7 +785,7 @@ export default function GoodsReceiptManager() {
                 <select
                   value={headerForm.vendor_id}
                   onChange={e => setHeaderForm({ ...headerForm, vendor_id: e.target.value })}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white outline-none focus:border-purple-500"
+                  className="dark-select w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-purple-500"
                 >
                   {suppliers.map(s => (
                     <option key={s.id} value={s.id}>{s.name}</option>
@@ -798,7 +798,7 @@ export default function GoodsReceiptManager() {
                 <select
                   value={headerForm.warehouse_id}
                   onChange={e => setHeaderForm({ ...headerForm, warehouse_id: e.target.value })}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white outline-none focus:border-purple-500"
+                  className="dark-select w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-purple-500"
                 >
                   {warehouses.map(w => (
                     <option key={w.id} value={w.id}>{w.name}</option>
@@ -1037,7 +1037,7 @@ export default function GoodsReceiptManager() {
                               };
                               setItems(updated);
                             }}
-                            className="min-w-[100px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-bold text-purple-300 outline-none focus:border-purple-500"
+                            className="dark-select min-w-[100px] bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-bold text-white outline-none focus:border-purple-500"
                           >
                             {compatibleUoms.length === 0 ? (
                               <option value={it.uom_id || ''}>{it.uom_name || 'وحدة'}</option>

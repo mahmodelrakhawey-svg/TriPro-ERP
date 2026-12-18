@@ -45,11 +45,23 @@ body {
   background: rgba(56, 189, 248, 0.4);
 }
 
-/* 🎨 ضبط تباين قوائم الاختيار (Select & Options) ومنع الكتابة البيضاء على خلفية بيضاء */
-select {
+/* 🎨 ضبط تباين قوائم الاختيار (Select & Options) ومنع الكتابة البيضاء على خلفية بيضاء مع دعم القوائم الداكنة */
+select:not(.dark-select):not([class*="bg-slate-9"]):not([class*="bg-slate-8"]) {
   color: #0f172a !important;
 }
-select option {
+select:not(.dark-select):not([class*="bg-slate-9"]):not([class*="bg-slate-8"]) option {
   color: #0f172a !important;
   background-color: #ffffff !important;
+}
+select.dark-select,
+select[class*="bg-slate-9"],
+select[class*="bg-slate-8"] {
+  color: #f8fafc !important;
+  color-scheme: dark;
+}
+select.dark-select option,
+select[class*="bg-slate-9"] option,
+select[class*="bg-slate-8"] option {
+  color: #f8fafc !important;
+  background-color: #0f172a !important;
 }
