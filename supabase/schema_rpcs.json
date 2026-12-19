@@ -171,6 +171,9 @@
   "complete_pos_sale_atomic": [
     "p_cash_account_id",
     "p_customer_id",
+    "p_delivery_fee",
+    "p_discount_approved_by",
+    "p_discount_percent",
     "p_items",
     "p_notes",
     "p_org_id",
@@ -1109,6 +1112,7 @@
     "p_payment_method",
     "p_reason",
     "p_ref_number",
+    "p_reserved_items",
     "p_shift_id",
     "p_transaction_type",
     "p_type"

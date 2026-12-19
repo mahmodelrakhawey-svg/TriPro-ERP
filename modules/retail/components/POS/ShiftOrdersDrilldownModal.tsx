@@ -190,10 +190,20 @@ export const ShiftOrdersDrilldownModal: React.FC<ShiftOrdersDrilldownModalProps>
                           </span>
                         </td>
                         <td className="p-2.5 text-center font-mono text-slate-500">
-                          {ord.total_discount ? ord.total_discount.toFixed(2) : '0.00'}
+                          <div>{ord.total_discount ? ord.total_discount.toFixed(2) : '0.00'}</div>
+                          {ord.discount_approved_by && (
+                            <div className="text-[10px] text-amber-700 font-sans font-bold mt-0.5">
+                              {ord.discount_percent ? `${ord.discount_percent}% • ` : ''}{ord.discount_approved_by}
+                            </div>
+                          )}
                         </td>
                         <td className="p-2.5 text-center font-mono text-slate-500">
-                          {ord.total_tax ? ord.total_tax.toFixed(2) : '0.00'}
+                          <div>{ord.total_tax ? ord.total_tax.toFixed(2) : '0.00'}</div>
+                          {Number(ord.delivery_fee || 0) > 0 && (
+                            <div className="text-[10px] text-sky-700 font-bold mt-0.5">
+                              دليفري: +{Number(ord.delivery_fee).toFixed(2)}
+                            </div>
+                          )}
                         </td>
                         <td className="p-2.5 text-left font-mono font-bold text-slate-900">
                           {ord.grand_total.toFixed(2)} {currencySymbol}

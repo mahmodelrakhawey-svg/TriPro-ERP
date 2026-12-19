@@ -28,6 +28,10 @@ export interface PosCheckoutParams {
   tax: number;
   totalDiscount: number;
   totalPromoDiscount: number;
+  cashierDiscountPercent?: number;
+  cashierDiscountAmount?: number;
+  discountApprovedBy?: string | null;
+  deliveryFee?: number;
   appliedPromotions: any[];
   appliedCoupon: RetailCoupon | null;
   couponDiscount: number;
@@ -61,6 +65,10 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     tax,
     totalDiscount,
     totalPromoDiscount,
+    cashierDiscountPercent = 0,
+    cashierDiscountAmount = 0,
+    discountApprovedBy = null,
+    deliveryFee = 0,
     appliedPromotions,
     appliedCoupon,
     couponDiscount,
@@ -150,15 +158,33 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
       ].filter(Boolean)
     : [];
 
+  const cleanApprover = discountApprovedBy?.trim() || null;
+  const safeDiscountPercent = Number(cashierDiscountPercent || 0);
+  const safeCashierDiscountAmount = Number(cashierDiscountAmount || 0);
+  const safeDeliveryFee = Number(deliveryFee || 0);
+
   const baseOrderNotes = splitData
     ? `مبيعات كاشير تجزئة سريعة [دفع متعدد: ${splitNotesParts.join(', ') || 'متعدد'}]`
     : 'مبيعات كاشير تجزئة سريعة';
 
+  const extraNoteTags: string[] = [];
+  if (safeDiscountPercent > 0) {
+    extraNoteTags.push(
+      `خصم ${safeDiscountPercent}% (-${safeCashierDiscountAmount.toFixed(2)})${cleanApprover ? ` | المسؤول عن الخصم: ${cleanApprover}` : ''}`
+    );
+  }
+  if (safeDeliveryFee > 0) {
+    extraNoteTags.push(`دليفري: +${safeDeliveryFee.toFixed(2)}`);
+  }
+  if (itemNotesSummary) {
+    extraNoteTags.push(`ملاحظات: ${itemNotesSummary}`);
+  }
+
   const orderData = {
     sessionId: null,
     userId: currentUser.id,
-    orderType: 'TAKEAWAY',
-    notes: itemNotesSummary ? `${baseOrderNotes} | ملاحظات: ${itemNotesSummary}` : baseOrderNotes,
+    orderType: safeDeliveryFee > 0 ? 'DELIVERY' : 'TAKEAWAY',
+    notes: extraNoteTags.length > 0 ? `${baseOrderNotes} | ${extraNoteTags.join(' | ')}` : baseOrderNotes,
     items: itemsPayload,
     warehouseId: effectiveWarehouseId,
     orgId: effectiveOrgId,
@@ -192,7 +218,7 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     const validTerminalId = (selectedTerminal?.id && isValidUUID(selectedTerminal.id)) ? selectedTerminal.id : null;
 
     try {
-      const { data: atomicData, error: atomicErr } = await supabase.rpc('complete_pos_sale_atomic', {
+      const baseAtomicParams = {
         p_items: itemsPayload,
         p_org_id: effectiveOrgId,
         p_user_id: currentUser.id,
@@ -207,12 +233,43 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
         p_cash_account_id: baseValidTreasuryId,
         p_tax: tax || 0,
         p_payments: paymentsPayload
+      };
+
+      const { data: atomicData, error: atomicErr } = await supabase.rpc('complete_pos_sale_atomic', {
+        ...baseAtomicParams,
+        p_delivery_fee: safeDeliveryFee,
+        p_discount_approved_by: cleanApprover,
+        p_discount_percent: safeDiscountPercent,
       });
 
       if (!atomicErr && atomicData?.success) {
         orderId = atomicData.order_id;
         actualOrderNumber = atomicData.order_number;
         atomicSuccess = true;
+      } else if (
+        atomicErr &&
+        (atomicErr.code === 'PGRST202' ||
+          atomicErr.code === '42883' ||
+          String(atomicErr.message || '').includes('function') ||
+          String(atomicErr.message || '').includes('candidate'))
+      ) {
+        const legacyRes = await supabase.rpc('complete_pos_sale_atomic', baseAtomicParams);
+        if (!legacyRes.error && legacyRes.data?.success) {
+          orderId = legacyRes.data.order_id;
+          actualOrderNumber = legacyRes.data.order_number;
+          atomicSuccess = true;
+          if (orderId && (safeDeliveryFee > 0 || cleanApprover || safeDiscountPercent > 0)) {
+            await supabase
+              .from('orders')
+              .update({
+                delivery_fee: safeDeliveryFee,
+                discount_approved_by: cleanApprover,
+                discount_percent: safeDiscountPercent,
+              })
+              .eq('id', orderId)
+              .then(() => undefined, () => undefined);
+          }
+        }
       }
     } catch (atomicException) {
       logger.warn('Atomic POS checkout RPC fallback to standard flow:', atomicException);
@@ -224,12 +281,12 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
       const { data, error } = await supabase.rpc('create_restaurant_order', {
         p_session_id: null,
         p_user_id: currentUser.id,
-        p_order_type: 'TAKEAWAY',
+        p_order_type: safeDeliveryFee > 0 ? 'DELIVERY' : 'TAKEAWAY',
         p_notes: orderData.notes,
         p_items: itemsPayload,
         p_customer_id: selectedCustomer?.id || null,
         p_warehouse_id: effectiveWarehouseId !== '00000000-0000-0000-0000-000000000000' ? effectiveWarehouseId : null,
-        p_delivery_info: null,
+        p_delivery_info: safeDeliveryFee > 0 ? { delivery_fee: safeDeliveryFee } : null,
         p_org_id: effectiveOrgId
       });
 
@@ -237,10 +294,13 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
       orderId = data;
 
       if (orderId) {
-        // Update order with shift_id, terminal_id, total_discount, total_tax and grand_total
+        // Update order with shift_id, terminal_id, total_discount, delivery_fee, discount metadata, total_tax and grand_total
         const updatePayload: Record<string, any> = {
           shift_id: validShiftId,
           total_discount: totalDiscount || 0,
+          delivery_fee: safeDeliveryFee,
+          discount_approved_by: cleanApprover,
+          discount_percent: safeDiscountPercent,
           total_tax: tax || 0,
           subtotal: Math.max(0, (subtotal || 0) - (totalDiscount || 0)),
           grand_total: total
@@ -360,6 +420,9 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
       subtotal: Math.max(0, (subtotal || 0) - (totalDiscount || 0)),
       tax: tax || 0,
       totalDiscount: totalDiscount || 0,
+      deliveryFee: safeDeliveryFee,
+      discountApprovedBy: cleanApprover,
+      discountPercent: safeDiscountPercent,
       payments: paymentsPayload,
       is_offline: true
     };
@@ -368,7 +431,7 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
 
   const finalPromoDiscount = totalPromoDiscount || 0;
   const effectiveCouponDiscount = splitData?.couponDiscount !== undefined ? splitData.couponDiscount : (couponDiscount || 0);
-  const totalSavings = finalPromoDiscount + effectiveCouponDiscount;
+  const totalSavings = finalPromoDiscount + effectiveCouponDiscount + safeCashierDiscountAmount;
 
   // Fetch actual order number from database if not already returned by atomic RPC
   if (orderId && !actualOrderNumber) {
@@ -410,6 +473,10 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     appliedPromotions: appliedPromotions || [],
     appliedCoupon: appliedCoupon ? appliedCoupon.name : undefined,
     couponDiscount: effectiveCouponDiscount > 0 ? effectiveCouponDiscount : undefined,
+    cashierDiscountPercent: safeDiscountPercent > 0 ? safeDiscountPercent : undefined,
+    cashierDiscountAmount: safeCashierDiscountAmount > 0 ? safeCashierDiscountAmount : undefined,
+    discountApprovedBy: cleanApprover || undefined,
+    deliveryFee: safeDeliveryFee > 0 ? safeDeliveryFee : undefined,
     totalSavings,
     tax,
     total,

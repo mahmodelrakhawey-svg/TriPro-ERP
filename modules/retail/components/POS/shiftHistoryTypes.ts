@@ -91,6 +91,9 @@ export interface OrderRecord {
   status: string;
   total_tax?: number;
   total_discount?: number;
+  delivery_fee?: number;
+  discount_percent?: number;
+  discount_approved_by?: string | null;
   customer_name?: string;
   items?: ShiftOrderItem[];
 }

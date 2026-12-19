@@ -106,6 +106,10 @@ export function deriveAccountMappings(
       codes: ['411', '41'],
       nameKeywords: ['المبيعات', 'إيراد المبيعات']
     },
+    SALES_DISCOUNT: {
+      codes: ['413', '4102'],
+      nameKeywords: ['الخصم المسموح به', 'خصم مسموح', 'خصومات المبيعات']
+    },
     NOTES_RECEIVABLE: {
       codes: ['1222', '10103'],
       nameKeywords: ['أوراق قبض', 'شيكات واردة', 'تحت التحصيل']
@@ -129,6 +133,10 @@ export function deriveAccountMappings(
     LETTER_OF_CREDIT_GOODS: {
       codes: ['1246'],
       nameKeywords: ['اعتمادات مستندية', 'اعتماد مستندي']
+    },
+    DELIVERY_EXPENSE: {
+      codes: [],
+      nameKeywords: ['مصروف الدليفري', 'مصروف الدليفرى', 'مصروف دليفري', 'مصروف التوصيل', 'دليفري', 'دليفرى', 'ديلفري', 'توصيل', 'delivery']
     }
   };
 
@@ -146,7 +154,8 @@ export function deriveAccountMappings(
     ADVANCE_PAYMENT_SUBCONTRACTOR: '1245',
     EQUIPMENT_INTERNAL_REVENUE: '425',
     VAT_OUTPUT: '2231',
-    BANK: '123201'
+    BANK: '123201',
+    DELIVERY_EXPENSE: ''
   };
 
   for (const [key, defaultCode] of Object.entries(allTargetKeys)) {
@@ -154,9 +163,9 @@ export function deriveAccountMappings(
       continue;
     }
 
-    let matched = validLeafAccounts.find(a => a.code === defaultCode);
+    let matched = defaultCode ? validLeafAccounts.find(a => a.code === defaultCode) : undefined;
 
-    if (!matched) {
+    if (!matched && defaultCode) {
       matched = validLeafAccounts.find(a => a.code?.startsWith(defaultCode));
     }
 

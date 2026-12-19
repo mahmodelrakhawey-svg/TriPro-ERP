@@ -9,6 +9,17 @@ import { isValidUUID } from '../../../services/offlineService';
 
 export type PosBookingStatus = 'PENDING' | 'FULFILLED' | 'CANCELLED';
 
+export interface PosBookingReservedItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  weight?: number;
+  unitPrice: number;
+  uomId?: string;
+  uomName?: string;
+  note?: string;
+}
+
 export interface PosBookingRecord {
   id: string;
   organizationId: string;
@@ -19,6 +30,7 @@ export interface PosBookingRecord {
   customerName: string;
   customerPhone: string;
   bookingNotes: string;
+  reservedItems?: PosBookingReservedItem[];
   paymentMethod: string;
   amount: number;
   status: PosBookingStatus;
@@ -36,6 +48,40 @@ const BOOKING_TYPES = [
   'ADVANCE_DEPOSIT_INSTAPAY',
   'ADVANCE_DEPOSIT_CARD',
 ];
+
+function parseReservedItems(raw: unknown): PosBookingReservedItem[] {
+  if (!raw) return [];
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((entry: unknown): PosBookingReservedItem | null => {
+      if (!entry || typeof entry !== 'object') return null;
+      const item = entry as Record<string, unknown>;
+      const productId = String(item.productId ?? item.product_id ?? '').trim();
+      const productName = String(item.productName ?? item.product_name ?? '').trim();
+      if (!productId && !productName) return null;
+      const qty = Number(item.quantity ?? 1);
+      const rawWeight = item.weight !== undefined && item.weight !== null ? Number(item.weight) : undefined;
+      return {
+        productId,
+        productName: productName || 'صنف محجوز',
+        quantity: Number.isFinite(qty) && qty > 0 ? qty : 1,
+        weight: rawWeight !== undefined && Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : undefined,
+        unitPrice: Number(item.unitPrice ?? item.unit_price ?? 0) || 0,
+        uomId: item.uomId ? String(item.uomId) : item.uom_id ? String(item.uom_id) : undefined,
+        uomName: item.uomName ? String(item.uomName) : item.uom_name ? String(item.uom_name) : undefined,
+        note: item.note ? String(item.note) : undefined,
+      };
+    })
+    .filter((item): item is PosBookingReservedItem => Boolean(item));
+}
 
 function cleanBookingDescription(rawNotes?: string | null, rawReason?: string | null): string {
   const explicit = (rawNotes || '').trim();
@@ -61,7 +107,7 @@ export async function fetchPosBookings(params: {
   const fullRes = await supabase
     .from('pos_drawer_transactions')
     .select(
-      'id, organization_id, shift_id, cashier_id, transaction_type, amount, payment_method, reason, custodian_or_payer_name, customer_phone, delivery_date, booking_notes, reference_number, booking_status, fulfilled_order_id, fulfilled_at, created_at'
+      'id, organization_id, shift_id, cashier_id, transaction_type, amount, payment_method, reason, custodian_or_payer_name, customer_phone, delivery_date, booking_notes, reserved_items, reference_number, booking_status, fulfilled_order_id, fulfilled_at, created_at'
     )
     .eq('organization_id', orgId)
     .in('transaction_type', BOOKING_TYPES)
@@ -144,6 +190,7 @@ export async function fetchPosBookings(params: {
       customerName: String(r.custodian_or_payer_name || 'عميل حجز'),
       customerPhone: String(r.customer_phone || ''),
       bookingNotes: cleanBookingDescription(r.booking_notes, r.reason),
+      reservedItems: parseReservedItems(r.reserved_items),
       paymentMethod: String(r.payment_method || 'CASH').toUpperCase(),
       amount: Number(r.amount || 0),
       status,

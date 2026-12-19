@@ -158,6 +158,7 @@ export const RetailPosShiftCloseModal: React.FC<RetailPosShiftCloseModalProps> =
         <div class="flex"><span>عربونات وحجوزات مستهلكة:</span><span>${redeemedDeposits.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>مبيعات آجلة (ذمم عملاء):</span><span>${creditSales.toFixed(2)} ${currencySymbol}</span></div>
         <div class="flex"><span>إجمالي الخصومات:</span><span>-${Number(shiftSummary?.total_discounts || 0).toFixed(2)} ${currencySymbol}</span></div>
+        ${Number(shiftSummary?.total_delivery_fees || 0) > 0 ? `<div class="flex"><span>إجمالي رسوم الدليفري (مصروف الدليفري):</span><span>${Number(shiftSummary.total_delivery_fees).toFixed(2)} ${currencySymbol}</span></div>` : ''}
         <div class="divider"></div>
         <div class="flex font-bold" style="font-size: 13px;"><span>إجمالي المبيعات الكلية:</span><span>${grossSales.toFixed(2)} ${currencySymbol}</span></div>
         <div class="double-divider"></div>
@@ -535,6 +536,16 @@ export const RetailPosShiftCloseModal: React.FC<RetailPosShiftCloseModalProps> =
                   <span className="text-rose-400 font-bold">إجمالي خصومات وعروض الوردية (الخصم المسموح به):</span>
                   <span className="font-mono font-bold text-rose-300">
                     -{Number(shiftSummary.total_discounts).toFixed(2)} {currencySymbol}
+                  </span>
+                </div>
+              )}
+
+              {/* Delivery Fees Summary */}
+              {Number(shiftSummary.total_delivery_fees || 0) > 0 && (
+                <div className="bg-sky-950/20 p-2.5 rounded-xl border border-sky-900/40 text-xs flex justify-between items-center">
+                  <span className="text-sky-300 font-bold">إجمالي رسوم الدليفري المحصلة (تُقفل في حساب مصروف الدليفري):</span>
+                  <span className="font-mono font-bold text-sky-300">
+                    +{Number(shiftSummary.total_delivery_fees).toFixed(2)} {currencySymbol}
                   </span>
                 </div>
               )}

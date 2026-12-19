@@ -231,7 +231,17 @@ export const PosBookingsReportContent: React.FC<PosBookingsReportContentProps> =
                     <td>${b.deliveryDate ? escapeHtml(new Date(b.deliveryDate).toLocaleDateString('ar-EG')) : '—'}</td>
                     <td class="text-right"><strong>${escapeHtml(b.customerName)}</strong></td>
                     <td dir="ltr">${escapeHtml(b.customerPhone || '—')}</td>
-                    <td class="text-right">${escapeHtml(b.bookingNotes)}</td>
+                    <td class="text-right">
+                      <div>${escapeHtml(b.bookingNotes)}</div>
+                      ${b.reservedItems && b.reservedItems.length > 0
+                        ? `<div style="margin-top:3px; font-size:10px; color:#0f766e;">${b.reservedItems
+                            .map(
+                              (it) =>
+                                `${escapeHtml(it.productName)} (${it.weight !== undefined ? `${Number(it.weight).toFixed(3)} كجم` : it.quantity})`
+                            )
+                            .join(' • ')}</div>`
+                        : ''}
+                    </td>
                     <td>${escapeHtml(getMethodLabel(b.paymentMethod))}</td>
                     <td><strong>${b.amount.toFixed(2)}</strong></td>
                     <td><span class="badge" style="background:${st.printBg}">${escapeHtml(st.label)}${b.fulfilledOrderNumber ? ` (${escapeHtml(b.fulfilledOrderNumber)})` : ''}</span></td>
@@ -259,6 +269,9 @@ export const PosBookingsReportContent: React.FC<PosBookingsReportContentProps> =
       'اسم العميل': b.customerName,
       'رقم الهاتف': b.customerPhone || '',
       'تفاصيل الأوردر': b.bookingNotes,
+      'الأصناف المحجوزة': (b.reservedItems || [])
+        .map((it) => `${it.productName} × ${it.weight !== undefined ? `${Number(it.weight).toFixed(3)} كجم` : it.quantity}`)
+        .join(' | '),
       'طريقة تحصيل العربون': getMethodLabel(b.paymentMethod),
       'قيمة العربون': b.amount,
       'الحالة': getStatusBadge(b.status).label,
@@ -456,7 +469,21 @@ export const PosBookingsReportContent: React.FC<PosBookingsReportContentProps> =
                           </div>
                         )}
                       </td>
-                      <td className="p-2.5 text-slate-700 max-w-xs">{b.bookingNotes}</td>
+                      <td className="p-2.5 text-slate-700 max-w-xs">
+                        <div>{b.bookingNotes}</div>
+                        {b.reservedItems && b.reservedItems.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {b.reservedItems.map((it, idx) => (
+                              <span
+                                key={`${b.id}-ri-${idx}`}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-bold"
+                              >
+                                {it.productName} × {it.weight !== undefined ? `${Number(it.weight).toFixed(3)} كجم` : it.quantity}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
                       <td className="p-2.5 text-center text-slate-700 font-medium">
                         {getMethodLabel(b.paymentMethod)}
                       </td>

@@ -41,6 +41,10 @@ export interface RetailPosCartTableProps {
   totalPromoDiscount: number;
   totalDiscount?: number;
   couponDiscount?: number;
+  cashierDiscountPercent?: number;
+  cashierDiscountAmount?: number;
+  discountApprovedBy?: string | null;
+  deliveryFee?: number;
   isTaxEnabled: boolean;
   vatRate: number;
   tax: number;
@@ -76,6 +80,10 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
   totalPromoDiscount,
   totalDiscount,
   couponDiscount = 0,
+  cashierDiscountPercent = 0,
+  cashierDiscountAmount = 0,
+  discountApprovedBy = null,
+  deliveryFee = 0,
   isTaxEnabled,
   vatRate,
   tax,
@@ -453,16 +461,28 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
           </div>
           <div className="pos-summary-card bg-slate-900/50 rounded-xl border border-slate-800/40">
             <span className="pos-summary-label block text-amber-400 mb-0.5">
-              {couponDiscount > 0 ? 'العروض والكوبون' : 'العروض والخصم'}
+              {cashierDiscountPercent > 0
+                ? `الخصم (${cashierDiscountPercent}%${discountApprovedBy ? ` - ${discountApprovedBy}` : ''})`
+                : couponDiscount > 0
+                ? 'العروض والكوبون'
+                : 'العروض والخصم'}
             </span>
             <span className="pos-summary-val font-bold font-mono text-amber-400 whitespace-nowrap">-{effectiveTotalDiscount.toFixed(2)} {currencySymbol}</span>
           </div>
           <div className="pos-summary-card bg-slate-900/50 rounded-xl border border-slate-800/40">
             <span className="pos-summary-label block text-slate-500 mb-0.5">
-              {isTaxEnabled ? `الضريبة (${(vatRate * 100).toFixed(0)}%)` : 'الضريبة (معطلة)'}
+              {deliveryFee > 0
+                ? 'الدليفري / الضريبة'
+                : isTaxEnabled
+                ? `الضريبة (${(vatRate * 100).toFixed(0)}%)`
+                : 'الضريبة (معطلة)'}
             </span>
             <span className="pos-summary-val font-bold font-mono text-slate-300 whitespace-nowrap">
-              {isTaxEnabled ? `${tax.toFixed(2)} ${currencySymbol}` : `0.00 ${currencySymbol}`}
+              {deliveryFee > 0
+                ? `+${deliveryFee.toFixed(2)}${isTaxEnabled && tax > 0 ? ` / ${tax.toFixed(2)}` : ''} ${currencySymbol}`
+                : isTaxEnabled
+                ? `${tax.toFixed(2)} ${currencySymbol}`
+                : `0.00 ${currencySymbol}`}
             </span>
           </div>
           <div className="pos-summary-card bg-indigo-950/30 rounded-xl border border-indigo-900/20">

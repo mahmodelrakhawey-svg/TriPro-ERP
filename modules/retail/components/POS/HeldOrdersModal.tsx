@@ -14,6 +14,9 @@ export interface HeldOrder {
   pricingTier?: PricingTier;
   appliedCoupon?: any;
   couponDiscount?: number;
+  cashierDiscountPercent?: number;
+  discountApprovedBy?: string | null;
+  deliveryFee?: number;
 }
 
 interface HeldOrdersModalProps {

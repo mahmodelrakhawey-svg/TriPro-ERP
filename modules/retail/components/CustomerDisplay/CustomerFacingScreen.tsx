@@ -17,6 +17,7 @@ interface DisplayState {
   cart: DisplayCartItem[];
   subtotal: number;
   discount: number;
+  deliveryFee?: number;
   tax: number;
   total: number;
   cashierName?: string;
@@ -246,6 +247,13 @@ export default function CustomerFacingScreen() {
                 <div className="flex items-center justify-between text-slate-400">
                   <span>ضريبة القيمة المضافة (14%):</span>
                   <span className="font-mono font-bold">{displayState.tax.toFixed(2)} ج.م</span>
+                </div>
+              )}
+
+              {Number(displayState.deliveryFee || 0) > 0 && (
+                <div className="flex items-center justify-between text-sky-300 font-bold">
+                  <span>رسوم التوصيل (دليفري):</span>
+                  <span className="font-mono">+{Number(displayState.deliveryFee || 0).toFixed(2)} ج.م</span>
                 </div>
               )}
             </div>

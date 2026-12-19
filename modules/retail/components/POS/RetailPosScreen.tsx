@@ -71,6 +71,7 @@ import RetailPosShiftCloseModal, { ShiftReconciliationPayload } from './RetailPo
 import RetailPosPrintReceipt from './RetailPosPrintReceipt';
 import RetailPosShortcutsFooter from './RetailPosShortcutsFooter';
 import PastryTouchCatalog from './PastryTouchCatalog';
+import DiscountApproverModal from './DiscountApproverModal';
 import { TouchNumpadModal, TouchKeyboardModal } from './TouchInputModals';
 import { isPosSellableProduct, isWeightProduct } from '../../utils/posProductFilter';
 import './retailPosLayout.css';
@@ -360,6 +361,12 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   const [appliedCoupon, setAppliedCoupon] = useState<RetailCoupon | null>(null);
   const [couponDiscount, setCouponDiscount] = useState(0);
 
+  // 💯 Cashier Percentage Discount (5% - 35% + Approver) & Delivery Fee (20 - 100 EGP)
+  const [cashierDiscountPercent, setCashierDiscountPercent] = useState<number>(0);
+  const [discountApprovedBy, setDiscountApprovedBy] = useState<string | null>(null);
+  const [pendingDiscountPercent, setPendingDiscountPercent] = useState<number | null>(null);
+  const [deliveryFee, setDeliveryFee] = useState<number>(0);
+
   // 🔄 Split Payment State (تعدد طرق الدفع)
   const [isSplitPaymentOpen, setIsSplitPaymentOpen] = useState(false);
   const [splitPaymentData, setSplitPaymentData] = useState<SplitPaymentDetails | null>(null);
@@ -452,6 +459,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     setAppliedCoupon(null);
     setCouponDiscount(0);
     setCouponInput('');
+    setCashierDiscountPercent(0);
+    setDiscountApprovedBy(null);
+    setPendingDiscountPercent(null);
+    setDeliveryFee(0);
     setSplitPaymentData(null);
     setActivePrefillBooking(null);
     setPricingTier('retail');
@@ -491,7 +502,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       total,
       pricingTier,
       appliedCoupon,
-      couponDiscount
+      couponDiscount,
+      cashierDiscountPercent,
+      discountApprovedBy,
+      deliveryFee,
     };
     const updated = [newHeld, ...heldOrders];
     setHeldOrders(updated);
@@ -511,6 +525,9 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     setAppliedCoupon(held.appliedCoupon || null);
     setCouponDiscount(held.couponDiscount || 0);
     setCouponInput(held.appliedCoupon?.code || '');
+    setCashierDiscountPercent(held.cashierDiscountPercent || 0);
+    setDiscountApprovedBy(held.discountApprovedBy || null);
+    setDeliveryFee(held.deliveryFee || 0);
     setSplitPaymentData(null);
 
     const updated = heldOrders.filter(h => h.id !== held.id);
@@ -601,10 +618,15 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   );
 
   const roundedPromoDiscount = roundMoney(totalPromoDiscount);
-  const totalDiscount = roundMoney(roundedPromoDiscount + couponDiscount);
+  const cashierDiscountAmount = cashierDiscountPercent > 0
+    ? roundMoney((subtotal * cashierDiscountPercent) / 100)
+    : 0;
+  const totalDiscount = Math.min(subtotal, roundMoney(roundedPromoDiscount + couponDiscount + cashierDiscountAmount));
   const subtotalAfterPromo = Math.max(0, roundMoney(subtotal - totalDiscount));
   const tax = roundMoney(calculateCartTax(cart, subtotal, totalDiscount, vatRate, isTaxEnabled, pricingTier));
-  const total = roundMoney(subtotalAfterPromo + tax);
+  const safeDeliveryFee = roundMoney(deliveryFee);
+  // الدليفري يُضاف بعد الخصم والضريبة ولا يشمله الخصم
+  const total = roundMoney(subtotalAfterPromo + tax + safeDeliveryFee);
 
   // 📺 Broadcast to Dual-Screen Customer Display (/retail/customer-display)
   useEffect(() => {
@@ -627,6 +649,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       }),
       subtotal,
       discount: totalDiscount,
+      deliveryFee: safeDeliveryFee,
       tax,
       total,
       cashierName: currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير',
@@ -726,6 +749,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     isSplitPaymentOpen || 
     isScaleModalOpen || 
     supervisorModalState.isOpen || 
+    pendingDiscountPercent !== null ||
     isBadgePrintOpen || 
     isHeldModalOpen || 
     isCashDropOpen ||
@@ -1514,6 +1538,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         tax,
         totalDiscount,
         totalPromoDiscount: roundedPromoDiscount,
+        cashierDiscountPercent,
+        cashierDiscountAmount,
+        discountApprovedBy,
+        deliveryFee: safeDeliveryFee,
         appliedPromotions,
         appliedCoupon,
         couponDiscount,
@@ -1551,6 +1579,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       setAppliedCoupon(null);
       setCouponDiscount(0);
       setCouponInput('');
+      setCashierDiscountPercent(0);
+      setDiscountApprovedBy(null);
+      setPendingDiscountPercent(null);
+      setDeliveryFee(0);
       setIsSplitPaymentOpen(false);
       setSplitPaymentData(null);
       setActivePrefillBooking(null);
@@ -1682,6 +1714,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               totalPromoDiscount={totalPromoDiscount}
               totalDiscount={totalDiscount}
               couponDiscount={couponDiscount}
+              cashierDiscountPercent={cashierDiscountPercent}
+              cashierDiscountAmount={cashierDiscountAmount}
+              discountApprovedBy={discountApprovedBy}
+              deliveryFee={safeDeliveryFee}
               isTaxEnabled={isTaxEnabled}
               vatRate={vatRate}
               tax={tax}
@@ -1743,6 +1779,23 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               setCouponInput={setCouponInput}
               onApplyCoupon={handleApplyCoupon}
               onRemoveCoupon={handleRemoveCoupon}
+              cashierDiscountPercent={cashierDiscountPercent}
+              cashierDiscountAmount={cashierDiscountAmount}
+              discountApprovedBy={discountApprovedBy}
+              onSelectCashierDiscount={(pct) => {
+                if (pct <= 0) {
+                  setCashierDiscountPercent(0);
+                  setDiscountApprovedBy(null);
+                  return;
+                }
+                setPendingDiscountPercent(pct);
+              }}
+              onClearCashierDiscount={() => {
+                setCashierDiscountPercent(0);
+                setDiscountApprovedBy(null);
+              }}
+              deliveryFee={safeDeliveryFee}
+              onSelectDeliveryFee={(fee) => setDeliveryFee(fee)}
               cart={cart}
               currencySymbol={currencySymbol}
               paymentMethod={paymentMethod}
@@ -1934,6 +1987,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         }}
         organizationId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id}
         prefillBooking={cashDropPrefillBooking}
+        catalogProducts={catalogProducts}
+        currencySymbol={currencySymbol}
         onConfirm={async (amt, reason, receiver, payoutType, expenseAccountId, targetAccountId, depositDetails, meta) => {
           const isDeposit = payoutType === 'ADVANCE_DEPOSIT_IN';
           const isRefund = payoutType === 'REFUND_DEPOSIT_OUT';
@@ -1981,8 +2036,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               const cleanCustomerPhone = (depositDetails?.customerPhone && depositDetails.customerPhone.trim() !== '') ? depositDetails.customerPhone.trim() : null;
               const cleanDeliveryDate = (depositDetails?.deliveryDate && depositDetails.deliveryDate.trim() !== '') ? depositDetails.deliveryDate.trim() : null;
               const cleanBookingNotes = (depositDetails?.bookingNotes && depositDetails.bookingNotes.trim() !== '') ? depositDetails.bookingNotes.trim() : null;
+              const cleanReservedItems = Array.isArray(depositDetails?.reservedItems) && depositDetails.reservedItems.length > 0
+                ? depositDetails.reservedItems
+                : null;
 
-              const { data: drawerData, error: drawerErr } = await supabase.rpc('record_pos_drawer_transaction', {
+              const baseDrawerParams = {
                 p_shift_id: activeShift.id,
                 p_transaction_type: drawerType,
                 p_type: drawerType,
@@ -1995,7 +2053,24 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                 p_customer_phone: cleanCustomerPhone,
                 p_delivery_date: cleanDeliveryDate,
                 p_booking_notes: cleanBookingNotes
+              };
+
+              let drawerRes = await supabase.rpc('record_pos_drawer_transaction', {
+                ...baseDrawerParams,
+                p_reserved_items: cleanReservedItems,
               });
+
+              if (
+                drawerRes.error &&
+                (drawerRes.error.code === 'PGRST202' ||
+                  drawerRes.error.code === '42883' ||
+                  String(drawerRes.error.message || '').includes('function') ||
+                  String(drawerRes.error.message || '').includes('candidate'))
+              ) {
+                drawerRes = await supabase.rpc('record_pos_drawer_transaction', baseDrawerParams);
+              }
+
+              const { data: drawerData, error: drawerErr } = drawerRes;
               if (drawerErr) {
                 logger.warn('Error recording drawer transaction via RPC:', drawerErr);
               } else {
@@ -2079,9 +2154,55 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         orgId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id || ''}
         orgName={organization?.name || 'TriPro POS'}
         currencySymbol={currencySymbol}
-        onFulfillInCart={(booking) => {
+        onFulfillInCart={async (booking) => {
           setIsBookingsModalOpen(false);
           setActivePrefillBooking(booking);
+
+          const bookingItems = booking.reservedItems || [];
+          if (bookingItems.length > 0) {
+            const allDbProducts = catalogProducts.length > 0
+              ? catalogProducts
+              : await db.products.toArray().catch(() => []);
+            const prodMap = new Map<string, CachedProduct>();
+            for (const p of (allDbProducts || []) as CachedProduct[]) {
+              if (p?.id) prodMap.set(p.id, p);
+            }
+
+            for (const ri of bookingItems) {
+              const matched = ri.productId ? prodMap.get(ri.productId) : undefined;
+              const productObj: CachedProduct = matched || ({
+                id: ri.productId,
+                name: ri.productName,
+                sales_price: ri.unitPrice,
+                cost: 0,
+                stock: 0,
+                unit: ri.uomName || 'قطعة',
+                is_scale_item: ri.weight !== undefined,
+              } as CachedProduct);
+
+              addToCart(
+                productObj,
+                ri.weight,
+                ri.weight !== undefined ? 1 : ri.quantity,
+                ri.uomName,
+                matched ? undefined : ri.unitPrice,
+                ri.uomId,
+                {
+                  note: ri.note,
+                  separateLine: Boolean(ri.note),
+                  skipAgeConfirm: true,
+                }
+              );
+            }
+
+            setIsSplitPaymentOpen(true);
+            showToast(
+              `تم تنزيل ${bookingItems.length} صنف من حجز (${booking.customerName}) وخصم العربون (${booking.amount.toFixed(2)} ${currencySymbol})`,
+              'success'
+            );
+            return;
+          }
+
           if (cart.length > 0) {
             setIsSplitPaymentOpen(true);
           } else {
@@ -2250,6 +2371,27 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             );
           }
           setTouchKeyboardState(prev => ({ ...prev, isOpen: false }));
+        }}
+      />
+
+      {/* 💯 Discount Approver Modal */}
+      <DiscountApproverModal
+        isOpen={pendingDiscountPercent !== null}
+        percent={pendingDiscountPercent || 0}
+        discountAmount={pendingDiscountPercent ? roundMoney((subtotal * pendingDiscountPercent) / 100) : 0}
+        currencySymbol={currencySymbol}
+        orgId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id}
+        currentUserName={cashierDisplayName}
+        initialApprover={discountApprovedBy}
+        configuredSupervisorPin={configuredSupervisorPin}
+        onClose={() => setPendingDiscountPercent(null)}
+        onConfirm={(approvedBy) => {
+          if (pendingDiscountPercent !== null) {
+            setCashierDiscountPercent(pendingDiscountPercent);
+            setDiscountApprovedBy(approvedBy);
+            showToast(`تم اعتماد خصم ${pendingDiscountPercent}% بواسطة: ${approvedBy}`, 'success');
+          }
+          setPendingDiscountPercent(null);
         }}
       />
 

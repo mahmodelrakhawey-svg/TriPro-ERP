@@ -440,7 +440,10 @@ export default function CashierShiftsHistory() {
         setShiftDrawerTrans([]);
       }
 
-      const { data, error } = await supabase
+      let data: Array<Record<string, unknown>> | null = null;
+      let error: unknown = null;
+
+      const fullOrdersRes = await supabase
         .from('orders')
         .select(`
           id,
@@ -450,11 +453,36 @@ export default function CashierShiftsHistory() {
           status,
           total_tax,
           total_discount,
+          delivery_fee,
+          discount_approved_by,
+          discount_percent,
           customer_id,
           notes
         `)
         .eq('shift_id', shift.id)
         .order('created_at', { ascending: true });
+
+      if (!fullOrdersRes.error) {
+        data = (fullOrdersRes.data || []) as Array<Record<string, unknown>>;
+      } else {
+        const fallbackOrdersRes = await supabase
+          .from('orders')
+          .select(`
+            id,
+            order_number,
+            created_at,
+            grand_total,
+            status,
+            total_tax,
+            total_discount,
+            customer_id,
+            notes
+          `)
+          .eq('shift_id', shift.id)
+          .order('created_at', { ascending: true });
+        data = (fallbackOrdersRes.data || []) as Array<Record<string, unknown>>;
+        error = fallbackOrdersRes.error;
+      }
 
       if (error) throw error;
 
@@ -602,6 +630,9 @@ export default function CashierShiftsHistory() {
           status: (o.status as string) || 'COMPLETED',
           total_tax: Number(o.total_tax || 0),
           total_discount: Number(o.total_discount || 0),
+          delivery_fee: Number(o.delivery_fee || 0),
+          discount_percent: Number(o.discount_percent || 0),
+          discount_approved_by: o.discount_approved_by ? String(o.discount_approved_by) : null,
           customer_name: (customerId && custMap.get(customerId)) || 'عميل نقدي',
           items: orderItemsMap.get(o.id as string) || [],
         };

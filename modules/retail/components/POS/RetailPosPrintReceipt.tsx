@@ -137,6 +137,20 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
               </div>
             )}
 
+            {receiptOrder.cashierDiscountAmount > 0 && (
+              <div className="text-[10.5px]" style={{ color: '#000' }}>
+                <div className="flex justify-between gap-2">
+                  <span>خصم الكاشير ({receiptOrder.cashierDiscountPercent || 0}%):</span>
+                  <span className="whitespace-nowrap">-{Number(receiptOrder.cashierDiscountAmount).toFixed(2)} {currencySymbol}</span>
+                </div>
+                {receiptOrder.discountApprovedBy && (
+                  <div style={{ fontSize: '9.5px', color: '#333' }}>
+                    المسؤول عن الخصم: {receiptOrder.discountApprovedBy}
+                  </div>
+                )}
+              </div>
+            )}
+
             {receiptOrder.totalSavings > 0 && (
               <div className="flex justify-between gap-2 text-[10.5px] font-black py-1 border-y border-dashed border-black my-1">
                 <span>🎉 إجمالي ما وفرته:</span>
@@ -148,6 +162,13 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
               <div className="flex justify-between gap-2">
                 <span>الضريبة ({(vatRate * 100).toFixed(0)}%):</span>
                 <span className="whitespace-nowrap">{receiptOrder.tax.toFixed(2)} {currencySymbol}</span>
+              </div>
+            )}
+
+            {receiptOrder.deliveryFee > 0 && (
+              <div className="flex justify-between gap-2 text-[10.5px]" style={{ color: '#000' }}>
+                <span>رسوم التوصيل (دليفري):</span>
+                <span className="whitespace-nowrap">+{Number(receiptOrder.deliveryFee).toFixed(2)} {currencySymbol}</span>
               </div>
             )}
 

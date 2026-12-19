@@ -1,8 +1,13 @@
 import React from 'react';
-import { User, Gift, Ticket, Coins, Printer, Pause, Loader2, CalendarCheck, Keyboard, Calculator } from 'lucide-react';
+import { User, Gift, Ticket, Coins, Printer, Pause, Loader2, CalendarCheck, Keyboard, Calculator, Percent, Truck } from 'lucide-react';
 import { PosCartItem } from '../../hooks/usePosCart';
 import { RetailCoupon } from '../../services/couponService';
 import './retailPosLayout.css';
+
+export const CASHIER_DISCOUNT_PERCENTAGES = [5, 10, 15, 20, 25, 30, 35] as const;
+export const DELIVERY_FEE_OPTIONS = [
+  20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100,
+] as const;
 
 export interface RetailPosPaymentPanelProps {
   selectedCustomer: Record<string, any> | null;
@@ -18,6 +23,13 @@ export interface RetailPosPaymentPanelProps {
   setCouponInput: (val: string) => void;
   onApplyCoupon: () => void;
   onRemoveCoupon: () => void;
+  cashierDiscountPercent?: number;
+  cashierDiscountAmount?: number;
+  discountApprovedBy?: string | null;
+  onSelectCashierDiscount?: (percent: number) => void;
+  onClearCashierDiscount?: () => void;
+  deliveryFee?: number;
+  onSelectDeliveryFee?: (fee: number) => void;
   cart: PosCartItem[];
   currencySymbol: string;
   paymentMethod: 'CASH' | 'CARD';
@@ -50,6 +62,13 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
   setCouponInput,
   onApplyCoupon,
   onRemoveCoupon,
+  cashierDiscountPercent = 0,
+  cashierDiscountAmount = 0,
+  discountApprovedBy = null,
+  onSelectCashierDiscount,
+  onClearCashierDiscount,
+  deliveryFee = 0,
+  onSelectDeliveryFee,
   cart,
   currencySymbol,
   paymentMethod,
@@ -197,6 +216,110 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
           )}
         </div>
       </div>
+
+      {/* 💯 Cashier Percentage Discount (5% - 35%) */}
+      {onSelectCashierDiscount && (
+        <div className="pos-pay-section">
+          <div className="flex items-center justify-between gap-1">
+            <h3 className="pos-pay-heading font-black text-slate-400 flex items-center gap-1.5">
+              <Percent size={13} className="text-amber-400" /> خصم نسبة (لا يشمل الدليفري)
+            </h3>
+            {cashierDiscountPercent > 0 && onClearCashierDiscount && (
+              <button
+                type="button"
+                onClick={onClearCashierDiscount}
+                className="text-[10px] bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800 px-1.5 py-0.5 rounded font-bold shrink-0"
+              >
+                إلغاء الخصم
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-4 gap-1">
+            <button
+              type="button"
+              onClick={() => onClearCashierDiscount ? onClearCashierDiscount() : onSelectCashierDiscount(0)}
+              className={`py-1.5 rounded-lg text-[11px] font-black border transition-all ${
+                cashierDiscountPercent === 0
+                  ? 'bg-slate-800 border-slate-600 text-white'
+                  : 'bg-slate-950 border-slate-800 hover:bg-slate-900 text-slate-400'
+              }`}
+            >
+              بدون
+            </button>
+            {CASHIER_DISCOUNT_PERCENTAGES.map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                disabled={cart.length === 0}
+                onClick={() => onSelectCashierDiscount(pct)}
+                className={`py-1.5 rounded-lg text-[11px] font-black border transition-all disabled:opacity-40 ${
+                  cashierDiscountPercent === pct
+                    ? 'bg-amber-500 border-amber-400 text-slate-950 shadow-sm'
+                    : 'bg-slate-950 border-slate-800 hover:bg-slate-900 text-amber-300'
+                }`}
+              >
+                {pct}%
+              </button>
+            ))}
+          </div>
+
+          {cashierDiscountPercent > 0 && (
+            <div className="text-[11px] bg-amber-950/40 border border-amber-800/50 text-amber-200 px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-1.5 font-bold">
+              <span className="truncate">
+                المسؤول: <strong className="text-amber-300">{discountApprovedBy || 'غير محدد'}</strong>
+              </span>
+              <span className="font-mono font-black text-amber-300 whitespace-nowrap">
+                -{cashierDiscountAmount.toFixed(2)} {currencySymbol}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 🛵 Delivery Fee Selector (20 - 100 EGP step 5) */}
+      {onSelectDeliveryFee && (
+        <div className="pos-pay-section">
+          <div className="flex items-center justify-between gap-1">
+            <h3 className="pos-pay-heading font-black text-slate-400 flex items-center gap-1.5">
+              <Truck size={13} className="text-sky-400" /> الدليفري (20 إلى 100 ج)
+            </h3>
+            {deliveryFee > 0 && (
+              <span className="text-[10px] bg-sky-950 text-sky-300 border border-sky-800 px-1.5 py-0.5 rounded font-bold font-mono">
+                +{deliveryFee.toFixed(2)} {currencySymbol}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-6 gap-1">
+            <button
+              type="button"
+              onClick={() => onSelectDeliveryFee(0)}
+              className={`py-1 rounded-lg text-[10px] font-black border transition-all ${
+                deliveryFee === 0
+                  ? 'bg-slate-800 border-slate-600 text-white'
+                  : 'bg-slate-950 border-slate-800 hover:bg-slate-900 text-slate-400'
+              }`}
+            >
+              بدون
+            </button>
+            {DELIVERY_FEE_OPTIONS.map((fee) => (
+              <button
+                key={fee}
+                type="button"
+                onClick={() => onSelectDeliveryFee(fee)}
+                className={`py-1 rounded-lg text-[10px] font-black font-mono border transition-all ${
+                  deliveryFee === fee
+                    ? 'bg-sky-500 border-sky-400 text-slate-950 shadow-sm'
+                    : 'bg-slate-950 border-slate-800 hover:bg-slate-900 text-sky-300'
+                }`}
+              >
+                {fee}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Payment Method Selector */}
       <div className="pos-pay-section">

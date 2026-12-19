@@ -42,6 +42,7 @@ export const SYSTEM_ACCOUNTS = {
   SOCIAL_INSURANCE: '224', // هيئة التأمينات الاجتماعية
   CONSTRUCTION_REVENUE: '41103', // إيراد عقود ومشاريع (مستخلصات)
   SERVICE_CHARGE_REVENUE: '41104', // إيرادات رسوم الخدمة (المطاعم)
+  DELIVERY_EXPENSE: '5204', // حساب مصروف الدليفري / التوصيل
   HIMS_BILLING_REVENUE: '41101', // إيرادات الخدمات الطبية
   HIMS_INSURANCE_RECEIVABLE: '122101', // ذمم التأمين
   LETTER_OF_GUARANTEE_MARGIN: '1248', // غطاء خطابات ضمان لدى البنوك

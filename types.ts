@@ -1089,6 +1089,7 @@ export interface ShiftSummaryData {
   total_sales?: number;
   total_discount?: number;
   total_discounts?: number;
+  total_delivery_fees?: number;
   total_tax?: number;
   expected_cash?: number;
   opening_time?: string;

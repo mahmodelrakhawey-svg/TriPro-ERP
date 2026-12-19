@@ -433,7 +433,10 @@ export const offlineService = {
           p_notes: sanitizedPayload.notes || 'مبيعات كاشير أوفلاين تمت مزامنتها تلقائياً',
           p_cash_account_id: validCashAccountId,
           p_tax: Number(sanitizedPayload.tax || sanitizedPayload.total_tax || 0),
-          p_payments: rawPayments
+          p_payments: rawPayments,
+          p_delivery_fee: Number(sanitizedPayload.deliveryFee || sanitizedPayload.delivery_fee || 0),
+          p_discount_approved_by: sanitizedPayload.discountApprovedBy || sanitizedPayload.discount_approved_by || null,
+          p_discount_percent: Number(sanitizedPayload.discountPercent || sanitizedPayload.discount_percent || 0),
         });
 
         if (!atomicErr && atomicData?.success) {
@@ -450,12 +453,15 @@ export const offlineService = {
       const orderNum = `ORD-${Date.now().toString().slice(-6)}`;
       const { data: ord, error: ordErr } = await supabase.from('orders').insert({
         order_number: orderNum,
-        order_type: 'TAKEAWAY',
+        order_type: Number(sanitizedPayload.deliveryFee || sanitizedPayload.delivery_fee || 0) > 0 ? 'DELIVERY' : 'TAKEAWAY',
         status: 'PAID',
         subtotal: Number(sanitizedPayload.subtotal || totalPaid),
         total_tax: Number(sanitizedPayload.tax || sanitizedPayload.total_tax || 0),
         grand_total: totalPaid,
         total_discount: Number(sanitizedPayload.totalDiscount || sanitizedPayload.total_discount || 0),
+        delivery_fee: Number(sanitizedPayload.deliveryFee || sanitizedPayload.delivery_fee || 0),
+        discount_approved_by: sanitizedPayload.discountApprovedBy || sanitizedPayload.discount_approved_by || null,
+        discount_percent: Number(sanitizedPayload.discountPercent || sanitizedPayload.discount_percent || 0),
         user_id: sanitizedPayload.userId || sanitizedPayload.user_id || null,
         organization_id: targetOrg,
         customer_id: sanitizedPayload.customerId || sanitizedPayload.customer_id || null,
