@@ -388,5 +388,22 @@ describe('🛒 RetailPosScreen Integration Tests', () => {
       expect(screen.getByText(/صافي النقدية المفترض بالدرج:/)).toBeDefined();
     });
   });
+
+  it('يجب ضبط قواعد الطباعة الحرارية بمقاس 80mm 297mm ومحاذاتها لليسار لمنع خروج الفاتورة بيضاء', async () => {
+    render(<RetailPosScreen />);
+
+    await waitFor(() => {
+      expect(document.querySelector('.pos-shell')).not.toBeNull();
+    });
+
+    const styleTags = Array.from(document.querySelectorAll('.pos-shell > style'));
+    const printCss = styleTags.map(el => el.textContent || '').join('\n');
+
+    expect(printCss).toContain('size: 80mm 297mm;');
+    expect(printCss).not.toContain('size: 80mm auto;');
+    expect(printCss).toContain('direction: ltr !important;');
+    expect(printCss).toContain('margin-left: 0 !important;');
+    expect(printCss).toContain('max-width: 70mm !important;');
+  });
 });
 

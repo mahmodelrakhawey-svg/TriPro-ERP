@@ -1835,45 +1835,53 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       {/* Injecting CSS styles for silent/receipt print layout */}
       <style>{`
         @page {
-          size: 80mm auto;
+          size: 80mm 297mm;
           margin: 0;
         }
         @media print {
           html, body {
             width: 100% !important;
-            max-width: 72mm !important;
+            max-width: none !important;
             height: auto !important;
             min-height: 0 !important;
             overflow: visible !important;
             background: #ffffff !important;
             color: #000000 !important;
-            margin: 0 auto !important;
+            margin: 0 !important;
             padding: 0 !important;
+            direction: ltr !important;
           }
           body > *:not(#root) {
             display: none !important;
           }
           .pos-shell {
+            display: block !important;
             width: 100% !important;
-            max-width: 72mm !important;
+            max-width: none !important;
             min-height: 0 !important;
             height: auto !important;
-            margin: 0 auto !important;
+            margin: 0 !important;
             padding: 0 !important;
             background: #ffffff !important;
+            color: #000000 !important;
             border: 0 !important;
             box-shadow: none !important;
+            direction: ltr !important;
           }
           .pos-shell > *:not(.retail-pos-receipt-host) {
             display: none !important;
           }
           .retail-pos-receipt-host {
             display: block !important;
-            width: 100% !important;
+            width: 72mm !important;
             max-width: 72mm !important;
-            margin: 0 auto !important;
+            margin: 0 !important;
+            margin-left: 0 !important;
+            margin-right: auto !important;
             padding: 0 !important;
             background: #ffffff !important;
+            color: #000000 !important;
+            direction: rtl !important;
           }
           .print-area {
             position: static !important;
@@ -1886,6 +1894,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             color: #000000 !important;
             border: 0 !important;
             box-shadow: none !important;
+          }
+          .print-area tr {
+            break-inside: avoid;
+            page-break-inside: avoid;
           }
           .print-area svg {
             max-width: 100% !important;

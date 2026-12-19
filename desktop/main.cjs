@@ -352,9 +352,11 @@ app.whenReady().then(() => {
         return { success: false, error: 'No printers installed' };
       }
 
+      const hasCustomPageSize = Boolean(options && typeof options === 'object' && options.pageSize);
       const printOptions = {
         silent: true,
         printBackground: false,
+        ...(hasCustomPageSize ? {} : { usePrinterDefaultPageSize: true }),
         margins: { marginType: 'none' },
         ...(options && typeof options === 'object' ? options : {})
       };
