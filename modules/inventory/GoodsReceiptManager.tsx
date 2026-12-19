@@ -11,9 +11,107 @@ import {
   Sliders, RefreshCw, Check, ArrowDownToLine, Scale, ArrowRightLeft, ExternalLink
 } from 'lucide-react';
 import ProductSearchSelect from '../../components/ProductSearchSelect';
+import SupplierSearchSelect, { normalizeArabic } from '../../components/SupplierSearchSelect';
 import { Product } from '../../types';
 import { fetchUoms, UomItem } from '../../services/uomService';
 import { fetchLinkedInvoicesByGrnIds, LinkedInvoiceSummary } from '../purchases/utils/grnToInvoiceHelpers';
+
+const ARABIC_INDIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const EASTERN_ARABIC_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+
+export const roundGrnQty = (val: number): number => {
+  if (!Number.isFinite(val)) return 0;
+  return Math.round(val * 1_000_000) / 1_000_000;
+};
+
+export const normalizeDecimalInput = (raw: string): string => {
+  if (!raw) return '';
+  const ascii = raw
+    .replace(/[٠-٩]/g, d => String(ARABIC_INDIC_DIGITS.indexOf(d)))
+    .replace(/[۰-۹]/g, d => String(EASTERN_ARABIC_DIGITS.indexOf(d)))
+    .replace(/[٫,]/g, '.');
+  let seenDot = false;
+  let cleaned = '';
+  for (const ch of ascii) {
+    if (ch >= '0' && ch <= '9') {
+      cleaned += ch;
+    } else if (ch === '.' && !seenDot) {
+      seenDot = true;
+      cleaned += '.';
+    }
+  }
+  return cleaned;
+};
+
+export const parseDecimalQuantity = (raw: string): number => {
+  const normalized = normalizeDecimalInput(raw);
+  if (!normalized || normalized === '.') return NaN;
+  return roundGrnQty(parseFloat(normalized));
+};
+
+interface DecimalQuantityInputProps {
+  value: number;
+  onChange: (num: number) => void;
+  min?: number;
+  className?: string;
+  ariaLabel?: string;
+  placeholder?: string;
+}
+
+const DecimalQuantityInput: React.FC<DecimalQuantityInputProps> = ({
+  value,
+  onChange,
+  min = 0,
+  className = '',
+  ariaLabel,
+  placeholder = '0'
+}) => {
+  const [rawText, setRawText] = useState<string>(() => (Number.isFinite(value) ? String(value) : '0'));
+  const [isFocused, setIsFocused] = useState(false);
+
+  useEffect(() => {
+    if (isFocused) return;
+    const parsedRaw = parseDecimalQuantity(rawText);
+    const currentNormalized = Number.isFinite(value) ? roundGrnQty(value) : 0;
+    if (!Number.isFinite(parsedRaw) || parsedRaw !== currentNormalized) {
+      setRawText(String(currentNormalized));
+    }
+  }, [value, isFocused]);
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={ariaLabel}
+      placeholder={placeholder}
+      value={rawText}
+      onFocus={(e) => {
+        setIsFocused(true);
+        e.target.select();
+      }}
+      onChange={(e) => {
+        const cleaned = normalizeDecimalInput(e.target.value);
+        setRawText(cleaned);
+        if (cleaned === '' || cleaned === '.') {
+          onChange(min);
+          return;
+        }
+        const parsed = parseFloat(cleaned);
+        if (Number.isFinite(parsed)) {
+          onChange(Math.max(min, roundGrnQty(parsed)));
+        }
+      }}
+      onBlur={() => {
+        setIsFocused(false);
+        const parsed = parseDecimalQuantity(rawText);
+        const finalVal = Number.isFinite(parsed) ? Math.max(min, parsed) : min;
+        onChange(finalVal);
+        setRawText(String(finalVal));
+      }}
+      className={className}
+    />
+  );
+};
 
 export interface GRNItem {
   id?: string;
@@ -72,7 +170,7 @@ export default function GoodsReceiptManager() {
   const [entryMode, setEntryMode] = useState<'search' | 'scanner'>('search');
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [selectedProductObj, setSelectedProductObj] = useState<Product | null>(null);
-  const [entryQuantity, setEntryQuantity] = useState<number>(1);
+  const [entryQuantity, setEntryQuantity] = useState<string>('1');
 
   // New / Edit GRN State
   const [selectedPoId, setSelectedPoId] = useState<string>('');
@@ -187,15 +285,12 @@ export default function GoodsReceiptManager() {
     fetchData();
   }, [orgId, suppliers, warehouses]);
 
-  // Set default warehouse & vendor
+  // Set default warehouse
   useEffect(() => {
     if (warehouses.length > 0 && !headerForm.warehouse_id) {
       setHeaderForm(prev => ({ ...prev, warehouse_id: warehouses[0].id }));
     }
-    if (suppliers.length > 0 && !headerForm.vendor_id) {
-      setHeaderForm(prev => ({ ...prev, vendor_id: suppliers[0].id }));
-    }
-  }, [warehouses, suppliers]);
+  }, [warehouses]);
 
   // 📦 When PO is selected, auto-populate items
   const handlePoChange = async (poId: string) => {
@@ -368,7 +463,15 @@ export default function GoodsReceiptManager() {
     }
     lastAddedRef.current = { id: prod.id, time: now };
 
-    const qtyToAdd = Number(entryQuantity) > 0 ? Number(entryQuantity) : 1;
+    let qtyToAdd = 1;
+    if (entryQuantity.trim() !== '') {
+      const parsedQty = parseDecimalQuantity(entryQuantity);
+      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        showToast('يرجى إدخال كمية صحيحة أكبر من صفر (مثال: 0.700 أو 0.942 أو 1)', 'warning');
+        return;
+      }
+      qtyToAdd = parsedQty;
+    }
     playBeep();
 
     const targetUomId = (prod as any).purchase_uom_id || prod.base_uom_id || undefined;
@@ -379,7 +482,7 @@ export default function GoodsReceiptManager() {
 
     if (existingIndex >= 0) {
       const updated = [...items];
-      updated[existingIndex].received_quantity += qtyToAdd;
+      updated[existingIndex].received_quantity = roundGrnQty(updated[existingIndex].received_quantity + qtyToAdd);
       setItems(updated);
       showToast(`تمت زيادة كمية (${updated[existingIndex].product_name}) بمقدار +${qtyToAdd} ${updated[existingIndex].uom_name || targetUomName} (الإجمالي المستلم: ${updated[existingIndex].received_quantity}) ✅`, 'success');
     } else {
@@ -404,7 +507,7 @@ export default function GoodsReceiptManager() {
 
     setSelectedProductId('');
     setSelectedProductObj(null);
-    setEntryQuantity(1);
+    setEntryQuantity('1');
   };
 
   // 💾 Save & Approve GRN
@@ -420,6 +523,18 @@ export default function GoodsReceiptManager() {
     }
     if (items.length === 0) {
       showToast('يرجى إدراج أصناف الاستلام أولاً', 'error');
+      return;
+    }
+    const hasInvalidQty = items.some(
+      it =>
+        !Number.isFinite(it.received_quantity) ||
+        it.received_quantity < 0 ||
+        !Number.isFinite(it.rejected_quantity) ||
+        it.rejected_quantity < 0 ||
+        (it.received_quantity <= 0 && it.rejected_quantity <= 0)
+    );
+    if (hasInvalidQty) {
+      showToast('يرجى التأكد من إدخال كميات صحيحة أكبر من صفر لكل صنف', 'error');
       return;
     }
 
@@ -451,9 +566,9 @@ export default function GoodsReceiptManager() {
         grn_id: grnHeader.id,
         product_id: it.product_id,
         uom_id: it.uom_id || null,
-        ordered_quantity: it.ordered_quantity,
-        received_quantity: it.received_quantity,
-        rejected_quantity: it.rejected_quantity,
+        ordered_quantity: roundGrnQty(it.ordered_quantity),
+        received_quantity: roundGrnQty(it.received_quantity),
+        rejected_quantity: roundGrnQty(it.rejected_quantity),
         unit_cost: it.unit_cost,
         barcode_scanned: it.barcode_scanned || it.barcode || null,
         batch_number: it.batch_number || null,
@@ -492,7 +607,7 @@ export default function GoodsReceiptManager() {
       setSelectedPoId('');
       setHeaderForm({
         grn_number: `GRN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
-        vendor_id: suppliers[0]?.id || '',
+        vendor_id: '',
         warehouse_id: warehouses[0]?.id || '',
         vendor_invoice_number: '',
         receipt_date: new Date().toISOString().split('T')[0],
@@ -570,11 +685,13 @@ export default function GoodsReceiptManager() {
 
   // Filtered List
   const filteredGrnList = useMemo(() => {
+    const normQuery = normalizeArabic(searchTerm);
     return grnList.filter(g => {
-      const matchSearch = 
-        g.grn_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (g.vendor_name && g.vendor_name.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (g.vendor_invoice_number && g.vendor_invoice_number.toLowerCase().includes(searchTerm.toLowerCase()));
+      const matchSearch =
+        !normQuery ||
+        normalizeArabic(g.grn_number).includes(normQuery) ||
+        (g.vendor_name && normalizeArabic(g.vendor_name).includes(normQuery)) ||
+        (g.vendor_invoice_number && normalizeArabic(g.vendor_invoice_number).includes(normQuery));
       const matchStatus = statusFilter === 'ALL' || g.status === statusFilter;
       return matchSearch && matchStatus;
     });
@@ -753,7 +870,7 @@ export default function GoodsReceiptManager() {
               <FileText size={16} /> بيانات إذن الاستلام والتوريد
             </h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
               <div>
                 <label className="block text-slate-400 font-bold mb-1">رقم إذن الاستلام (GRN)</label>
                 <input
@@ -781,19 +898,6 @@ export default function GoodsReceiptManager() {
               </div>
 
               <div>
-                <label className="block text-slate-400 font-bold mb-1">المورد *</label>
-                <select
-                  value={headerForm.vendor_id}
-                  onChange={e => setHeaderForm({ ...headerForm, vendor_id: e.target.value })}
-                  className="dark-select w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-purple-500"
-                >
-                  {suppliers.map(s => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
                 <label className="block text-slate-400 font-bold mb-1">المستودع المستلم *</label>
                 <select
                   value={headerForm.warehouse_id}
@@ -805,6 +909,19 @@ export default function GoodsReceiptManager() {
                   ))}
                 </select>
               </div>
+            </div>
+
+            <div>
+              <SupplierSearchSelect
+                value={headerForm.vendor_id}
+                onChange={(vendorId) => setHeaderForm(prev => ({ ...prev, vendor_id: vendorId }))}
+                suppliers={suppliers}
+                label="المورد"
+                required
+                theme="purple"
+                appearance="dark"
+                placeholder="ابحث باسم المورد، الكود، الهاتف، الرقم الضريبي، أو العنوان..."
+              />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
@@ -907,15 +1024,17 @@ export default function GoodsReceiptManager() {
                     />
                   </div>
 
-                  {/* حقل تحديد الكمية المستلمة */}
+                  {/* حقل تحديد الكمية المستلمة (يقبل الكسور العشرية مثل 0.700 و 0.942) */}
                   <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5">
                     <span className="text-xs font-bold text-slate-400 whitespace-nowrap">الكمية:</span>
                     <input
-                      type="number"
-                      min="1"
-                      step="any"
+                      type="text"
+                      inputMode="decimal"
+                      aria-label="كمية الصنف المراد إدراجها"
                       value={entryQuantity}
-                      onChange={e => setEntryQuantity(Math.max(1, parseFloat(e.target.value) || 1))}
+                      placeholder="1 أو 0.700"
+                      onFocus={e => e.target.select()}
+                      onChange={e => setEntryQuantity(normalizeDecimalInput(e.target.value))}
                       onKeyDown={e => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
@@ -924,7 +1043,7 @@ export default function GoodsReceiptManager() {
                           }
                         }
                       }}
-                      className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-center font-mono font-bold text-white text-sm outline-none focus:border-purple-500"
+                      className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-center font-mono font-bold text-white text-sm outline-none focus:border-purple-500"
                     />
                     <span className="text-xs font-bold text-slate-500">{selectedProductObj?.unit || 'وحدة'}</span>
                   </div>
@@ -941,7 +1060,7 @@ export default function GoodsReceiptManager() {
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-slate-400 px-1 font-medium gap-1">
-                  <span>💡 اضغط على الحقل لعرض كافة الأصناف، أو اكتب أي أحرف للفرز اللحظي الذكي. يدعم الضغط على Enter للاختيار المباشر.</span>
+                  <span>💡 يدعم إدخال الكميات الكسرية (مثل 0.700 أو 0.942)، واضغط على الحقل لعرض كافة الأصناف أو اكتب للبحث اللحظي الذكي.</span>
                   {selectedProductObj && (
                     <span className="text-purple-300 font-bold font-mono">
                       كود الصنف: [{selectedProductObj.sku || '-'}] | سعر الشراء: {Number(selectedProductObj.purchase_price || 0).toLocaleString()} {currencySymbol}
@@ -996,9 +1115,9 @@ export default function GoodsReceiptManager() {
                   </tr>
                 ) : (
                   items.map((it, idx) => {
-                    const isMatched = it.ordered_quantity > 0 && it.received_quantity === it.ordered_quantity && it.rejected_quantity === 0;
-                    const isPartial = it.ordered_quantity > 0 && it.received_quantity < it.ordered_quantity;
-                    const isOver = it.ordered_quantity > 0 && it.received_quantity > it.ordered_quantity;
+                    const isMatched = it.ordered_quantity > 0 && Math.abs(it.received_quantity - it.ordered_quantity) < 1e-6 && it.rejected_quantity === 0;
+                    const isPartial = it.ordered_quantity > 0 && it.received_quantity < it.ordered_quantity - 1e-6;
+                    const isOver = it.ordered_quantity > 0 && it.received_quantity > it.ordered_quantity + 1e-6;
                     const hasRejection = it.rejected_quantity > 0;
                     const compatibleUoms = getCompatibleUoms(it.product_id);
 
@@ -1060,33 +1179,31 @@ export default function GoodsReceiptManager() {
 
                         {/* Received Quantity Input */}
                         <td className="p-3.5 text-center">
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
+                          <DecimalQuantityInput
+                            ariaLabel={`الكمية المستلمة لـ ${it.product_name}`}
                             value={it.received_quantity}
-                            onChange={e => {
+                            min={0}
+                            onChange={val => {
                               const updated = [...items];
-                              updated[idx].received_quantity = parseFloat(e.target.value) || 0;
+                              updated[idx].received_quantity = val;
                               setItems(updated);
                             }}
-                            className="w-20 bg-slate-900 border border-slate-750 text-center font-mono font-black text-emerald-400 rounded-lg p-1.5 outline-none focus:border-emerald-500"
+                            className="w-24 bg-slate-900 border border-slate-700 text-center font-mono font-black text-emerald-400 rounded-lg p-1.5 outline-none focus:border-emerald-500"
                           />
                         </td>
 
                         {/* Rejected Quantity Input */}
                         <td className="p-3.5 text-center">
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
+                          <DecimalQuantityInput
+                            ariaLabel={`الكمية المرفوضة لـ ${it.product_name}`}
                             value={it.rejected_quantity}
-                            onChange={e => {
+                            min={0}
+                            onChange={val => {
                               const updated = [...items];
-                              updated[idx].rejected_quantity = parseFloat(e.target.value) || 0;
+                              updated[idx].rejected_quantity = val;
                               setItems(updated);
                             }}
-                            className="w-20 bg-slate-900 border border-slate-750 text-center font-mono font-black text-red-400 rounded-lg p-1.5 outline-none focus:border-red-500"
+                            className="w-24 bg-slate-900 border border-slate-700 text-center font-mono font-black text-red-400 rounded-lg p-1.5 outline-none focus:border-red-500"
                           />
                         </td>
 
@@ -1149,7 +1266,7 @@ export default function GoodsReceiptManager() {
                             </span>
                           ) : isOver ? (
                             <span className="bg-blue-950 text-blue-400 border border-blue-900 px-2 py-0.5 rounded text-[10px] font-black">
-                              🔵 استلام زائد (+{it.received_quantity - it.ordered_quantity})
+                              🔵 استلام زائد (+{Number((it.received_quantity - it.ordered_quantity).toFixed(4))})
                             </span>
                           ) : (
                             <span className="bg-slate-800 text-slate-400 px-2 py-0.5 rounded text-[10px] font-black">

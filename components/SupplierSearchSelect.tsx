@@ -40,12 +40,16 @@ export interface SupplierSearchSelectProps {
   className?: string;
   autoFocus?: boolean;
   theme?: 'emerald' | 'blue' | 'purple' | 'slate';
+  appearance?: 'light' | 'dark';
   showBalance?: boolean;
   showQuickAdd?: boolean;
   showQuickEdit?: boolean;
   showStatementButton?: boolean;
   overrideBalance?: number | null;
 }
+
+const ARABIC_INDIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const EASTERN_ARABIC_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 
 // 🚀 دالة تطبيع فائقة السرعة للغة العربية والأرقام
 export const normalizeArabic = (text: string): string => {
@@ -55,8 +59,26 @@ export const normalizeArabic = (text: string): string => {
     .replace(/[أإآٱ]/g, 'ا')                    // توحيد الألف
     .replace(/ة/g, 'ه')                         // توحيد التاء المربوطة
     .replace(/[ىي]/g, 'ي')                      // توحيد الألف المقصورة والياء
+    .replace(/[٠-٩]/g, d => String(ARABIC_INDIC_DIGITS.indexOf(d)))
+    .replace(/[۰-۹]/g, d => String(EASTERN_ARABIC_DIGITS.indexOf(d)))
     .toLowerCase()
     .trim();
+};
+
+const toArabicAwarePattern = (word: string): string => {
+  return word
+    .split('')
+    .map(ch => {
+      if (ch === 'ا') return '[اأإآٱ]';
+      if (ch === 'ه') return '[ةه]';
+      if (ch === 'ي') return '[ىي]';
+      if (ch >= '0' && ch <= '9') {
+        const idx = Number(ch);
+        return `[${ch}${ARABIC_INDIC_DIGITS[idx]}${EASTERN_ARABIC_DIGITS[idx]}]`;
+      }
+      return ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    })
+    .join('[\\u064B-\\u065F\\u0670\\u0640]*');
 };
 
 // مكون تظليل الحروف المطابقة
@@ -68,7 +90,7 @@ export const HighlightedText: React.FC<{ text: string; query: string }> = ({ tex
   const words = cleanQuery.split(/\s+/).filter(w => w.length > 0);
   if (words.length === 0) return <span>{text}</span>;
 
-  const regexPattern = words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const regexPattern = words.map(toArabicAwarePattern).join('|');
   try {
     const parts = text.split(new RegExp(`(${regexPattern})`, 'gi'));
     return (
@@ -76,7 +98,7 @@ export const HighlightedText: React.FC<{ text: string; query: string }> = ({ tex
         {parts.map((part, i) => {
           const isMatch = words.some(w => normalizeArabic(w) === normalizeArabic(part));
           return isMatch ? (
-            <mark key={i} className="bg-amber-200 text-slate-900 rounded-sm px-0.5 font-bold">
+            <mark key={i} className="bg-amber-300 text-slate-950 rounded-sm px-0.5 font-bold">
               {part}
             </mark>
           ) : (
@@ -92,17 +114,118 @@ export const HighlightedText: React.FC<{ text: string; query: string }> = ({ tex
 
 const RECENT_SUPPLIERS_KEY = 'tripro_recent_suppliers';
 
+export interface IndexedSupplier {
+  supplier: SupplierOption;
+  code: string;
+  normCode: string;
+  normName: string;
+  nameWords: string[];
+  phone: string;
+  compactPhone: string;
+  taxNumber: string;
+  compactTax: string;
+  contact: string;
+  fullSearchable: string;
+  compactSearchable: string;
+}
+
+export function buildIndexedSupplier(s: SupplierOption): IndexedSupplier {
+  const code = s.code ? String(s.code).trim() : '';
+  const normCode = normalizeArabic(code);
+  const name = s.name || '';
+  const normName = normalizeArabic(name);
+  const phone = s.phone ? String(s.phone).trim() : '';
+  const normPhone = normalizeArabic(phone);
+  const compactPhone = normPhone.replace(/[\s\-()+]/g, '');
+  const taxNumber = String(s.tax_number || s.taxId || '').trim();
+  const normTax = normalizeArabic(taxNumber);
+  const compactTax = normTax.replace(/[\s\-]/g, '');
+  const contact = String(s.contact_person || s.contactPerson || '').trim();
+  const normContact = normalizeArabic(contact);
+  const normAddress = normalizeArabic(s.address || '');
+  const email = (s.email || '').toLowerCase().trim();
+
+  // التعامل مع ألـ التعريف
+  const nameWords = normName.split(/\s+/).filter(Boolean);
+  const variations = nameWords.map(w => (w.startsWith('ال') && w.length > 3 ? w.slice(2) : `ال${w}`)).join(' ');
+
+  const fullSearchable = `${normCode} ${normName} ${variations} ${normPhone} ${normTax} ${normContact} ${normAddress} ${email}`.toLowerCase();
+  const compactSearchable = `${normCode.replace(/[\s\-]/g, '')} ${compactPhone} ${compactTax}`;
+
+  return {
+    supplier: s,
+    code,
+    normCode,
+    normName,
+    nameWords,
+    phone,
+    compactPhone,
+    taxNumber,
+    compactTax,
+    contact,
+    fullSearchable,
+    compactSearchable
+  };
+}
+
+export function filterAndRankSuppliers(
+  indexed: IndexedSupplier[],
+  query: string,
+  recentIds: string[] = []
+): IndexedSupplier[] {
+  const cleanQuery = normalizeArabic(query);
+  if (!cleanQuery) return indexed;
+
+  const tokens = cleanQuery.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return indexed;
+
+  const compactQuery = cleanQuery.replace(/[\s\-]/g, '');
+  const recentSet = new Set(recentIds.map(String));
+
+  const scored: Array<{ item: IndexedSupplier; score: number; idx: number }> = [];
+
+  for (let idx = 0; idx < indexed.length; idx++) {
+    const item = indexed[idx];
+    const matchesAll = tokens.every(token => {
+      if (item.fullSearchable.includes(token)) return true;
+      if (token.startsWith('ال') && token.length > 3 && item.fullSearchable.includes(token.slice(2))) return true;
+      const compactTok = token.replace(/[\s\-]/g, '');
+      if (compactTok.length >= 2 && item.compactSearchable.includes(compactTok)) return true;
+      return false;
+    });
+
+    if (!matchesAll) continue;
+
+    let score = 0;
+    if (item.normCode && item.normCode === cleanQuery) score += 120;
+    else if (item.normName === cleanQuery) score += 110;
+    else if (item.normCode && item.normCode.startsWith(cleanQuery)) score += 80;
+    else if (item.normName.startsWith(cleanQuery)) score += 70;
+    else if (item.nameWords.some(w => w.startsWith(cleanQuery))) score += 50;
+    else if (compactQuery && (item.compactPhone.startsWith(compactQuery) || item.compactTax.startsWith(compactQuery))) score += 45;
+    else if (item.normName.includes(cleanQuery)) score += 30;
+
+    if (recentSet.has(String(item.supplier.id))) score += 10;
+
+    scored.push({ item, score, idx });
+  }
+
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+  return scored.map(entry => entry.item);
+}
+
 export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
   value,
   onChange,
   suppliers: propSuppliers,
   label = 'المورد',
   required = false,
-  placeholder = 'ابحث باسم المورد، الهاتف، أو الرقم الضريبي...',
+  placeholder = 'ابحث باسم المورد، الكود، الهاتف، أو الرقم الضريبي...',
   disabled = false,
   className = '',
   autoFocus = false,
   theme = 'emerald',
+  appearance = 'light',
   showBalance = true,
   showQuickAdd = true,
   showQuickEdit = true,
@@ -121,53 +244,54 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
   const { showToast } = useToast();
 
   const suppliersList = propSuppliers || contextSuppliers || [];
+  const isDark = appearance === 'dark';
 
   // Theme configuration
   const themeStyles = useMemo(() => {
     switch (theme) {
       case 'blue':
         return {
-          primary: 'text-blue-600',
+          primary: isDark ? 'text-blue-400' : 'text-blue-600',
           bgPrimary: 'bg-blue-600',
-          bgLight: 'bg-blue-50',
+          bgLight: isDark ? 'bg-blue-950/70' : 'bg-blue-50',
           borderActive: 'border-blue-500 focus:border-blue-500 focus:ring-blue-100',
-          hoverBg: 'hover:bg-blue-50',
-          badge: 'bg-blue-100 text-blue-800 border-blue-200',
-          ring: 'focus:ring-blue-200'
+          hoverBg: isDark ? 'hover:bg-blue-950/50' : 'hover:bg-blue-50',
+          badge: isDark ? 'bg-blue-950/80 text-blue-300 border-blue-800/70' : 'bg-blue-100 text-blue-800 border-blue-200',
+          ring: isDark ? 'focus:ring-blue-950' : 'focus:ring-blue-200'
         };
       case 'purple':
         return {
-          primary: 'text-purple-600',
+          primary: isDark ? 'text-purple-400' : 'text-purple-600',
           bgPrimary: 'bg-purple-600',
-          bgLight: 'bg-purple-50',
+          bgLight: isDark ? 'bg-purple-950/70' : 'bg-purple-50',
           borderActive: 'border-purple-500 focus:border-purple-500 focus:ring-purple-100',
-          hoverBg: 'hover:bg-purple-50',
-          badge: 'bg-purple-100 text-purple-800 border-purple-200',
-          ring: 'focus:ring-purple-200'
+          hoverBg: isDark ? 'hover:bg-purple-950/50' : 'hover:bg-purple-50',
+          badge: isDark ? 'bg-purple-950/80 text-purple-300 border-purple-800/70' : 'bg-purple-100 text-purple-800 border-purple-200',
+          ring: isDark ? 'focus:ring-purple-950' : 'focus:ring-purple-200'
         };
       case 'slate':
         return {
-          primary: 'text-slate-700',
+          primary: isDark ? 'text-slate-300' : 'text-slate-700',
           bgPrimary: 'bg-slate-800',
-          bgLight: 'bg-slate-100',
+          bgLight: isDark ? 'bg-slate-800' : 'bg-slate-100',
           borderActive: 'border-slate-500 focus:border-slate-500 focus:ring-slate-100',
-          hoverBg: 'hover:bg-slate-100',
-          badge: 'bg-slate-100 text-slate-800 border-slate-200',
-          ring: 'focus:ring-slate-200'
+          hoverBg: isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100',
+          badge: isDark ? 'bg-slate-800 text-slate-200 border-slate-700' : 'bg-slate-100 text-slate-800 border-slate-200',
+          ring: isDark ? 'focus:ring-slate-800' : 'focus:ring-slate-200'
         };
       case 'emerald':
       default:
         return {
-          primary: 'text-emerald-600',
+          primary: isDark ? 'text-emerald-400' : 'text-emerald-600',
           bgPrimary: 'bg-emerald-600',
-          bgLight: 'bg-emerald-50',
+          bgLight: isDark ? 'bg-emerald-950/70' : 'bg-emerald-50',
           borderActive: 'border-emerald-500 focus:border-emerald-500 focus:ring-emerald-100',
-          hoverBg: 'hover:bg-emerald-50',
-          badge: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-          ring: 'focus:ring-emerald-200'
+          hoverBg: isDark ? 'hover:bg-emerald-950/50' : 'hover:bg-emerald-50',
+          badge: isDark ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800/70' : 'bg-emerald-100 text-emerald-800 border-emerald-200',
+          ring: isDark ? 'focus:ring-emerald-950' : 'focus:ring-emerald-200'
         };
     }
-  }, [theme]);
+  }, [theme, isDark]);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [isOpen, setIsOpen] = useState(false);
@@ -264,49 +388,13 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
 
   // 🚀 الفهرسة المسبقة الفائقة السرعة في الذاكرة
   const indexedSuppliers = useMemo(() => {
-    return suppliersList.map(s => {
-      const code = s.code ? String(s.code).trim() : '';
-      const name = s.name || '';
-      const normName = normalizeArabic(name);
-      const phone = s.phone || '';
-      const taxNumber = s.tax_number || s.taxId || '';
-      const contact = s.contact_person || s.contactPerson || '';
-      const normContact = normalizeArabic(contact);
-
-      // التعامل مع ألـ التعريف
-      const words = normName.split(/\s+/).filter(Boolean);
-      const variations = words.map(w => w.startsWith('ال') && w.length > 3 ? w.slice(2) : `ال${w}`).join(' ');
-
-      const fullSearchable = `${code} ${normName} ${variations} ${phone} ${taxNumber} ${normContact}`.toLowerCase();
-
-      return {
-        supplier: s,
-        code,
-        normName,
-        phone,
-        taxNumber,
-        contact,
-        fullSearchable
-      };
-    });
+    return suppliersList.map(buildIndexedSupplier);
   }, [suppliersList]);
 
-  // 🚀 التصفية اللحظية بالكلمات
+  // 🚀 التصفية والترتيب الذكي حسب درجة التطابق وأحدث التعاملات
   const filteredSuppliers = useMemo(() => {
-    const cleanQuery = normalizeArabic(searchTerm);
-    if (!cleanQuery) return indexedSuppliers;
-
-    const tokens = cleanQuery.split(/\s+/).filter(Boolean);
-    if (tokens.length === 0) return indexedSuppliers;
-
-    return indexedSuppliers.filter(item => {
-      return tokens.every(token => {
-        if (item.fullSearchable.includes(token)) return true;
-        if (token.startsWith('ال') && token.length > 3 && item.fullSearchable.includes(token.slice(2))) return true;
-        return false;
-      });
-    });
-  }, [indexedSuppliers, searchTerm]);
+    return filterAndRankSuppliers(indexedSuppliers, searchTerm, recentSupplierIds);
+  }, [indexedSuppliers, searchTerm, recentSupplierIds]);
 
   // حصر المعروض لأول 50 مورد للحفاظ على 60fps
   const visibleItems = useMemo(() => {
@@ -320,6 +408,16 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
       .map(id => suppliersList.find(s => String(s.id) === String(id)))
       .filter((s): s is SupplierOption => Boolean(s));
   }, [recentSupplierIds, suppliersList]);
+
+  const canQuickAdd = showQuickAdd && typeof addSupplier === 'function';
+  const canQuickEdit = showQuickEdit && typeof updateSupplier === 'function';
+
+  const openAndFocusSearch = () => {
+    setIsOpen(true);
+    setTimeout(() => {
+      inputRef.current?.focus();
+    }, 20);
+  };
 
   // ضبط المؤشر عند تغير نتائج البحث
   useEffect(() => {
@@ -466,16 +564,29 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
     }
   };
 
+  const modalCardClass = isDark
+    ? 'bg-slate-900 rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-700 text-slate-100 animate-in zoom-in-95 duration-200'
+    : 'bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-200';
+  const modalHeaderClass = isDark
+    ? 'bg-slate-950/70 px-6 py-4 border-b border-slate-800 flex justify-between items-center'
+    : 'bg-slate-50 px-6 py-4 border-b border-slate-100 flex justify-between items-center';
+  const modalLabelClass = isDark
+    ? 'block text-xs font-bold text-slate-300 mb-1'
+    : 'block text-xs font-bold text-slate-600 mb-1';
+  const modalInputClass = isDark
+    ? `w-full border border-slate-700 rounded-xl p-3 text-sm font-bold bg-slate-950 text-white placeholder:text-slate-500 focus:bg-slate-950 outline-none ${themeStyles.borderActive}`
+    : `w-full border rounded-xl p-3 text-sm font-bold bg-slate-50 focus:bg-white outline-none ${themeStyles.borderActive}`;
+
   return (
     <div className={`space-y-1.5 ${className}`} ref={containerRef}>
       {/* التسمية والأزرار العلوية السريعة */}
       <div className="flex items-center justify-between">
-        <label className="block text-xs font-black text-slate-700">
+        <label className={`block text-xs font-black ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
           {label} {required && <span className="text-red-500">*</span>}
         </label>
 
         <div className="flex items-center gap-1.5">
-          {showQuickAdd && !disabled && (
+          {canQuickAdd && !disabled && (
             <button
               type="button"
               onClick={() => setIsQuickAddOpen(true)}
@@ -486,11 +597,15 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
             </button>
           )}
 
-          {selectedSupplier && showQuickEdit && !disabled && (
+          {selectedSupplier && canQuickEdit && !disabled && (
             <button
               type="button"
               onClick={handleQuickEditOpen}
-              className="text-xs font-bold text-slate-500 hover:text-amber-600 px-1.5 py-0.5 rounded-md hover:bg-slate-100 transition-colors flex items-center gap-1"
+              className={`text-xs font-bold px-1.5 py-0.5 rounded-md transition-colors flex items-center gap-1 ${
+                isDark
+                  ? 'text-slate-400 hover:text-amber-400 hover:bg-slate-800'
+                  : 'text-slate-500 hover:text-amber-600 hover:bg-slate-100'
+              }`}
               title="تعديل بيانات هذا المورد"
             >
               <Edit2 size={12} /> تعديل
@@ -501,10 +616,22 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
 
       {/* الحالة 1: يوجد مورد مختار (عرض البطاقة الذكية) */}
       {selectedSupplier && !isOpen ? (
-        <div className={`p-3 rounded-2xl border-2 transition-all bg-white shadow-xs ${
-          theme === 'emerald' ? 'border-emerald-200 hover:border-emerald-300' :
-          theme === 'blue' ? 'border-blue-200 hover:border-blue-300' :
-          'border-slate-200 hover:border-slate-300'
+        <div className={`p-3 rounded-2xl border-2 transition-all shadow-xs ${
+          isDark
+            ? theme === 'purple'
+              ? 'bg-slate-900 border-purple-500/40 hover:border-purple-400/60'
+              : theme === 'emerald'
+              ? 'bg-slate-900 border-emerald-500/40 hover:border-emerald-400/60'
+              : theme === 'blue'
+              ? 'bg-slate-900 border-blue-500/40 hover:border-blue-400/60'
+              : 'bg-slate-900 border-slate-700 hover:border-slate-600'
+            : theme === 'emerald'
+            ? 'bg-white border-emerald-200 hover:border-emerald-300'
+            : theme === 'blue'
+            ? 'bg-white border-blue-200 hover:border-blue-300'
+            : theme === 'purple'
+            ? 'bg-white border-purple-200 hover:border-purple-300'
+            : 'bg-white border-slate-200 hover:border-slate-300'
         }`}>
           <div className="flex items-start justify-between gap-3">
             
@@ -517,18 +644,26 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
               <div className="min-w-0 space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   {selectedSupplier.code && (
-                    <span className="inline-flex items-center gap-1 text-xs font-mono font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md" title="كود المورد">
+                    <span className={`inline-flex items-center gap-1 text-xs font-mono font-black px-2 py-0.5 rounded-md border ${
+                      isDark
+                        ? 'text-indigo-300 bg-indigo-950/70 border-indigo-800/70'
+                        : 'text-indigo-700 bg-indigo-50 border-indigo-200'
+                    }`} title="كود المورد">
                       #{selectedSupplier.code}
                     </span>
                   )}
-                  <h4 className="text-base font-black text-slate-800 truncate">
+                  <h4 className={`text-base font-black truncate ${isDark ? 'text-white' : 'text-slate-800'}`}>
                     {selectedSupplier.name}
                   </h4>
                   
                   {selectedSupplier.phone && (
                     <a
                       href={`tel:${selectedSupplier.phone}`}
-                      className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 px-2 py-0.5 rounded-md transition-colors"
+                      className={`inline-flex items-center gap-1 text-[11px] font-mono font-bold px-2 py-0.5 rounded-md transition-colors ${
+                        isDark
+                          ? 'text-slate-200 bg-slate-800 hover:bg-slate-700'
+                          : 'text-slate-600 bg-slate-100 hover:bg-slate-200'
+                      }`}
                       title="اتصال بالمورد"
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -538,7 +673,11 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                   )}
 
                   {(selectedSupplier.tax_number || selectedSupplier.taxId) && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-500 bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
+                    <span className={`inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                      isDark
+                        ? 'text-slate-300 bg-slate-800/70 border-slate-700'
+                        : 'text-slate-500 bg-slate-50 border-slate-200'
+                    }`}>
                       <Hash size={10} /> ضريبي: {selectedSupplier.tax_number || selectedSupplier.taxId}
                     </span>
                   )}
@@ -556,10 +695,10 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                         ) : displayedBalance !== null ? (
                           <span className={`font-black font-mono px-2 py-0.5 rounded-md text-[11px] ${
                             displayedBalance > 0.01 
-                              ? 'bg-amber-100 text-amber-800' 
+                              ? isDark ? 'bg-amber-950/70 text-amber-300 border border-amber-800/60' : 'bg-amber-100 text-amber-800'
                               : displayedBalance < -0.01 
-                              ? 'bg-emerald-100 text-emerald-800' 
-                              : 'bg-slate-100 text-slate-600'
+                              ? isDark ? 'bg-emerald-950/70 text-emerald-300 border border-emerald-800/60' : 'bg-emerald-100 text-emerald-800'
+                              : isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'
                           }`}>
                             {Math.abs(displayedBalance).toLocaleString()} ج.م
                             <span className="mr-1 text-[10px]">
@@ -574,7 +713,9 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                           type="button"
                           onClick={() => loadSupplierBalance(selectedSupplier.id, selectedSupplier.name, true)}
                           disabled={isRefreshingBalance}
-                          className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition-all disabled:opacity-50"
+                          className={`p-1 rounded transition-all disabled:opacity-50 ${
+                            isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                          }`}
                           title="تحديث الرصيد فورياً"
                         >
                           <RefreshCw size={11} className={isRefreshingBalance ? 'animate-spin' : ''} />
@@ -602,8 +743,12 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
               {!disabled && (
                 <button
                   type="button"
-                  onClick={() => setIsOpen(true)}
-                  className="px-2.5 py-1 text-xs font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-all"
+                  onClick={openAndFocusSearch}
+                  className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all ${
+                    isDark
+                      ? 'text-slate-200 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700'
+                      : 'text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200'
+                  }`}
                   title="تغيير المورد"
                 >
                   تغيير
@@ -613,7 +758,11 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                 <button
                   type="button"
                   onClick={handleClear}
-                  className="p-1 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"
+                  className={`p-1 rounded-lg transition-all ${
+                    isDark
+                      ? 'text-slate-400 hover:text-red-400 hover:bg-red-950/50'
+                      : 'text-slate-400 hover:text-red-500 hover:bg-red-50'
+                  }`}
                   title="إلغاء التحديد"
                 >
                   <X size={16} />
@@ -640,7 +789,11 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
               onFocus={() => setIsOpen(true)}
               onKeyDown={handleKeyDown}
               placeholder={placeholder}
-              className={`w-full border-2 rounded-2xl py-3 pr-10 pl-10 text-sm font-bold bg-slate-50 focus:bg-white outline-none transition-all shadow-xs placeholder:font-normal placeholder:text-xs placeholder:text-slate-400 ${themeStyles.borderActive} ${themeStyles.ring}`}
+              className={`w-full border-2 rounded-2xl py-3 pr-10 pl-10 text-sm font-bold outline-none transition-all shadow-xs placeholder:font-normal placeholder:text-xs ${
+                isDark
+                  ? `bg-slate-900 border-slate-700 text-white placeholder:text-slate-500 focus:bg-slate-950 ${themeStyles.borderActive} ${themeStyles.ring}`
+                  : `bg-slate-50 focus:bg-white text-slate-900 placeholder:text-slate-400 ${themeStyles.borderActive} ${themeStyles.ring}`
+              }`}
             />
 
             <div className="absolute right-3.5 top-3.5 text-slate-400 pointer-events-none">
@@ -654,7 +807,7 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                   setSearchTerm('');
                   inputRef.current?.focus();
                 }}
-                className="absolute left-3.5 top-3.5 text-slate-400 hover:text-slate-600 rounded-full"
+                className={`absolute left-3.5 top-3.5 rounded-full ${isDark ? 'text-slate-400 hover:text-white' : 'text-slate-400 hover:text-slate-600'}`}
                 title="مسح البحث"
               >
                 <X size={16} />
@@ -662,7 +815,7 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
             )}
 
             {!searchTerm && (
-              <div className="absolute left-3.5 top-3.5 text-slate-300 pointer-events-none">
+              <div className={`absolute left-3.5 top-3.5 pointer-events-none ${isDark ? 'text-slate-500' : 'text-slate-300'}`}>
                 <ChevronDown size={18} />
               </div>
             )}
@@ -672,12 +825,23 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
           {isOpen && !disabled && (
             <div
               ref={listRef}
-              className="absolute z-50 w-full mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl max-h-80 overflow-y-auto divide-y divide-slate-100 animate-in fade-in-50 duration-150"
+              className={`absolute z-50 w-full mt-1.5 border rounded-2xl shadow-2xl max-h-80 overflow-y-auto divide-y animate-in fade-in-50 duration-150 ${
+                isDark
+                  ? 'bg-slate-900 border-slate-700 divide-slate-800 text-slate-100'
+                  : 'bg-white border-slate-200 divide-slate-100 text-slate-900'
+              }`}
             >
-              
+              {/* شريط معلومات البحث السريع */}
+              <div className={`px-3 py-1.5 text-[10px] font-bold flex items-center justify-between ${
+                isDark ? 'bg-slate-950/90 text-slate-400' : 'bg-slate-50 text-slate-400'
+              }`}>
+                <span>بحث ذكي: الاسم، الكود، الهاتف، الضريبي، أو العنوان</span>
+                <span className="font-mono">{filteredSuppliers.length} / {suppliersList.length}</span>
+              </div>
+
               {/* شريط الموردين الأكثر تعاملاً / الأحدث (يظهر عند فتح القائمة بدون بحث) */}
               {!searchTerm && recentSuppliers.length > 0 && (
-                <div className="p-2.5 bg-slate-50/80 border-b border-slate-100">
+                <div className={`p-2.5 border-b ${isDark ? 'bg-slate-950/60 border-slate-800' : 'bg-slate-50/80 border-slate-100'}`}>
                   <div className="text-[11px] font-black text-slate-400 mb-1.5 flex items-center gap-1">
                     <Sparkles size={12} className="text-amber-500" />
                     الموردين الأكثر تعاملاً / مؤخراً:
@@ -691,7 +855,11 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                           e.preventDefault();
                           handleSelect(s);
                         }}
-                        className={`text-xs font-bold px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-slate-700 hover:border-emerald-400 hover:text-emerald-700 hover:shadow-xs transition-all flex items-center gap-1`}
+                        className={`text-xs font-bold px-2.5 py-1 rounded-xl border transition-all flex items-center gap-1 ${
+                          isDark
+                            ? 'bg-slate-800 border-slate-700 text-slate-200 hover:border-purple-500 hover:text-purple-300'
+                            : 'bg-white border-slate-200 text-slate-700 hover:border-emerald-400 hover:text-emerald-700 hover:shadow-xs'
+                        }`}
                       >
                         <span>{s.name}</span>
                         {s.phone && <span className="text-[10px] text-slate-400 font-mono">({s.phone.slice(-4)})</span>}
@@ -707,7 +875,7 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                   <div className="text-slate-400 text-xs font-bold">
                     لا يوجد مورد مطابق لـ "{searchTerm}"
                   </div>
-                  {showQuickAdd && (
+                  {canQuickAdd && (
                     <button
                       type="button"
                       onMouseDown={(e) => {
@@ -737,11 +905,18 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                       onMouseEnter={() => setHighlightedIndex(idx)}
                       className={`supplier-select-item p-3 cursor-pointer flex items-center justify-between transition-colors ${
                         isHighlighted
-                          ? theme === 'emerald' ? 'bg-emerald-50/90 text-emerald-950' :
-                            theme === 'blue' ? 'bg-blue-50/90 text-blue-950' : 'bg-slate-100 text-slate-900'
+                          ? isDark
+                            ? theme === 'purple' ? 'bg-purple-950/70 text-white'
+                            : theme === 'emerald' ? 'bg-emerald-950/70 text-white'
+                            : theme === 'blue' ? 'bg-blue-950/70 text-white'
+                            : 'bg-slate-800 text-white'
+                            : theme === 'emerald' ? 'bg-emerald-50/90 text-emerald-950'
+                            : theme === 'blue' ? 'bg-blue-50/90 text-blue-950'
+                            : theme === 'purple' ? 'bg-purple-50/90 text-purple-950'
+                            : 'bg-slate-100 text-slate-900'
                           : isSelected
-                          ? 'bg-slate-50'
-                          : 'hover:bg-slate-50'
+                          ? isDark ? 'bg-slate-800/70' : 'bg-slate-50'
+                          : isDark ? 'hover:bg-slate-800/50' : 'hover:bg-slate-50'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0 pr-1">
@@ -750,7 +925,7 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                             ? `${themeStyles.bgPrimary} text-white`
                             : isHighlighted
                             ? `${themeStyles.bgLight} ${themeStyles.primary}`
-                            : 'bg-slate-100 text-slate-500'
+                            : isDark ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500'
                         }`}>
                           <Truck size={16} />
                         </div>
@@ -758,38 +933,46 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             {supplier.code && (
-                              <span className="text-[11px] font-mono font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded shrink-0" title="كود المورد">
+                              <span className={`text-[11px] font-mono font-black px-1.5 py-0.5 rounded border shrink-0 ${
+                                isDark
+                                  ? 'text-indigo-300 bg-indigo-950/70 border-indigo-800/70'
+                                  : 'text-indigo-700 bg-indigo-50 border-indigo-200'
+                              }`} title="كود المورد">
                                 #<HighlightedText text={supplier.code} query={searchTerm} />
                               </span>
                             )}
 
-                            <span className="font-bold text-sm text-slate-900">
+                            <span className={`font-bold text-sm ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
                               <HighlightedText text={supplier.name} query={searchTerm} />
                             </span>
 
                             {phone && (
-                              <span className="text-[11px] font-mono text-slate-500 flex items-center gap-0.5 bg-slate-100 px-1.5 py-0.5 rounded">
+                              <span className={`text-[11px] font-mono flex items-center gap-0.5 px-1.5 py-0.5 rounded ${
+                                isDark ? 'text-slate-300 bg-slate-800' : 'text-slate-500 bg-slate-100'
+                              }`}>
                                 <Phone size={10} className="text-slate-400" />
                                 <HighlightedText text={phone} query={searchTerm} />
                               </span>
                             )}
 
                             {taxNumber && (
-                              <span className="text-[10px] font-mono text-slate-400 bg-slate-50 border border-slate-200 px-1 py-0.5 rounded">
+                              <span className={`text-[10px] font-mono px-1 py-0.5 rounded border ${
+                                isDark ? 'text-slate-300 bg-slate-800/80 border-slate-700' : 'text-slate-400 bg-slate-50 border-slate-200'
+                              }`}>
                                 ضريبي: <HighlightedText text={taxNumber} query={searchTerm} />
                               </span>
                             )}
 
                             {contact && (
                               <span className="text-[10px] text-slate-400">
-                                ({contact})
+                                (<HighlightedText text={contact} query={searchTerm} />)
                               </span>
                             )}
                           </div>
 
                           {supplier.address && (
                             <div className="text-[11px] text-slate-400 truncate flex items-center gap-1 mt-0.5">
-                              <MapPin size={10} /> {supplier.address}
+                              <MapPin size={10} /> <HighlightedText text={supplier.address} query={searchTerm} />
                             </div>
                           )}
                         </div>
@@ -807,7 +990,9 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
 
               {/* تذييل النتائج */}
               {filteredSuppliers.length > visibleItems.length && (
-                <div className="p-2 text-center text-[11px] font-bold text-slate-500 bg-slate-50 border-t sticky bottom-0">
+                <div className={`p-2 text-center text-[11px] font-bold border-t sticky bottom-0 ${
+                  isDark ? 'text-slate-400 bg-slate-950 border-slate-800' : 'text-slate-500 bg-slate-50 border-slate-100'
+                }`}>
                   عرض {visibleItems.length} مورد من أصل {filteredSuppliers.length}. اكتب بالاسم أو الهاتف لمزيد من الدقة...
                 </div>
               )}
@@ -819,18 +1004,18 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
       {/* 🚀 Modal: إضافة مورد جديد فوري (Quick Add Supplier) */}
       {isQuickAddOpen && (
         <div className="fixed inset-0 bg-black/60 z-[9999] flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-200">
-            <div className="bg-slate-50 px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+          <div className={modalCardClass}>
+            <div className={modalHeaderClass}>
               <div className="flex items-center gap-2">
                 <div className={`p-2 rounded-xl ${themeStyles.bgLight} ${themeStyles.primary}`}>
                   <Truck size={20} />
                 </div>
-                <h3 className="font-black text-lg text-slate-800">إضافة مورد جديد</h3>
+                <h3 className={`font-black text-lg ${isDark ? 'text-white' : 'text-slate-800'}`}>إضافة مورد جديد</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsQuickAddOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors"
+                className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-500/10 rounded-xl transition-colors"
               >
                 <X size={18} />
               </button>
@@ -839,7 +1024,7 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
             <form onSubmit={handleQuickAddSubmit} className="p-6 space-y-4">
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-2">
-                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                  <label className={modalLabelClass}>
                     اسم المورد / الشركة <span className="text-red-500">*</span>
                   </label>
                   <input
@@ -849,77 +1034,79 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
                     value={newSupplierForm.name}
                     onChange={e => setNewSupplierForm({ ...newSupplierForm, name: e.target.value })}
                     placeholder="مثال: شركة الأمل للتوريدات"
-                    className={`w-full border rounded-xl p-3 text-sm font-bold bg-slate-50 focus:bg-white outline-none ${themeStyles.borderActive}`}
+                    className={modalInputClass}
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">كود المورد</label>
+                  <label className={modalLabelClass}>كود المورد</label>
                   <input
                     type="text"
                     value={newSupplierForm.code}
                     onChange={e => setNewSupplierForm({ ...newSupplierForm, code: e.target.value })}
                     placeholder="مثال: 10"
-                    className={`w-full border rounded-xl p-3 text-sm font-bold font-mono bg-slate-50 focus:bg-white outline-none ${themeStyles.borderActive}`}
+                    className={`${modalInputClass} font-mono`}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">رقم الهاتف / الجوال</label>
+                  <label className={modalLabelClass}>رقم الهاتف / الجوال</label>
                   <input
                     type="tel"
                     dir="ltr"
                     value={newSupplierForm.phone}
                     onChange={e => setNewSupplierForm({ ...newSupplierForm, phone: e.target.value })}
                     placeholder="01xxxxxxxxx"
-                    className={`w-full border rounded-xl p-3 text-sm font-bold bg-slate-50 focus:bg-white outline-none ${themeStyles.borderActive}`}
+                    className={modalInputClass}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">الرقم الضريبي</label>
+                  <label className={modalLabelClass}>الرقم الضريبي</label>
                   <input
                     type="text"
                     dir="ltr"
                     value={newSupplierForm.tax_number}
                     onChange={e => setNewSupplierForm({ ...newSupplierForm, tax_number: e.target.value })}
                     placeholder="xxx-xxx-xxx"
-                    className={`w-full border rounded-xl p-3 text-sm font-bold bg-slate-50 focus:bg-white outline-none ${themeStyles.borderActive}`}
+                    className={modalInputClass}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">العنوان / المدينة</label>
+                  <label className={modalLabelClass}>العنوان / المدينة</label>
                   <input
                     type="text"
                     value={newSupplierForm.address}
                     onChange={e => setNewSupplierForm({ ...newSupplierForm, address: e.target.value })}
                     placeholder="القاهرة، المنطقة الصناعية"
-                    className={`w-full border rounded-xl p-3 text-sm font-bold bg-slate-50 focus:bg-white outline-none ${themeStyles.borderActive}`}
+                    className={modalInputClass}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">الرصيد الافتتاحي (له)</label>
+                  <label className={modalLabelClass}>الرصيد الافتتاحي (له)</label>
                   <input
                     type="number"
                     step="any"
                     value={newSupplierForm.opening_balance || ''}
                     onChange={e => setNewSupplierForm({ ...newSupplierForm, opening_balance: parseFloat(e.target.value) || 0 })}
                     placeholder="0.00"
-                    className={`w-full border rounded-xl p-3 text-sm font-bold font-mono bg-slate-50 focus:bg-white outline-none ${themeStyles.borderActive}`}
+                    className={`${modalInputClass} font-mono`}
                   />
                 </div>
               </div>
 
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
+              <div className={`pt-3 flex items-center justify-end gap-2 border-t ${isDark ? 'border-slate-800' : 'border-slate-100'}`}>
                 <button
                   type="button"
                   onClick={() => setIsQuickAddOpen(false)}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors"
+                  className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-colors ${
+                    isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
                 >
                   إلغاء
                 </button>
@@ -940,18 +1127,18 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
       {/* 🚀 Modal: تعديل بيانات المورد (Quick Edit Supplier) */}
       {isQuickEditOpen && (
         <div className="fixed inset-0 bg-black/60 z-[9999] flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-200">
-            <div className="bg-slate-50 px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+          <div className={modalCardClass}>
+            <div className={modalHeaderClass}>
               <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-amber-50 text-amber-600">
+                <div className={`p-2 rounded-xl ${isDark ? 'bg-amber-950/60 text-amber-400' : 'bg-amber-50 text-amber-600'}`}>
                   <Edit2 size={18} />
                 </div>
-                <h3 className="font-black text-lg text-slate-800">تعديل بيانات المورد</h3>
+                <h3 className={`font-black text-lg ${isDark ? 'text-white' : 'text-slate-800'}`}>تعديل بيانات المورد</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsQuickEditOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors"
+                className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-500/10 rounded-xl transition-colors"
               >
                 <X size={18} />
               </button>
@@ -960,66 +1147,68 @@ export const SupplierSearchSelect: React.FC<SupplierSearchSelectProps> = ({
             <form onSubmit={handleQuickEditSubmit} className="p-6 space-y-4">
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-2">
-                  <label className="block text-xs font-bold text-slate-600 mb-1">اسم المورد <span className="text-red-500">*</span></label>
+                  <label className={modalLabelClass}>اسم المورد <span className="text-red-500">*</span></label>
                   <input
                     type="text"
                     required
                     value={editSupplierForm.name}
                     onChange={e => setEditSupplierForm({ ...editSupplierForm, name: e.target.value })}
-                    className="w-full border rounded-xl p-3 text-sm font-bold bg-slate-50 focus:bg-white outline-none focus:border-amber-500"
+                    className={modalInputClass}
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">كود المورد</label>
+                  <label className={modalLabelClass}>كود المورد</label>
                   <input
                     type="text"
                     value={editSupplierForm.code}
                     onChange={e => setEditSupplierForm({ ...editSupplierForm, code: e.target.value })}
                     placeholder="مثال: 10"
-                    className="w-full border rounded-xl p-3 text-sm font-bold font-mono bg-slate-50 focus:bg-white outline-none focus:border-amber-500"
+                    className={`${modalInputClass} font-mono`}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">رقم الهاتف</label>
+                  <label className={modalLabelClass}>رقم الهاتف</label>
                   <input
                     type="tel"
                     dir="ltr"
                     value={editSupplierForm.phone}
                     onChange={e => setEditSupplierForm({ ...editSupplierForm, phone: e.target.value })}
-                    className="w-full border rounded-xl p-3 text-sm font-bold bg-slate-50 focus:bg-white outline-none focus:border-amber-500"
+                    className={modalInputClass}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">الرقم الضريبي</label>
+                  <label className={modalLabelClass}>الرقم الضريبي</label>
                   <input
                     type="text"
                     dir="ltr"
                     value={editSupplierForm.tax_number}
                     onChange={e => setEditSupplierForm({ ...editSupplierForm, tax_number: e.target.value })}
-                    className="w-full border rounded-xl p-3 text-sm font-bold bg-slate-50 focus:bg-white outline-none focus:border-amber-500"
+                    className={modalInputClass}
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">العنوان</label>
+                <label className={modalLabelClass}>العنوان</label>
                 <input
                   type="text"
                   value={editSupplierForm.address}
                   onChange={e => setEditSupplierForm({ ...editSupplierForm, address: e.target.value })}
-                  className="w-full border rounded-xl p-3 text-sm font-bold bg-slate-50 focus:bg-white outline-none focus:border-amber-500"
+                  className={modalInputClass}
                 />
               </div>
 
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
+              <div className={`pt-3 flex items-center justify-end gap-2 border-t ${isDark ? 'border-slate-800' : 'border-slate-100'}`}>
                 <button
                   type="button"
                   onClick={() => setIsQuickEditOpen(false)}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors"
+                  className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-colors ${
+                    isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
                 >
                   إلغاء
                 </button>
