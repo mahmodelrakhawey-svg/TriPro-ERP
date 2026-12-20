@@ -6,10 +6,8 @@ import {
 } from './productExcelUtils';
 
 describe('Rongta RLS-1100C PLU Excel export formatter', () => {
-  it('exports the exact 20 columns in the Rongta RLS-1100C PLU Manager order', () => {
+  it('exports the exact 18 columns starting with Name for From Excel Input PLU ($A)', () => {
     expect([...RONGTA_PLU_COLUMNS]).toEqual([
-      'NUM',
-      'Hotkey',
       'Name',
       'LFCode',
       'Code',
@@ -27,11 +25,11 @@ describe('Rongta RLS-1100C PLU Excel export formatter', () => {
       'Message2',
       'Label',
       'Discount/Table',
-      'Account',
+      'Hotkey',
     ]);
   });
 
-  it('maps scale items with exact Rongta defaults, padded 5-digit Code, and worksheet column headers', () => {
+  it('maps scale items with numeric Unit Weight/Pack Type codes, padded 5-digit Code, and Name in column A', () => {
     const rows = buildRongtaScalePluRows([
       {
         name: 'جبنة رومي قديمة',
@@ -58,81 +56,76 @@ describe('Rongta RLS-1100C PLU Excel export formatter', () => {
 
     expect(rows).toEqual([
       {
-        'NUM': 1,
-        'Hotkey': 0,
         'Name': 'جبنة رومي قديمة',
         'LFCode': 153,
         'Code': '00153',
         'Barcode Type': 0,
         'Unit Price': 320.5,
-        'Unit Weight': 'kg',
+        'Unit Weight': 4,
         'Unit Amount': 0,
         'Department': 0,
         'PT Weight': 0,
         'Shelf Time': 0,
-        'Pack Type': 'Normal',
+        'Pack Type': 0,
         'Tare': 0,
-        'Error(%)': 5,
+        'Error(%)': 0,
         'Message1': 0,
         'Message2': 0,
         'Label': 0,
         'Discount/Table': 0,
-        'Account': 0,
+        'Hotkey': 0,
       },
       {
-        'NUM': 2,
-        'Hotkey': 0,
         'Name': 'فلفل أسود حصى',
         'LFCode': 42,
         'Code': '00042',
         'Barcode Type': 0,
         'Unit Price': 450,
-        'Unit Weight': 'g',
+        'Unit Weight': 1,
         'Unit Amount': 0,
         'Department': 0,
         'PT Weight': 0,
         'Shelf Time': 0,
-        'Pack Type': 'Normal',
+        'Pack Type': 0,
         'Tare': 0,
-        'Error(%)': 5,
+        'Error(%)': 0,
         'Message1': 0,
         'Message2': 0,
         'Label': 0,
         'Discount/Table': 0,
-        'Account': 0,
+        'Hotkey': 0,
       },
       {
-        'NUM': 3,
-        'Hotkey': 0,
         'Name': 'لحم مفروم بلدي',
         'LFCode': 3,
         'Code': '00003',
         'Barcode Type': 0,
         'Unit Price': 390.13,
-        'Unit Weight': 'kg',
+        'Unit Weight': 4,
         'Unit Amount': 0,
         'Department': 0,
         'PT Weight': 0,
         'Shelf Time': 0,
-        'Pack Type': 'Normal',
+        'Pack Type': 0,
         'Tare': 0,
-        'Error(%)': 5,
+        'Error(%)': 0,
         'Message1': 0,
         'Message2': 0,
         'Label': 0,
         'Discount/Table': 0,
-        'Account': 0,
+        'Hotkey': 0,
       },
     ]);
 
     const ws = XLSX.utils.json_to_sheet(rows, { header: [...RONGTA_PLU_COLUMNS] });
     const aoa = XLSX.utils.sheet_to_json(ws, { header: 1 }) as any[][];
     expect(aoa[0]).toEqual([...RONGTA_PLU_COLUMNS]);
-    expect(aoa[1][0]).toBe(1);
-    expect(aoa[1][2]).toBe('جبنة رومي قديمة');
-    expect(aoa[1][3]).toBe(153);
-    expect(aoa[1][4]).toBe('00153');
-    expect(aoa[1][12]).toBe('Normal');
-    expect(aoa[1][14]).toBe(5);
+    expect(aoa[1][0]).toBe('جبنة رومي قديمة');
+    expect(aoa[1][1]).toBe(153);
+    expect(aoa[1][2]).toBe('00153');
+    expect(aoa[1][4]).toBe(320.5);
+    expect(aoa[1][5]).toBe(4);
+    expect(aoa[1][10]).toBe(0);
+    expect(aoa[1][12]).toBe(0);
   });
 });

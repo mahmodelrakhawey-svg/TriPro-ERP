@@ -157,8 +157,6 @@ export const exportProductsToExcel = async ({
 };
 
 export const RONGTA_PLU_COLUMNS = [
-  'NUM',
-  'Hotkey',
   'Name',
   'LFCode',
   'Code',
@@ -176,21 +174,22 @@ export const RONGTA_PLU_COLUMNS = [
   'Message2',
   'Label',
   'Discount/Table',
-  'Account',
+  'Hotkey',
 ] as const;
 
 export type RongtaPluRow = Record<(typeof RONGTA_PLU_COLUMNS)[number], string | number>;
 
-const mapRongtaUnitWeight = (unit?: string | null): string => {
+// أرقام وحدات الوزن في برنامج Rongta PLU Manager (0=50g, 1=g, 2=10g, 3=100g, 4=kg)
+const mapRongtaUnitWeightCode = (unit?: string | null): number => {
   const normalized = String(unit || '').trim().toLowerCase();
   if (['g', 'gm', 'gram', 'gr', 'grams', 'جرام', 'جم'].includes(normalized)) {
-    return 'g';
+    return 1;
   }
-  return 'kg';
+  return 4;
 };
 
 /**
- * يحوّل أصناف الميزان إلى صفوف متوافقة تماماً مع ترتيب وأسماء أعمدة برنامج Rongta RLS-1100C (PLU Manager).
+ * يحوّل أصناف الميزان إلى صفوف متوافقة مع قاعدة استيراد From Excel Input PLU (بدءاً من Name في العمود A).
  */
 export const buildRongtaScalePluRows = (scaleItems: Array<Record<string, any>>): RongtaPluRow[] => {
   return (scaleItems || []).map((item, idx) => {
@@ -200,26 +199,24 @@ export const buildRongtaScalePluRows = (scaleItems: Array<Record<string, any>>):
     const unitPrice = Number(Number(item.sales_price || 0).toFixed(2));
 
     return {
-      'NUM': idx + 1,
-      'Hotkey': 0,
       'Name': String(item.name || '').trim(),
       'LFCode': pluNumber,
       'Code': paddedPlu,
       'Barcode Type': 0,
       'Unit Price': unitPrice,
-      'Unit Weight': mapRongtaUnitWeight(item.unit),
+      'Unit Weight': mapRongtaUnitWeightCode(item.unit),
       'Unit Amount': 0,
       'Department': 0,
       'PT Weight': 0,
       'Shelf Time': 0,
-      'Pack Type': 'Normal',
+      'Pack Type': 0,
       'Tare': 0,
-      'Error(%)': 5,
+      'Error(%)': 0,
       'Message1': 0,
       'Message2': 0,
       'Label': 0,
       'Discount/Table': 0,
-      'Account': 0,
+      'Hotkey': 0,
     };
   });
 };
