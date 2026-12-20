@@ -227,7 +227,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { type: 'section', label: 'المخازن والأصناف' },
     { to: '/products', label: 'الأصناف والخدمات', icon: Package, color: 'text-purple-400', module: 'inventory', permission: 'products.view' },
     { to: '/units-of-measure', label: 'وحدات القياس (UoM)', icon: Ruler, color: 'text-purple-400', module: 'inventory', permission: 'products.view' },
-    { to: '/inventory/goods-receipt', label: 'أذون الاستلام المخزني (GRN)', icon: PackageCheck, color: 'text-purple-400', module: 'inventory', permission: 'inventory.manage' },
+    { to: '/inventory/goods-receipt', label: 'أذون الاستلام المخزني (GRN)', icon: PackageCheck, color: 'text-purple-400', module: 'inventory', permission: 'inventory.view' },
     { to: '/multi-uom-report', label: 'رصيد المخزون المتعدد', icon: Layers, color: 'text-purple-400', module: 'inventory', permission: 'inventory.view' },
     { to: '/inventory-dashboard', label: 'لوحة تحكم المخزون', icon: Activity, color: 'text-purple-400', module: 'inventory', permission: 'inventory.view' },
     { to: '/warehouses', label: 'إدارة المستودعات', icon: LayoutGrid, color: 'text-purple-400', module: 'inventory', permission: 'inventory.view' },

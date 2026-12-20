@@ -212,4 +212,21 @@ describe('🛡️ Permission Engine Tests', () => {
       expect(isModuleAllowedForOrganization('restaurant', entOrg, 'accountant')).toBe(true);
     });
   });
+
+  describe('GRN & inventory.approve separation of duties', () => {
+    it('denies inventory.approve for bakery_transfers and users with only inventory.manage', () => {
+      const transferPerms = new Set(['inventory.view', 'inventory.transfer', 'inventory.manage', 'products.view']);
+      expect(evaluatePermission('inventory', 'approve', 'bakery_transfers', transferPerms, null)).toBe(false);
+      expect(evaluatePermission('inventory', 'approve', 'storekeeper', transferPerms, null)).toBe(false);
+      expect(evaluatePermission('inventory', 'view', 'bakery_transfers', transferPerms, null)).toBe(true);
+    });
+
+    it('allows inventory.approve for manager, admin, or users with inventory.adjustment_approve', () => {
+      expect(evaluatePermission('inventory', 'approve', 'manager', new Set(), null)).toBe(true);
+      expect(evaluatePermission('inventory', 'approve', 'admin', new Set(), null)).toBe(true);
+      expect(
+        evaluatePermission('inventory', 'approve', 'bakery_cfo', new Set(['inventory.adjustment_approve']), null)
+      ).toBe(true);
+    });
+  });
 });

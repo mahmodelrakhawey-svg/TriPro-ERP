@@ -67,7 +67,7 @@ const mockAccountingState = {
   deletePurchaseInvoice: vi.fn(),
   recalculateStock: vi.fn(),
   settings: { currency: 'ج.م', vatRate: 14, enableTax: true, defaultWarehouseId: TEST_WAREHOUSE_ID },
-  can: () => true,
+  can: ((_mod: string, _act: string) => true) as (mod: string, act: string) => boolean,
   currentUser: { id: TEST_USER_ID, role: 'admin', organization_id: TEST_ORG_ID },
   addDemoPurchaseInvoice: vi.fn(),
   accounts: [{ id: 'acc-cash', code: '1231', name: 'الخزينة الرئيسية', is_group: false }],
@@ -305,5 +305,117 @@ describe('📦 GRN to Purchase Invoice Conversion (تحويل إذن الاست�
     fireEvent.change(uomSelect, { target: { value: 'uom-carton' } });
     expect(uomSelect.value).toBe('uom-carton');
     expect(Number(costInput.value)).toBe(1200);
+  });
+
+  it('يتيح للمدير اعتماد مسودة إذن الاستلام مباشرة أو من نافذة المعاينة ثم تحويله لفاتورة شراء', async () => {
+    const draftGrn: GrnHeaderRecord = {
+      ...sampleGrn,
+      id: 'grn-draft-1',
+      grn_number: 'GRN-2026-2002',
+      status: 'DRAFT',
+    };
+    const updatePayloads: any[] = [];
+
+    mockSupabaseFrom.mockImplementation((table: string) => {
+      if (table === 'goods_receipt_notes') {
+        const chain = createSupabaseChain<any>(
+          { data: [draftGrn], error: null },
+          { data: { ...draftGrn, status: 'APPROVED' }, error: null }
+        );
+        return new Proxy(chain, {
+          get(target, prop) {
+            if (prop === 'update') {
+              return vi.fn((payload: any) => {
+                updatePayloads.push(payload);
+                return target;
+              });
+            }
+            return target[prop];
+          },
+        });
+      }
+      if (table === 'goods_receipt_items') {
+        return createSupabaseChain<any>(
+          { data: sampleGrnItems, error: null },
+          { data: sampleGrnItems[0], error: null }
+        );
+      }
+      if (table === 'purchase_invoices' || table === 'purchase_orders') {
+        return createSupabaseChain<any>({ data: [], error: null }, { data: null, error: null });
+      }
+      return createSupabaseChain<any>({ data: [], error: null }, { data: null, error: null });
+    });
+
+    const { getByText, queryByText } = render(
+      <MemoryRouter>
+        <GoodsReceiptManager />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(getByText('GRN-2026-2002')).toBeTruthy();
+      expect(getByText('مسودة بانتظار الاعتماد')).toBeTruthy();
+      expect(getByText('تعديل')).toBeTruthy();
+      expect(getByText('اعتماد الإذن')).toBeTruthy();
+      expect(getByText('رفض')).toBeTruthy();
+      expect(queryByText('تحويل لفاتورة شراء')).toBeNull();
+    });
+
+    // اعتماد الإذن مباشرة من جدول الإجراءات
+    fireEvent.click(getByText('اعتماد الإذن'));
+
+    await waitFor(() => {
+      expect(updatePayloads.some(p => p.status === 'APPROVED')).toBe(true);
+      expect(mockAccountingState.recalculateStock).toHaveBeenCalledWith('prod-1');
+      expect(getByText('تحويل لفاتورة شراء')).toBeTruthy();
+    });
+  });
+
+  it('يمنع مسؤول الاستلامات غير المصرح له بالاعتماد من رؤية أزرار الاعتماد ويكتفي بالحفظ كمسودة', async () => {
+    const draftGrn: GrnHeaderRecord = {
+      ...sampleGrn,
+      id: 'grn-draft-2',
+      grn_number: 'GRN-2026-2003',
+      status: 'DRAFT',
+    };
+    const prevRole = mockAccountingState.currentUser.role;
+    const prevCan = mockAccountingState.can;
+    mockAccountingState.currentUser = { ...mockAccountingState.currentUser, role: 'warehouse_keeper' };
+    mockAccountingState.can = (mod: string, act: string) => !(mod === 'inventory' && act === 'approve');
+
+    mockSupabaseFrom.mockImplementation((table: string) => {
+      if (table === 'goods_receipt_notes') {
+        return createSupabaseChain<any>({ data: [draftGrn], error: null }, { data: draftGrn, error: null });
+      }
+      if (table === 'goods_receipt_items') {
+        return createSupabaseChain<any>({ data: sampleGrnItems, error: null }, { data: sampleGrnItems[0], error: null });
+      }
+      return createSupabaseChain<any>({ data: [], error: null }, { data: null, error: null });
+    });
+
+    try {
+      const { getByText, queryByText } = render(
+        <MemoryRouter>
+          <GoodsReceiptManager />
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(getByText('GRN-2026-2003')).toBeTruthy();
+        expect(getByText('معاينة البنود')).toBeTruthy();
+        expect(getByText('تعديل')).toBeTruthy();
+        expect(queryByText('اعتماد الإذن')).toBeNull();
+      });
+
+      // في شاشة الإنشاء يظهر فقط حفظ كمسودة
+      fireEvent.click(getByText('إنشاء إذن استلام وفحص جديد'));
+      await waitFor(() => {
+        expect(getByText('حفظ كمسودة')).toBeTruthy();
+        expect(queryByText('اعتماد إذن الاستلام وتحديث المخزون')).toBeNull();
+      });
+    } finally {
+      mockAccountingState.currentUser = { ...mockAccountingState.currentUser, role: prevRole };
+      mockAccountingState.can = prevCan;
+    }
   });
 });

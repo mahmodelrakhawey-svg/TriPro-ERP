@@ -148,12 +148,30 @@ export interface GoodsReceiptNote {
 }
 
 export default function GoodsReceiptManager() {
-  const { currentUser, suppliers, warehouses, products, settings, recalculateStock } = useAccounting();
+  const { currentUser, suppliers, warehouses, products, settings, recalculateStock, can } = useAccounting();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const currencySymbol = settings?.currency || 'ج.م';
 
+  const normalizedRole = String(currentUser?.role || '').toLowerCase().trim();
+  const isPrivilegedRole = ['super_admin', 'admin', 'owner', 'manager', 'demo'].includes(normalizedRole);
+
+  const canApproveGrn = useMemo(() => {
+    if (typeof can === 'function') {
+      return can('inventory', 'approve');
+    }
+    return isPrivilegedRole;
+  }, [can, isPrivilegedRole]);
+
+  const canCreatePurchaseInvoice = useMemo(() => {
+    if (typeof can === 'function') {
+      return can('purchases', 'create');
+    }
+    return isPrivilegedRole;
+  }, [can, isPrivilegedRole]);
+
   const [activeTab, setActiveTab] = useState<'list' | 'create'>('list');
+  const [editingGrnId, setEditingGrnId] = useState<string | null>(null);
   const [grnList, setGrnList] = useState<GoodsReceiptNote[]>([]);
   const [grnInvoiceMap, setGrnInvoiceMap] = useState<Record<string, LinkedInvoiceSummary>>({});
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
@@ -510,9 +528,27 @@ export default function GoodsReceiptManager() {
     setEntryQuantity('1');
   };
 
-  // 💾 Save & Approve GRN
+  const resetGrnForm = () => {
+    setEditingGrnId(null);
+    setItems([]);
+    setSelectedPoId('');
+    setHeaderForm({
+      grn_number: `GRN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+      vendor_id: '',
+      warehouse_id: warehouses[0]?.id || '',
+      vendor_invoice_number: '',
+      receipt_date: new Date().toISOString().split('T')[0],
+      notes: ''
+    });
+  };
+
+  // 💾 Save & Approve GRN (Create or Edit Draft)
   const handleSaveGrn = async (status: 'APPROVED' | 'DRAFT') => {
     if (isSubmittingRef.current) return;
+    if (status === 'APPROVED' && !canApproveGrn) {
+      showToast('ليس لديك صلاحية اعتماد إذن الاستلام — يمكنك الحفظ كمسودة ليقوم المدير بالاعتماد', 'error');
+      return;
+    }
     if (!headerForm.warehouse_id) {
       showToast('يرجى اختيار المستودع', 'error');
       return;
@@ -541,29 +577,55 @@ export default function GoodsReceiptManager() {
     isSubmittingRef.current = true;
     setIsLoading(true);
     try {
-      // 1. Insert GRN Header
-      const { data: grnHeader, error: hErr } = await supabase
-        .from('goods_receipt_notes')
-        .insert([{
-          organization_id: orgId,
-          grn_number: headerForm.grn_number,
-          purchase_order_id: selectedPoId || null,
-          vendor_id: headerForm.vendor_id,
-          warehouse_id: headerForm.warehouse_id,
-          vendor_invoice_number: headerForm.vendor_invoice_number || null,
-          receipt_date: headerForm.receipt_date,
-          status,
-          received_by: currentUser?.id || null,
-          notes: headerForm.notes || null
-        }])
-        .select()
-        .single();
+      const headerPayload = {
+        organization_id: orgId,
+        grn_number: headerForm.grn_number,
+        purchase_order_id: selectedPoId || null,
+        vendor_id: headerForm.vendor_id,
+        warehouse_id: headerForm.warehouse_id,
+        vendor_invoice_number: headerForm.vendor_invoice_number || null,
+        receipt_date: headerForm.receipt_date,
+        status,
+        received_by: currentUser?.id || null,
+        notes: headerForm.notes || null,
+        ...(editingGrnId ? { updated_at: new Date().toISOString() } : {}),
+      };
 
-      if (hErr) throw hErr;
+      let savedGrnId = editingGrnId;
+
+      if (editingGrnId) {
+        const { data: updatedHeader, error: uErr } = await supabase
+          .from('goods_receipt_notes')
+          .update(headerPayload)
+          .eq('id', editingGrnId)
+          .eq('organization_id', orgId)
+          .select()
+          .single();
+
+        if (uErr) throw uErr;
+        savedGrnId = updatedHeader?.id || editingGrnId;
+
+        const { error: delItemsErr } = await supabase
+          .from('goods_receipt_items')
+          .delete()
+          .eq('grn_id', savedGrnId);
+
+        if (delItemsErr) throw delItemsErr;
+      } else {
+        // 1. Insert GRN Header
+        const { data: grnHeader, error: hErr } = await supabase
+          .from('goods_receipt_notes')
+          .insert([headerPayload])
+          .select()
+          .single();
+
+        if (hErr) throw hErr;
+        savedGrnId = grnHeader.id;
+      }
 
       // 2. Insert GRN Items
       const itemsPayload = items.map(it => ({
-        grn_id: grnHeader.id,
+        grn_id: savedGrnId,
         product_id: it.product_id,
         uom_id: it.uom_id || null,
         ordered_quantity: roundGrnQty(it.ordered_quantity),
@@ -584,8 +646,9 @@ export default function GoodsReceiptManager() {
 
       // 3. If Approved, recalculate stock for received products
       if (status === 'APPROVED') {
+        const uniqueProductIds = Array.from(new Set(items.map(it => it.product_id)));
         await Promise.all(
-          items.map(it => Promise.resolve(recalculateStock(it.product_id)).catch(() => {}))
+          uniqueProductIds.map(pid => Promise.resolve(recalculateStock(pid)).catch(() => {}))
         );
 
         // Update PO Status
@@ -596,29 +659,217 @@ export default function GoodsReceiptManager() {
             .eq('id', selectedPoId)
             .eq('organization_id', orgId);
         }
+        showToast(`تم حفظ واعتماد إذن الاستلام (${headerForm.grn_number}) وتحديث المخزون بنجاح ✅`, 'success');
+      } else {
+        showToast(`تم حفظ إذن الاستلام (${headerForm.grn_number}) كمسودة بانتظار اعتماد المدير 📝`, 'success');
       }
 
-      showToast(`تم حفظ واعتماد إذن الاستلام (${headerForm.grn_number}) بنجاح ✅`, 'success');
-      
       // Reset
       setActiveTab('list');
       fetchData();
-      setItems([]);
-      setSelectedPoId('');
-      setHeaderForm({
-        grn_number: `GRN-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
-        vendor_id: '',
-        warehouse_id: warehouses[0]?.id || '',
-        vendor_invoice_number: '',
-        receipt_date: new Date().toISOString().split('T')[0],
-        notes: ''
-      });
+      resetGrnForm();
 
-    } catch (err) {
+    } catch (err: unknown) {
       logger.error(err);
-      showToast(err.message || 'فشل حفظ إذن الاستلام', 'error');
+      const errMsg = err instanceof Error ? err.message : 'فشل حفظ إذن الاستلام';
+      showToast(errMsg, 'error');
     } finally {
       isSubmittingRef.current = false;
+      setIsLoading(false);
+    }
+  };
+
+  // ✏️ Edit Draft / In-Inspection GRN
+  const handleEditGrn = async (grn: GoodsReceiptNote) => {
+    if (grn.status !== 'DRAFT' && grn.status !== 'IN_INSPECTION') {
+      showToast('يمكن تعديل أذون الاستلام التي بحالة مسودة أو قيد الفحص فقط', 'warning');
+      return;
+    }
+
+    try {
+      const { data: grnItems, error } = await supabase
+        .from('goods_receipt_items')
+        .select('id, grn_id, product_id, uom_id, ordered_quantity, received_quantity, rejected_quantity, unit_cost, barcode_scanned, batch_number, expiry_date, rejection_reason')
+        .eq('grn_id', grn.id);
+
+      if (error) throw error;
+
+      const mapped: GRNItem[] = (grnItems || []).map(gi => {
+        const prod = products.find(p => p.id === gi.product_id);
+        return {
+          id: gi.id,
+          product_id: gi.product_id,
+          product_name: prod?.name || 'صنف',
+          barcode: prod?.barcode || prod?.sku || gi.barcode_scanned || '',
+          uom_id: gi.uom_id || undefined,
+          uom_name: resolveUomName(gi.uom_id, prod),
+          ordered_quantity: Number(gi.ordered_quantity || 0),
+          received_quantity: Number(gi.received_quantity || 0),
+          rejected_quantity: Number(gi.rejected_quantity || 0),
+          unit_cost: Number(gi.unit_cost || 0),
+          barcode_scanned: gi.barcode_scanned || undefined,
+          batch_number: gi.batch_number || undefined,
+          expiry_date: gi.expiry_date || undefined,
+          rejection_reason: gi.rejection_reason || undefined,
+        };
+      });
+
+      setEditingGrnId(grn.id);
+      setSelectedPoId(grn.purchase_order_id || '');
+      setHeaderForm({
+        grn_number: grn.grn_number,
+        vendor_id: grn.vendor_id,
+        warehouse_id: grn.warehouse_id,
+        vendor_invoice_number: grn.vendor_invoice_number || '',
+        receipt_date: grn.receipt_date,
+        notes: grn.notes || ''
+      });
+      setItems(mapped);
+      setIsViewModalOpen(false);
+      setActiveTab('create');
+    } catch (e: unknown) {
+      logger.error('Failed loading GRN for editing:', e);
+      const errMsg = e instanceof Error ? e.message : 'تعذر فتح مسودة إذن الاستلام للتعديل';
+      showToast(errMsg, 'error');
+    }
+  };
+
+  // ✅ Approve Draft / In-Inspection GRN directly
+  const handleApproveGrn = async (grn: GoodsReceiptNote) => {
+    if (!canApproveGrn) {
+      showToast('ليس لديك صلاحية اعتماد أذون الاستلام', 'error');
+      return;
+    }
+    if (grn.status === 'APPROVED') {
+      showToast('إذن الاستلام معتمد بالفعل', 'info');
+      return;
+    }
+    if (isSubmittingRef.current) return;
+
+    isSubmittingRef.current = true;
+    setIsLoading(true);
+    try {
+      const { data: grnItems, error: itemsErr } = await supabase
+        .from('goods_receipt_items')
+        .select('id, product_id, received_quantity, rejected_quantity')
+        .eq('grn_id', grn.id);
+
+      if (itemsErr) throw itemsErr;
+
+      const validItems = (grnItems || []).filter(
+        it => Number(it.received_quantity || 0) > 0 || Number(it.rejected_quantity || 0) > 0
+      );
+      if (validItems.length === 0) {
+        showToast('لا توجد أصناف صالحة للاعتماد داخل هذا الإذن ⚠️', 'warning');
+        return;
+      }
+
+      const { error: updateErr } = await supabase
+        .from('goods_receipt_notes')
+        .update({
+          status: 'APPROVED',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', grn.id)
+        .eq('organization_id', orgId);
+
+      if (updateErr) throw updateErr;
+
+      const uniqueProductIds = Array.from(new Set(validItems.map(it => it.product_id)));
+      await Promise.all(
+        uniqueProductIds.map(pid => Promise.resolve(recalculateStock(pid)).catch(() => {}))
+      );
+
+      if (grn.purchase_order_id) {
+        await supabase
+          .from('purchase_orders')
+          .update({ status: 'received' })
+          .eq('id', grn.purchase_order_id)
+          .eq('organization_id', orgId);
+      }
+
+      setGrnList(prev => prev.map(row => (row.id === grn.id ? { ...row, status: 'APPROVED' } : row)));
+      setSelectedGrnForView(prev => (prev && prev.id === grn.id ? { ...prev, status: 'APPROVED' } : prev));
+      showToast(`تم اعتماد إذن الاستلام (${grn.grn_number}) وتحديث المخزون ✅ ويمكن الآن تحويله لفاتورة شراء`, 'success');
+      fetchData();
+    } catch (e: unknown) {
+      logger.error('Failed approving GRN:', e);
+      const errMsg = e instanceof Error ? e.message : 'فشل اعتماد إذن الاستلام';
+      showToast(errMsg, 'error');
+    } finally {
+      isSubmittingRef.current = false;
+      setIsLoading(false);
+    }
+  };
+
+  // ❌ Reject Draft / In-Inspection GRN
+  const handleRejectGrn = async (grn: GoodsReceiptNote) => {
+    if (!canApproveGrn) {
+      showToast('ليس لديك صلاحية رفض أذون الاستلام', 'error');
+      return;
+    }
+    if (!window.confirm(`هل أنت متأكد من رفض إذن الاستلام (${grn.grn_number})؟`)) {
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const { error } = await supabase
+        .from('goods_receipt_notes')
+        .update({
+          status: 'REJECTED',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', grn.id)
+        .eq('organization_id', orgId);
+
+      if (error) throw error;
+
+      setGrnList(prev => prev.map(row => (row.id === grn.id ? { ...row, status: 'REJECTED' } : row)));
+      setSelectedGrnForView(prev => (prev && prev.id === grn.id ? { ...prev, status: 'REJECTED' } : prev));
+      setIsViewModalOpen(false);
+      showToast(`تم رفض إذن الاستلام (${grn.grn_number})`, 'info');
+      fetchData();
+    } catch (e: unknown) {
+      logger.error('Failed rejecting GRN:', e);
+      const errMsg = e instanceof Error ? e.message : 'تعذر رفض إذن الاستلام';
+      showToast(errMsg, 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // 🗑️ Delete Draft GRN
+  const handleDeleteDraftGrn = async (grn: GoodsReceiptNote) => {
+    if (grn.status !== 'DRAFT' || grnInvoiceMap[grn.id]) {
+      showToast('يمكن حذف المسودات غير المفوترة فقط', 'warning');
+      return;
+    }
+    if (!window.confirm(`هل تريد حذف مسودة إذن الاستلام (${grn.grn_number})؟`)) {
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const { error } = await supabase
+        .from('goods_receipt_notes')
+        .delete()
+        .eq('id', grn.id)
+        .eq('organization_id', orgId);
+
+      if (error) throw error;
+
+      setGrnList(prev => prev.filter(row => row.id !== grn.id));
+      if (selectedGrnForView?.id === grn.id) {
+        setIsViewModalOpen(false);
+        setSelectedGrnForView(null);
+      }
+      showToast(`تم حذف مسودة إذن الاستلام (${grn.grn_number})`, 'success');
+    } catch (e: unknown) {
+      logger.error('Failed deleting draft GRN:', e);
+      const errMsg = e instanceof Error ? e.message : 'تعذر حذف مسودة إذن الاستلام';
+      showToast(errMsg, 'error');
+    } finally {
       setIsLoading(false);
     }
   };
@@ -715,14 +966,20 @@ export default function GoodsReceiptManager() {
         <div className="flex items-center gap-3">
           {activeTab === 'list' ? (
             <button
-              onClick={() => setActiveTab('create')}
+              onClick={() => {
+                resetGrnForm();
+                setActiveTab('create');
+              }}
               className="bg-purple-600 hover:bg-purple-500 text-white text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-lg shadow-purple-600/20 transition-all"
             >
               <Plus size={16} /> إنشاء إذن استلام وفحص جديد
             </button>
           ) : (
             <button
-              onClick={() => setActiveTab('list')}
+              onClick={() => {
+                resetGrnForm();
+                setActiveTab('list');
+              }}
               className="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-2 transition-all"
             >
               <ArrowRight size={16} /> العودة لسجل أذون الاستلام
@@ -754,11 +1011,11 @@ export default function GoodsReceiptManager() {
                 onChange={e => setStatusFilter(e.target.value)}
                 className="dark-select bg-slate-900 border border-slate-800 text-xs text-white font-bold rounded-xl px-3 py-2 outline-none"
               >
-                <option value="ALL">جميع الحالات</option>
-                <option value="APPROVED">معتمد ومستلم (Approved)</option>
-                <option value="IN_INSPECTION">قيد الفحص (In Inspection)</option>
-                <option value="DRAFT">مسودة (Draft)</option>
-                <option value="REJECTED">مرفوض (Rejected)</option>
+                <option value="ALL">جميع الحالات ({grnList.length})</option>
+                <option value="DRAFT">مسودة بانتظار الاعتماد ({grnList.filter(g => g.status === 'DRAFT').length})</option>
+                <option value="IN_INSPECTION">قيد الفحص ({grnList.filter(g => g.status === 'IN_INSPECTION').length})</option>
+                <option value="APPROVED">معتمد ومستلم ({grnList.filter(g => g.status === 'APPROVED').length})</option>
+                <option value="REJECTED">مرفوض ({grnList.filter(g => g.status === 'REJECTED').length})</option>
               </select>
 
               <button
@@ -807,9 +1064,16 @@ export default function GoodsReceiptManager() {
                         <span className={`px-2.5 py-1 rounded-full text-[10px] font-black ${
                           g.status === 'APPROVED' ? 'bg-emerald-950 text-emerald-400 border border-emerald-900' :
                           g.status === 'IN_INSPECTION' ? 'bg-amber-950 text-amber-400 border border-amber-900' :
-                          'bg-slate-800 text-slate-400'
+                          g.status === 'REJECTED' ? 'bg-rose-950 text-rose-400 border border-rose-900' :
+                          'bg-sky-950 text-sky-300 border border-sky-800/80'
                         }`}>
-                          {g.status === 'APPROVED' ? 'معتمد ومستلم' : g.status === 'IN_INSPECTION' ? 'قيد الفحص' : g.status}
+                          {g.status === 'APPROVED'
+                            ? 'معتمد ومستلم'
+                            : g.status === 'IN_INSPECTION'
+                            ? 'قيد الفحص'
+                            : g.status === 'REJECTED'
+                            ? 'مرفوض'
+                            : 'مسودة بانتظار الاعتماد'}
                         </span>
                       </td>
                       <td className="p-3.5 text-center">
@@ -831,6 +1095,47 @@ export default function GoodsReceiptManager() {
                           >
                             معاينة البنود
                           </button>
+                          {(g.status === 'DRAFT' || g.status === 'IN_INSPECTION') && (
+                            <>
+                              <button
+                                onClick={() => handleEditGrn(g)}
+                                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-sky-300 rounded-lg font-bold border border-slate-800 transition-all inline-flex items-center gap-1"
+                                title="تعديل مسودة إذن الاستلام"
+                              >
+                                <Edit2 size={12} /> تعديل
+                              </button>
+                              {canApproveGrn && (
+                                <button
+                                  onClick={() => handleApproveGrn(g)}
+                                  disabled={isLoading}
+                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg font-black transition-all inline-flex items-center gap-1 shadow-sm"
+                                  title="اعتماد إذن الاستلام وتحديث المخزون تمهيداً للفوترة"
+                                >
+                                  <Check size={13} /> اعتماد الإذن
+                                </button>
+                              )}
+                              {canApproveGrn && (
+                                <button
+                                  onClick={() => handleRejectGrn(g)}
+                                  disabled={isLoading}
+                                  className="px-2.5 py-1.5 bg-rose-950/70 hover:bg-rose-900 text-rose-300 rounded-lg font-bold border border-rose-800/70 transition-all inline-flex items-center gap-1"
+                                  title="رفض إذن الاستلام"
+                                >
+                                  <X size={12} /> رفض
+                                </button>
+                              )}
+                              {g.status === 'DRAFT' && !linkedInvoice && (
+                                <button
+                                  onClick={() => handleDeleteDraftGrn(g)}
+                                  disabled={isLoading}
+                                  className="p-1.5 bg-slate-900 hover:bg-rose-950 text-rose-400 rounded-lg border border-slate-800 transition-all"
+                                  title="حذف المسودة"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              )}
+                            </>
+                          )}
                           {linkedInvoice ? (
                             <button
                               onClick={() => navigate('/purchase-invoice', { state: { invoiceToEdit: { id: linkedInvoice.id } } })}
@@ -839,7 +1144,7 @@ export default function GoodsReceiptManager() {
                             >
                               <ExternalLink size={13} /> عرض الفاتورة
                             </button>
-                          ) : g.status === 'APPROVED' && (
+                          ) : g.status === 'APPROVED' && canCreatePurchaseInvoice && (
                             <button
                               onClick={() => handleConvertToInvoice(g)}
                               className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-black transition-all inline-flex items-center gap-1 shadow-sm"
@@ -867,7 +1172,13 @@ export default function GoodsReceiptManager() {
           {/* Header Info */}
           <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 space-y-4">
             <h2 className="font-black text-sm text-purple-400 flex items-center gap-2">
-              <FileText size={16} /> بيانات إذن الاستلام والتوريد
+              <FileText size={16} />
+              <span>{editingGrnId ? 'تعديل مسودة إذن الاستلام والتوريد' : 'بيانات إذن الاستلام والتوريد'}</span>
+              {editingGrnId && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] bg-sky-950 text-sky-300 border border-sky-800">
+                  مسودة قيد التعديل
+                </span>
+              )}
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
@@ -1305,17 +1616,19 @@ export default function GoodsReceiptManager() {
               <button
                 disabled={isLoading || items.length === 0}
                 onClick={() => handleSaveGrn('DRAFT')}
-                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl transition-all"
+                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-bold rounded-xl transition-all"
               >
-                حفظ كمسودة
+                {editingGrnId ? 'حفظ التعديلات كمسودة' : 'حفظ كمسودة'}
               </button>
-              <button
-                disabled={isLoading || items.length === 0}
-                onClick={() => handleSaveGrn('APPROVED')}
-                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black rounded-xl shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
-              >
-                <Check size={16} /> اعتماد إذن الاستلام وتحديث المخزون
-              </button>
+              {canApproveGrn && (
+                <button
+                  disabled={isLoading || items.length === 0}
+                  onClick={() => handleSaveGrn('APPROVED')}
+                  className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-black rounded-xl shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
+                >
+                  <Check size={16} /> اعتماد إذن الاستلام وتحديث المخزون
+                </button>
+              )}
             </div>
           </div>
 
@@ -1336,7 +1649,35 @@ export default function GoodsReceiptManager() {
                   المورد: <span className="text-white font-bold">{selectedGrnForView.vendor_name}</span> | المستودع: <span className="text-white font-bold">{selectedGrnForView.warehouse_name}</span>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {(selectedGrnForView.status === 'DRAFT' || selectedGrnForView.status === 'IN_INSPECTION') && (
+                  <>
+                    <button
+                      onClick={() => handleEditGrn(selectedGrnForView)}
+                      className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-bold rounded-xl flex items-center gap-1 border border-slate-700"
+                    >
+                      <Edit2 size={14} /> تعديل المسودة
+                    </button>
+                    {canApproveGrn && (
+                      <button
+                        onClick={() => handleApproveGrn(selectedGrnForView)}
+                        disabled={isLoading}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-black rounded-xl flex items-center gap-1 shadow-lg shadow-emerald-600/20"
+                      >
+                        <Check size={14} /> اعتماد إذن الاستلام
+                      </button>
+                    )}
+                    {canApproveGrn && (
+                      <button
+                        onClick={() => handleRejectGrn(selectedGrnForView)}
+                        disabled={isLoading}
+                        className="px-3 py-1.5 bg-rose-950 hover:bg-rose-900 text-rose-300 text-xs font-bold rounded-xl flex items-center gap-1 border border-rose-800"
+                      >
+                        <X size={14} /> رفض
+                      </button>
+                    )}
+                  </>
+                )}
                 {grnInvoiceMap[selectedGrnForView.id] ? (
                   <button
                     onClick={() => {
@@ -1348,7 +1689,7 @@ export default function GoodsReceiptManager() {
                   >
                     <ExternalLink size={14} /> عرض فاتورة الشراء ({grnInvoiceMap[selectedGrnForView.id].invoice_number})
                   </button>
-                ) : selectedGrnForView.status === 'APPROVED' && (
+                ) : selectedGrnForView.status === 'APPROVED' && canCreatePurchaseInvoice && (
                   <button
                     onClick={() => {
                       setIsViewModalOpen(false);

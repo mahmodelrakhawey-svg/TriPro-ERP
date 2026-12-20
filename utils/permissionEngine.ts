@@ -53,6 +53,7 @@ const DOMAIN_ACTION_ALIASES: Record<string, Record<string, string[]>> = {
     return: ['purchases.return', 'purchases.delete', 'purchases.manage', 'purchases.*'],
   },
   inventory: {
+    approve: ['inventory.approve', 'inventory.adjustment_approve', 'inventory.*'],
     adjustment: ['inventory.adjustment', 'inventory.adjustment_approve', 'inventory.manage', 'inventory.*'],
     negative_stock: ['inventory.negative_stock', 'sales.negative_stock', 'inventory.allow_negative_stock', 'sales.allow_negative_stock', 'inventory.*'],
     allow_negative_stock: ['inventory.negative_stock', 'sales.negative_stock', 'inventory.allow_negative_stock', 'sales.allow_negative_stock', 'inventory.*'],

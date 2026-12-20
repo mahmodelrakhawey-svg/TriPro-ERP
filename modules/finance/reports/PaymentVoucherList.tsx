@@ -21,6 +21,7 @@ import { PaymentVoucherPrint } from './PaymentVoucherPrint';
 import { usePagination } from '../../../components/usePagination';
 import { fetchCompleteDataset } from '../../../services/balanceService';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../../services/tenantContext';
+import { SupplierFilterCombobox, SupplierFilterMeta } from '../../../components/SupplierFilterCombobox';
 
 // Interface for Payment Voucher
 interface PaymentVoucher {
@@ -122,6 +123,7 @@ const PaymentVoucherList = () => {
 
   // Stats State
   const [statsRefreshKey, setStatsRefreshKey] = useState(0);
+  const [liveSupplierSummaryMap, setLiveSupplierSummaryMap] = useState<Record<string, SupplierFilterMeta>>({});
   const [stats, setStats] = useState<StatsState>({
     totalPaidSuppliers: 0,
     countPaidSuppliers: 0,
@@ -346,6 +348,59 @@ const PaymentVoucherList = () => {
   const loading = isDemo ? false : serverLoading;
   const error = isDemo ? null : serverError;
 
+  const demoSupplierSummaryMap = useMemo<Record<string, SupplierFilterMeta>>(() => {
+    if (!isDemo) return {};
+    const summary: Record<string, SupplierFilterMeta> = {};
+    let list = contextVouchers.filter(v => v.type === 'payment');
+    if (startDate) list = list.filter(v => (v.date || '') >= startDate);
+    if (endDate) list = list.filter(v => (v.date || '') <= endDate);
+    if (!startDate && !endDate && selectedFiscalYear) {
+      list = list.filter(v => v.date && v.date.startsWith(String(selectedFiscalYear)));
+    }
+    if (selectedTreasuryFilter) {
+      list = list.filter(v => v.treasury_account_id === selectedTreasuryFilter);
+    }
+    if (paymentMethodFilter !== 'all') {
+      list = list.filter(v => v.payment_method === paymentMethodFilter);
+    }
+
+    list.forEach(v => {
+      const supId = (v.subType === 'supplier' || v.party_id || v.supplier_id)
+        ? String(v.party_id || v.supplier_id || '')
+        : '';
+      if (!supId) return;
+      const prev = summary[supId] || { voucherCount: 0, totalPaid: 0, lastPaymentDate: null };
+      const payDate = v.date || null;
+      summary[supId] = {
+        voucherCount: (prev.voucherCount || 0) + 1,
+        totalPaid: (prev.totalPaid || 0) + (Number(v.amount) || 0),
+        lastPaymentDate: !prev.lastPaymentDate || (payDate && payDate > prev.lastPaymentDate) ? payDate : prev.lastPaymentDate,
+      };
+    });
+    return summary;
+  }, [isDemo, contextVouchers, startDate, endDate, selectedFiscalYear, selectedTreasuryFilter, paymentMethodFilter]);
+
+  const supplierSummaryMap = isDemo ? demoSupplierSummaryMap : liveSupplierSummaryMap;
+
+  const selectedSupplierObj = useMemo(() => {
+    if (!selectedSupplierFilter) return null;
+    return (suppliers || []).find(s => String(s.id) === String(selectedSupplierFilter)) || null;
+  }, [suppliers, selectedSupplierFilter]);
+
+  const handleSupplierFilterChange = (supplierId: string) => {
+    setSelectedSupplierFilter(supplierId);
+    if (supplierId && voucherTypeFilter === 'expense') {
+      setVoucherTypeFilter('supplier');
+    }
+  };
+
+  const handleVoucherTypeSelect = (nextType: 'all' | 'supplier' | 'expense') => {
+    setVoucherTypeFilter(nextType);
+    if (nextType === 'expense' && selectedSupplierFilter) {
+      setSelectedSupplierFilter('');
+    }
+  };
+
   // Calculate Comprehensive Executive Statistics (across all records matching filters)
   useEffect(() => {
     if (isDemo) {
@@ -453,11 +508,24 @@ const PaymentVoucherList = () => {
         if (isCancelled) return;
 
         let sTotal = 0, sCount = 0, eTotal = 0, eCount = 0, cash = 0, bank = 0, cheque = 0;
+        const nextSupplierSummary: Record<string, SupplierFilterMeta> = {};
+        const shouldCaptureSupplierSummary = !selectedSupplierFilter && !debouncedSearch;
+
         (data || []).forEach((row: Record<string, any>) => {
           const amt = Number(row.amount) || 0;
           if (row.supplier_id) {
             sTotal += amt;
             sCount += 1;
+            if (shouldCaptureSupplierSummary) {
+              const sid = String(row.supplier_id);
+              const prev = nextSupplierSummary[sid] || { voucherCount: 0, totalPaid: 0, lastPaymentDate: null };
+              const payDate = row.payment_date || null;
+              nextSupplierSummary[sid] = {
+                voucherCount: (prev.voucherCount || 0) + 1,
+                totalPaid: (prev.totalPaid || 0) + amt,
+                lastPaymentDate: !prev.lastPaymentDate || (payDate && payDate > prev.lastPaymentDate) ? payDate : prev.lastPaymentDate,
+              };
+            }
           } else {
             eTotal += amt;
             eCount += 1;
@@ -467,6 +535,10 @@ const PaymentVoucherList = () => {
           else if (method === 'cheque' || method === 'check') cheque += amt;
           else bank += amt;
         });
+
+        if (shouldCaptureSupplierSummary) {
+          setLiveSupplierSummaryMap(nextSupplierSummary);
+        }
 
         setStats({
           totalPaidSuppliers: sTotal,
@@ -900,7 +972,7 @@ const PaymentVoucherList = () => {
 
           {/* Card 2: إجمالي المسدد مصاريف (Expense Disbursements) */}
           <div 
-            onClick={() => setVoucherTypeFilter(f => f === 'expense' ? 'all' : 'expense')}
+            onClick={() => handleVoucherTypeSelect(voucherTypeFilter === 'expense' ? 'all' : 'expense')}
             className={`group relative overflow-hidden bg-white p-5 rounded-3xl border transition-all cursor-pointer select-none ${
               voucherTypeFilter === 'expense' 
                 ? 'border-amber-500 ring-2 ring-amber-500/20 shadow-lg shadow-amber-500/10' 
@@ -1093,7 +1165,7 @@ const PaymentVoucherList = () => {
               </button>
 
               <button
-                onClick={() => setVoucherTypeFilter('expense')}
+                onClick={() => handleVoucherTypeSelect('expense')}
                 className={`flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all ${
                   voucherTypeFilter === 'expense' 
                     ? 'bg-amber-600 text-white shadow-md shadow-amber-600/20' 
@@ -1165,20 +1237,19 @@ const PaymentVoucherList = () => {
               </div>
             </div>
 
-            {/* Supplier Filter (only active/relevant when viewing all or suppliers) */}
+            {/* Smart Supplier Filter */}
             <div>
-              <label className="text-xs font-black text-slate-400 block mb-1.5">تصفية حسب المورد</label>
-              <select
-                  value={selectedSupplierFilter}
-                  onChange={e => setSelectedSupplierFilter(e.target.value)}
-                  disabled={voucherTypeFilter === 'expense'}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 outline-none focus:border-indigo-500 bg-slate-50/70 font-bold text-slate-700 text-xs disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-              >
-                  <option value="">-- كل الموردين --</option>
-                  {suppliers?.map(s => (
-                      <option key={s.id} value={s.id}>{s.name} {s.code ? `(#${s.code})` : ''}</option>
-                  ))}
-              </select>
+              <label htmlFor="payment-voucher-supplier-filter" className="text-xs font-black text-slate-400 block mb-1.5">تصفية حسب المورد (بحث ذكي)</label>
+              <SupplierFilterCombobox
+                id="payment-voucher-supplier-filter"
+                ariaLabel="تصفية حسب المورد"
+                theme="indigo"
+                value={selectedSupplierFilter}
+                onChange={handleSupplierFilterChange}
+                suppliers={suppliers || []}
+                supplierStats={supplierSummaryMap}
+                placeholder="-- كل الموردين --"
+              />
             </div>
 
             {/* Treasury / Cash Account Filter */}
@@ -1275,6 +1346,63 @@ const PaymentVoucherList = () => {
               </span>
             )}
           </div>
+
+          {/* شريط ذكي للمورد المختار */}
+          {selectedSupplierObj && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-indigo-100 bg-indigo-50/60 -mx-2 px-4 py-2.5 rounded-2xl">
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-black text-indigo-900">
+                  <Building2 size={15} className="text-indigo-600" />
+                  <span>{selectedSupplierObj.name}</span>
+                </span>
+                {selectedSupplierObj.code && (
+                  <span className="px-2 py-0.5 rounded-md bg-white border border-indigo-200/70 font-mono text-[11px] font-bold text-indigo-700">
+                    #{selectedSupplierObj.code}
+                  </span>
+                )}
+                {selectedSupplierObj.phone && (
+                  <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-mono text-[11px] font-bold text-slate-600" dir="ltr">
+                    {selectedSupplierObj.phone}
+                  </span>
+                )}
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px]">
+                  {stats.countPaidSuppliers} سند • {stats.totalPaidSuppliers.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م
+                </span>
+                {selectedSupplierObj.balance !== undefined && selectedSupplierObj.balance !== null && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[11px]">
+                    الرصيد: {Number(selectedSupplierObj.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigate(`/payment-voucher?supplierId=${selectedSupplierObj.id}`)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700 text-xs font-bold shadow-sm transition-colors"
+                >
+                  <Plus size={13} />
+                  <span>سند صرف للمورد</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/supplier-statement', { state: { selectedSupplierId: selectedSupplierObj.id } })}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-xs font-bold transition-colors"
+                >
+                  <FileText size={13} />
+                  <span>كشف حساب</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSupplierFilter('')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-red-600 hover:border-red-200 text-xs font-bold transition-colors"
+                  title="إلغاء تحديد المورد"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+          )}
 
         </div>
 
