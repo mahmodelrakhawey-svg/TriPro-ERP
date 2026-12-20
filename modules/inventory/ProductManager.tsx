@@ -778,8 +778,8 @@ const ProductManager = () => {
     });
   };
 
-  // ⚖️ تصدير ملف الموازين الإلكترونية (Scale PLU Exporter)
-  const handleExportScalePLU = () => exportScalePLUToExcel(toastFn);
+  // ⚖️ تصدير ملف الموازين الإلكترونية (Rongta RLS-1100C PLU Exporter)
+  const handleExportScalePLU = () => exportScalePLUToExcel(toastFn, targetOrgId);
 
   const handleDownloadRecipeTemplate = () => downloadRecipeTemplate();
 

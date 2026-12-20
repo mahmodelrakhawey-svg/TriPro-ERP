@@ -156,20 +156,96 @@ export const exportProductsToExcel = async ({
   }
 };
 
-export const exportScalePLUToExcel = async (showToast: (msg: string, type?: string) => void) => {
-  showToast('جاري تجهيز ملف أصناف الموازين (PLU Export)...', 'info');
+export const RONGTA_PLU_COLUMNS = [
+  'NUM',
+  'Hotkey',
+  'Name',
+  'LFCode',
+  'Code',
+  'Barcode Type',
+  'Unit Price',
+  'Unit Weight',
+  'Unit Amount',
+  'Department',
+  'PT Weight',
+  'Shelf Time',
+  'Pack Type',
+  'Tare',
+  'Error(%)',
+  'Message1',
+  'Message2',
+  'Label',
+  'Discount/Table',
+  'Account',
+] as const;
+
+export type RongtaPluRow = Record<(typeof RONGTA_PLU_COLUMNS)[number], string | number>;
+
+const mapRongtaUnitWeight = (unit?: string | null): string => {
+  const normalized = String(unit || '').trim().toLowerCase();
+  if (['g', 'gm', 'gram', 'gr', 'grams', 'جرام', 'جم'].includes(normalized)) {
+    return 'g';
+  }
+  return 'kg';
+};
+
+/**
+ * يحوّل أصناف الميزان إلى صفوف متوافقة تماماً مع ترتيب وأسماء أعمدة برنامج Rongta RLS-1100C (PLU Manager).
+ */
+export const buildRongtaScalePluRows = (scaleItems: Array<Record<string, any>>): RongtaPluRow[] => {
+  return (scaleItems || []).map((item, idx) => {
+    const rawCode = String(item.sku || '').replace(/\D/g, '');
+    const pluNumber = Number(item.plu_number) || (rawCode ? parseInt(rawCode, 10) : (idx + 1));
+    const paddedPlu = String(pluNumber).padStart(5, '0');
+    const unitPrice = Number(Number(item.sales_price || 0).toFixed(2));
+
+    return {
+      'NUM': idx + 1,
+      'Hotkey': 0,
+      'Name': String(item.name || '').trim(),
+      'LFCode': pluNumber,
+      'Code': paddedPlu,
+      'Barcode Type': 0,
+      'Unit Price': unitPrice,
+      'Unit Weight': mapRongtaUnitWeight(item.unit),
+      'Unit Amount': 0,
+      'Department': 0,
+      'PT Weight': 0,
+      'Shelf Time': 0,
+      'Pack Type': 'Normal',
+      'Tare': 0,
+      'Error(%)': 5,
+      'Message1': 0,
+      'Message2': 0,
+      'Label': 0,
+      'Discount/Table': 0,
+      'Account': 0,
+    };
+  });
+};
+
+export const exportScalePLUToExcel = async (
+  showToast: (msg: string, type?: string) => void,
+  targetOrgId?: string | null
+) => {
+  showToast('جاري تجهيز ملف أصناف الموازين (Rongta RLS-1100C PLU)...', 'info');
   try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const userOrgId = session?.user?.user_metadata?.org_id;
-    if (!userOrgId) return;
+    let orgId = targetOrgId;
+    if (!orgId) {
+      const { data: { session } } = await supabase.auth.getSession();
+      orgId = session?.user?.user_metadata?.org_id;
+    }
+    if (!orgId) return;
 
     const { data: scaleItems, error } = await supabase
       .from('products')
-      .select('*, item_categories(name)')
-      .eq('organization_id', userOrgId)
+      .select('id, name, sku, plu_number, sales_price, unit')
+      .eq('organization_id', orgId)
       .eq('is_active', true)
       .eq('is_scale_item', true)
-      .order('name');
+      .is('deleted_at', null)
+      .order('plu_number', { ascending: true, nullsFirst: false })
+      .order('name', { ascending: true });
 
     if (error) throw error;
 
@@ -178,30 +254,15 @@ export const exportScalePLUToExcel = async (showToast: (msg: string, type?: stri
       return;
     }
 
-    const pluData = (scaleItems || []).map((item: Record<string, any>, idx: number) => {
-      const rawCode = (item.sku || '').replace(/\D/g, '');
-      const pluNumber = item.plu_number || (rawCode ? parseInt(rawCode, 10) : (idx + 1));
-      const paddedPlu = String(pluNumber).padStart(5, '0');
-      const prefix = String(item.scale_prefix || '22').replace(/P$/i, '');
+    const pluData = buildRongtaScalePluRows(scaleItems);
 
-      return {
-        'رقم الميزان (PLU)': pluNumber,
-        'كود الصنف (Item Code)': paddedPlu,
-        'اسم الصنف (Name)': item.name,
-        'سعر الكيلو (Price/KG)': item.sales_price,
-        'وحدة الوزن (Unit)': item.unit || 'كجم',
-        'بادئة الباركود (Prefix)': prefix,
-        'الباركود الكامل (Sample Barcode)': `${prefix}${paddedPlu}010000`,
-        'القسم (Department)': item.item_categories?.name || item.category || 'أجبان / لحوم / خضار',
-        'نوع الصنف بالميزان (Scale Type)': 'وزن (Weight)',
-      };
+    const ws = XLSX.utils.json_to_sheet(sanitizeExcelRows(pluData), {
+      header: [...RONGTA_PLU_COLUMNS],
     });
-
-    const ws = XLSX.utils.json_to_sheet(sanitizeExcelRows(pluData));
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Scale_PLU_List");
-    XLSX.writeFile(wb, `Scale_PLU_Export_${new Date().toISOString().split('T')[0]}.xlsx`);
-    showToast(`تم تصدير ${pluData.length} صنف ميزان بنجاح ✅ جاهز للرفع على برامج الموازين`, 'success');
+    XLSX.utils.book_append_sheet(wb, ws, 'PLU');
+    XLSX.writeFile(wb, `Rongta_RLS1100C_PLU_${new Date().toISOString().split('T')[0]}.xlsx`);
+    showToast(`تم تصدير ${pluData.length} صنف ميزان بنجاح ✅ مطابق لتنسيق برنامج Rongta RLS-1100C`, 'success');
   } catch (err) {
     showToast('فشل تصدير ملف الموازين: ' + err.message, 'error');
   }
