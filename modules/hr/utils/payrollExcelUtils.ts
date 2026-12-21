@@ -47,6 +47,74 @@ export type PayrollTotals = {
   net: number;
 };
 
+export function roundPayrollMoney(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+export interface OverDeductedPayrollInfo {
+  employeeId: string;
+  fullName: string;
+  earnings: number;
+  totalDeductions: number;
+  excess: number;
+  advancesExceedEarnings: boolean;
+}
+
+/**
+ * Identifies employees whose deductions (absence/penalties/advances/tax/insurance) exceed their earnings.
+ */
+export function findOverDeductedPayrollItems(items: PayrollItem[]): OverDeductedPayrollInfo[] {
+  const result: OverDeductedPayrollInfo[] = [];
+  for (const item of items) {
+    const earnings = roundPayrollMoney((item.effective_salary ?? item.gross_salary ?? 0) + (item.additions || 0));
+    const fixedDed = roundPayrollMoney(
+      (item.advances_deducted || 0) + (item.payroll_tax || 0) + (item.social_insurance || 0)
+    );
+    const totalDeductions = roundPayrollMoney(fixedDed + (item.other_deductions || 0));
+    const excess = roundPayrollMoney(totalDeductions - earnings);
+    if (excess > 0.005) {
+      result.push({
+        employeeId: item.employee_id,
+        fullName: item.full_name,
+        earnings,
+        totalDeductions,
+        excess,
+        advancesExceedEarnings: fixedDed > earnings + 0.005,
+      });
+    }
+  }
+  return result;
+}
+
+/**
+ * Caps `other_deductions` to the remaining earnings after advances, taxes, and insurance so double-entry stays balanced.
+ */
+export function capOverDeductedPayrollItems(items: PayrollItem[]): PayrollItem[] {
+  return items.map((item) => {
+    const baseSalary = roundPayrollMoney(item.effective_salary ?? item.gross_salary ?? 0);
+    const additions = roundPayrollMoney(item.additions || 0);
+    const earnings = roundPayrollMoney(baseSalary + additions);
+    const advances = roundPayrollMoney(item.advances_deducted || 0);
+    const tax = roundPayrollMoney(item.payroll_tax || 0);
+    const insurance = roundPayrollMoney(item.social_insurance || 0);
+    const maxOtherDeductions = Math.max(0, roundPayrollMoney(earnings - advances - tax - insurance));
+    const otherDeductions = Math.min(roundPayrollMoney(item.other_deductions || 0), maxOtherDeductions);
+
+    return {
+      ...item,
+      effective_salary: baseSalary,
+      additions,
+      advances_deducted: advances,
+      payroll_tax: tax,
+      social_insurance: insurance,
+      other_deductions: otherDeductions,
+      net_salary: calcPayrollNetSalary(baseSalary, additions, advances, otherDeductions, tax, insurance),
+    };
+  });
+}
+
 /**
  * Central net salary calculator for all payroll earnings and deductions.
  */
@@ -325,7 +393,7 @@ export function applyImportedPayrollRows(
       r['الراتب الأساسي (ج.م)'] ?? r['الراتب الأساسي'] ?? r['الراتب'] ?? r['gross_salary']
     );
     if (grossIn !== null && grossIn >= 0) {
-      emp.gross_salary = grossIn;
+      emp.gross_salary = roundPayrollMoney(grossIn);
       isEmpModified = true;
     }
 
@@ -341,12 +409,12 @@ export function applyImportedPayrollRows(
       r['الراتب المستحق فعلياً (ج.م)'] ?? r['الراتب المستحق فعلياً'] ?? r['effective_salary']
     );
     if (effSalIn !== null && effSalIn >= 0) {
-      emp.effective_salary = effSalIn;
+      emp.effective_salary = roundPayrollMoney(effSalIn);
       isEmpModified = true;
     } else if (isEmpModified) {
       const days = emp.effective_days ?? 30;
       const dailyRate = emp.gross_salary > 0 ? emp.gross_salary / 30 : 0;
-      emp.effective_salary = Math.round(days * dailyRate * 100) / 100;
+      emp.effective_salary = roundPayrollMoney(days * dailyRate);
     }
 
     const otHoursIn = parseNumCell(
@@ -361,7 +429,7 @@ export function applyImportedPayrollRows(
       r['أجر العمل الإضافي (ج.م)'] ?? r['أجر الإضافي'] ?? r['overtime_pay']
     );
     if (otPayIn !== null && otPayIn >= 0) {
-      emp.overtime_pay = otPayIn;
+      emp.overtime_pay = roundPayrollMoney(otPayIn);
       isEmpModified = true;
     }
 
@@ -369,7 +437,7 @@ export function applyImportedPayrollRows(
       r['حوافز ومكافآت (ج.م)'] ?? r['حوافز'] ?? r['مكافآت'] ?? r['reward_amount']
     );
     if (rewIn !== null && rewIn >= 0) {
-      emp.reward_amount = rewIn;
+      emp.reward_amount = roundPayrollMoney(rewIn);
       isEmpModified = true;
     }
 
@@ -377,10 +445,10 @@ export function applyImportedPayrollRows(
       r['إجمالي الإضافي والمكافآت (ج.م)'] ?? r['إجمالي الإضافي'] ?? r['additions']
     );
     if (addIn !== null && addIn >= 0) {
-      emp.additions = addIn;
+      emp.additions = roundPayrollMoney(addIn);
       isEmpModified = true;
     } else if (otPayIn !== null || rewIn !== null) {
-      emp.additions = Math.round(((emp.overtime_pay || 0) + (emp.reward_amount || 0)) * 100) / 100;
+      emp.additions = roundPayrollMoney((emp.overtime_pay || 0) + (emp.reward_amount || 0));
       isEmpModified = true;
     }
 
@@ -394,7 +462,7 @@ export function applyImportedPayrollRows(
       r['خصم الغياب (ج.م)'] ?? r['خصم الغياب'] ?? r['absence_deduction']
     );
     if (absDedIn !== null && absDedIn >= 0) {
-      emp.absence_deduction = absDedIn;
+      emp.absence_deduction = roundPayrollMoney(absDedIn);
       isEmpModified = true;
     }
 
@@ -408,7 +476,7 @@ export function applyImportedPayrollRows(
       r['خصم التأخير (ج.م)'] ?? r['خصم التأخير'] ?? r['late_deduction']
     );
     if (lateDedIn !== null && lateDedIn >= 0) {
-      emp.late_deduction = lateDedIn;
+      emp.late_deduction = roundPayrollMoney(lateDedIn);
       isEmpModified = true;
     }
 
@@ -416,7 +484,7 @@ export function applyImportedPayrollRows(
       r['جزاءات إدارية (ج.م)'] ?? r['جزاءات'] ?? r['خصم جزاءات'] ?? r['penalty_amount']
     );
     if (penIn !== null && penIn >= 0) {
-      emp.penalty_amount = penIn;
+      emp.penalty_amount = roundPayrollMoney(penIn);
       isEmpModified = true;
     }
 
@@ -432,7 +500,7 @@ export function applyImportedPayrollRows(
       r['خصم إجازات بدون راتب (ج.م)'] ?? r['خصم إجازة بدون راتب'] ?? r['unpaid_leave_deduction']
     );
     if (unpaidDedIn !== null && unpaidDedIn >= 0) {
-      emp.unpaid_leave_deduction = unpaidDedIn;
+      emp.unpaid_leave_deduction = roundPayrollMoney(unpaidDedIn);
       isEmpModified = true;
     }
 
@@ -440,7 +508,7 @@ export function applyImportedPayrollRows(
       r['إجمالي الخصومات والجزاءات (ج.م)'] ?? r['إجمالي الخصومات'] ?? r['other_deductions']
     );
     if (othDedIn !== null && othDedIn >= 0) {
-      emp.other_deductions = othDedIn;
+      emp.other_deductions = roundPayrollMoney(othDedIn);
       isEmpModified = true;
     } else if (
       absDedIn !== null ||
@@ -448,14 +516,12 @@ export function applyImportedPayrollRows(
       penIn !== null ||
       unpaidDedIn !== null
     ) {
-      emp.other_deductions =
-        Math.round(
-          ((emp.absence_deduction || 0) +
-            (emp.late_deduction || 0) +
-            (emp.penalty_amount || 0) +
-            (emp.unpaid_leave_deduction || 0)) *
-            100
-        ) / 100;
+      emp.other_deductions = roundPayrollMoney(
+        (emp.absence_deduction || 0) +
+          (emp.late_deduction || 0) +
+          (emp.penalty_amount || 0) +
+          (emp.unpaid_leave_deduction || 0)
+      );
       isEmpModified = true;
     }
 
@@ -463,7 +529,7 @@ export function applyImportedPayrollRows(
       r['السلف المستقطعة (ج.م)'] ?? r['سلف'] ?? r['advances_deducted']
     );
     if (advIn !== null && advIn >= 0) {
-      emp.advances_deducted = advIn;
+      emp.advances_deducted = roundPayrollMoney(advIn);
       isEmpModified = true;
     }
 
@@ -471,7 +537,7 @@ export function applyImportedPayrollRows(
       r['تأمينات اجتماعية (ج.م)'] ?? r['تأمينات'] ?? r['social_insurance']
     );
     if (insIn !== null && insIn >= 0) {
-      emp.social_insurance = insIn;
+      emp.social_insurance = roundPayrollMoney(insIn);
       isEmpModified = true;
     }
 
@@ -479,11 +545,17 @@ export function applyImportedPayrollRows(
       r['ضريبة كسب العمل (ج.م)'] ?? r['ضريبة'] ?? r['payroll_tax']
     );
     if (taxIn !== null && taxIn >= 0) {
-      emp.payroll_tax = taxIn;
+      emp.payroll_tax = roundPayrollMoney(taxIn);
       isEmpModified = true;
     }
 
-    const baseSalary = emp.effective_salary ?? emp.gross_salary;
+    const baseSalary = roundPayrollMoney(emp.effective_salary ?? emp.gross_salary);
+    emp.effective_salary = baseSalary;
+    emp.additions = roundPayrollMoney(emp.additions || 0);
+    emp.other_deductions = roundPayrollMoney(emp.other_deductions || 0);
+    emp.advances_deducted = roundPayrollMoney(emp.advances_deducted || 0);
+    emp.payroll_tax = roundPayrollMoney(emp.payroll_tax || 0);
+    emp.social_insurance = roundPayrollMoney(emp.social_insurance || 0);
     emp.net_salary = calcPayrollNetSalary(
       baseSalary,
       emp.additions,

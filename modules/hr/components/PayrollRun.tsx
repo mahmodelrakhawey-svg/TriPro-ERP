@@ -14,7 +14,9 @@ import {
   calcPayrollNetSalary as calcNetSalary,
   sumPayrollTotals,
   exportPayrollToExcel,
-  applyImportedPayrollRows
+  applyImportedPayrollRows,
+  findOverDeductedPayrollItems,
+  capOverDeductedPayrollItems
 } from '../utils/payrollExcelUtils';
 import { PayrollSummaryAndFilters } from './PayrollSummaryAndFilters';
 import { PayrollTableSection } from './PayrollTableSection';
@@ -29,7 +31,8 @@ import {
   CheckCircle2,
   Printer,
   FileSpreadsheet,
-  FileUp
+  FileUp,
+  AlertTriangle
 } from 'lucide-react';
 import {
   payrollRunSchema,
@@ -198,7 +201,7 @@ const PayrollRun = () => {
             penalty_amount: Number(it.penalty_amount || 0),
             // ✅ قيم الأيام الفعلية من السجل المحفوظ (أو المحسوبة من gross_salary إذا لم تُحفظ بعد)
             effective_days: Number(it.effective_days || 30),
-            effective_salary: Number(it.effective_salary || it.net_salary || 0)
+            effective_salary: Number(it.effective_salary ?? it.gross_salary ?? 0)
           }));
           setPayrollData(mappedItems);
         }
@@ -831,6 +834,13 @@ const PayrollRun = () => {
       }
     }
 
+    const advanceExceeding = overDeductedItems.filter((item) => item.advancesExceedEarnings);
+    if (advanceExceeding.length > 0) {
+      const names = advanceExceeding.slice(0, 3).map((x) => `${x.fullName} (فرق ${x.excess.toLocaleString()} ج.م)`).join('، ');
+      showToast(`لا يمكن ترحيل الاستحقاق: السلف/الضرائب/التأمينات تتجاوز المستحق للموظفين: ${names}`, 'error');
+      return;
+    }
+
     const accountsOk = await checkRequiredAccounts();
     if (!accountsOk) return;
 
@@ -988,6 +998,13 @@ const PayrollRun = () => {
       }
     }
 
+    const advanceExceeding = overDeductedItems.filter((item) => item.advancesExceedEarnings);
+    if (advanceExceeding.length > 0) {
+      const names = advanceExceeding.slice(0, 3).map((x) => `${x.fullName} (فرق ${x.excess.toLocaleString()} ج.م)`).join('، ');
+      showToast(`لا يمكن ترحيل الاستحقاق: السلف/الضرائب/التأمينات تتجاوز المستحق للموظفين: ${names}`, 'error');
+      return;
+    }
+
     const accountsOk = await checkRequiredAccounts();
     if (!accountsOk) return;
 
@@ -1046,6 +1063,13 @@ const PayrollRun = () => {
   const totals = useMemo(() => sumPayrollTotals(payrollData), [payrollData]);
 
   const displayedTotals = useMemo(() => sumPayrollTotals(filteredPayrollData), [filteredPayrollData]);
+
+  const overDeductedItems = useMemo(() => findOverDeductedPayrollItems(payrollData), [payrollData]);
+
+  const handleCapOverDeductions = () => {
+    setPayrollData((prev) => capOverDeductedPayrollItems(prev));
+    showToast('تم ضبط الخصومات الزائدة تلقائياً لتتوازن مع الراتب المستحق لكل موظف ✅', 'success');
+  };
 
   // تصدير كشف مسير الرواتب إلى Excel بدقة متناهية وتنسيق تفصيلي شامل
   const handleExportExcel = () => {
@@ -1388,6 +1412,35 @@ const PayrollRun = () => {
         onSearchTermChange={setSearchTerm}
         displayedTotals={displayedTotals}
       />
+
+      {/* Over-deduction Balance Guard Warning */}
+      {overDeductedItems.length > 0 && existingPayroll?.status !== 'paid' && (
+        <div className="bg-rose-50 border border-rose-200 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-rose-100 flex items-center justify-center text-rose-700 shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="font-black text-rose-900 text-sm">
+                تنبيه توازن القيد: يوجد ({overDeductedItems.length}) موظف إجمالي خصوماتهم أكبر من مستحقاتهم
+              </div>
+              <p className="text-xs text-rose-700 mt-1">
+                {overDeductedItems.slice(0, 4).map((x) => `${x.fullName} (المستحق ${x.earnings.toLocaleString()} / الخصم ${x.totalDeductions.toLocaleString()} — فرق ${x.excess.toLocaleString()} ج.م)`).join(' • ')}
+                {overDeductedItems.length > 4 ? ` • و(${overDeductedItems.length - 4}) آخرين` : ''}
+              </p>
+            </div>
+          </div>
+          {overDeductedItems.some((x) => !x.advancesExceedEarnings) && (
+            <button
+              type="button"
+              onClick={handleCapOverDeductions}
+              className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-black shadow-sm transition shrink-0"
+            >
+              ضبط الخصومات الزائدة تلقائياً
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Table Section */}
       <PayrollTableSection

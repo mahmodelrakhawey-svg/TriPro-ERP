@@ -9,6 +9,8 @@ import {
   applyImportedPayrollRows,
   calcPayrollNetSalary,
   sumPayrollTotals,
+  findOverDeductedPayrollItems,
+  capOverDeductedPayrollItems,
   PayrollItem,
 } from '../../modules/hr/utils/payrollExcelUtils';
 import {
@@ -242,5 +244,87 @@ describe('💰 PayrollRun Component — Baseline & Interactions', () => {
       calcPayrollNetSalary(6000, 1000, 500, 200, 0, 300)
     );
     expect(sumPayrollTotals(imported.nextData).net).toBe(6000);
+  });
+
+  it('يقرب كسور معادلات Excel لأقرب منزلتين عشريتين ويكتشف ويضبط الخصومات المتجاوزة للراتب', () => {
+    const items: PayrollItem[] = [
+      {
+        employee_id: 'emp-1',
+        full_name: 'أحمد محمود',
+        gross_salary: 5000,
+        effective_days: 0,
+        effective_salary: 0,
+        overtime_hours: 0,
+        overtime_pay: 0,
+        reward_amount: 0,
+        additions: 0,
+        unpaid_leave_days: 0,
+        unpaid_leave_deduction: 0,
+        absence_days: 0,
+        absence_deduction: 0,
+        late_minutes: 0,
+        late_deduction: 0,
+        penalty_amount: 0,
+        other_deductions: 0,
+        advances_deducted: 0,
+        payroll_tax: 0,
+        social_insurance: 0,
+        net_salary: 0,
+        advances_ids: [],
+      },
+      {
+        employee_id: 'emp-2',
+        full_name: 'سارة علي',
+        gross_salary: 3000,
+        effective_days: 30,
+        effective_salary: 3000,
+        overtime_hours: 0,
+        overtime_pay: 0,
+        reward_amount: 0,
+        additions: 0,
+        unpaid_leave_days: 0,
+        unpaid_leave_deduction: 0,
+        absence_days: 0,
+        absence_deduction: 0,
+        late_minutes: 0,
+        late_deduction: 0,
+        penalty_amount: 0,
+        other_deductions: 0,
+        advances_deducted: 0,
+        payroll_tax: 0,
+        social_insurance: 0,
+        net_salary: 3000,
+        advances_ids: [],
+      },
+    ];
+
+    const imported = applyImportedPayrollRows(
+      [
+        {
+          'اسم الموظف': 'أحمد محمود',
+          'الراتب المستحق فعلياً (ج.م)': 0,
+          'إجمالي الخصومات والجزاءات (ج.م)': 1669.9966,
+        },
+        {
+          'اسم الموظف': 'سارة علي',
+          'الراتب المستحق فعلياً (ج.م)': 2427.2767,
+        },
+      ],
+      items
+    );
+
+    expect(imported.nextData[0].other_deductions).toBe(1670);
+    expect(imported.nextData[1].effective_salary).toBe(2427.28);
+
+    const overDeducted = findOverDeductedPayrollItems(imported.nextData);
+    expect(overDeducted).toHaveLength(1);
+    expect(overDeducted[0].employeeId).toBe('emp-1');
+    expect(overDeducted[0].excess).toBe(1670);
+    expect(overDeducted[0].advancesExceedEarnings).toBe(false);
+
+    const capped = capOverDeductedPayrollItems(imported.nextData);
+    expect(findOverDeductedPayrollItems(capped)).toHaveLength(0);
+    expect(capped[0].other_deductions).toBe(0);
+    expect(capped[0].net_salary).toBe(0);
   });
 });
