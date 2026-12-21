@@ -22,6 +22,7 @@ export interface PayrollTableSectionProps {
   onPenaltyChange: (employeeId: string, value: number) => void;
   onUnpaidLeaveDeductionChange: (employeeId: string, value: number) => void;
   onDeductionChange: (employeeId: string, value: number) => void;
+  onAdvancesChange: (employeeId: string, value: number) => void;
   onTaxChange: (employeeId: string, value: number) => void;
   onSocialInsuranceChange: (employeeId: string, value: number) => void;
   onSelectPayslip: (emp: PayrollItem) => void;
@@ -50,6 +51,7 @@ export const PayrollTableSection: React.FC<PayrollTableSectionProps> = ({
   onPenaltyChange,
   onUnpaidLeaveDeductionChange,
   onDeductionChange,
+  onAdvancesChange,
   onTaxChange,
   onSocialInsuranceChange,
   onSelectPayslip,
@@ -289,8 +291,16 @@ export const PayrollTableSection: React.FC<PayrollTableSectionProps> = ({
                   </td>
 
                   {/* السلف */}
-                  <td className="p-2.5 text-center font-mono font-bold text-rose-600">
-                    {emp.advances_deducted > 0 ? `-${emp.advances_deducted.toLocaleString()}` : '-'}
+                  <td className="p-2.5 text-center bg-rose-50/20">
+                    <input
+                      type="number"
+                      min="0"
+                      value={emp.advances_deducted}
+                      onChange={e => onAdvancesChange(emp.employee_id, Number(e.target.value))}
+                      className="w-18 text-center border rounded-lg p-1 font-mono font-bold text-rose-600 bg-white"
+                      disabled={isPaid}
+                      title="السلف المستقطعة من راتب هذا الشهر (اجعلها 0 لتأجيلها للشهر التالي)"
+                    />
                   </td>
 
                   {/* التأمينات الاجتماعية */}
@@ -383,8 +393,16 @@ export const PayrollTableSection: React.FC<PayrollTableSectionProps> = ({
                     />
                   </td>
 
-                  <td className="p-3.5 text-center font-mono font-bold text-rose-600">
-                    {emp.advances_deducted > 0 ? `-${emp.advances_deducted.toLocaleString()}` : '-'}
+                  <td className="p-3.5 text-center">
+                    <input
+                      type="number"
+                      min="0"
+                      value={emp.advances_deducted}
+                      onChange={e => onAdvancesChange(emp.employee_id, Number(e.target.value))}
+                      className="w-20 text-center border rounded-lg p-1 font-mono font-bold text-rose-600 bg-white"
+                      disabled={isPaid}
+                      title="السلف المستقطعة من راتب هذا الشهر (اجعلها 0 لتأجيلها للشهر التالي)"
+                    />
                   </td>
 
                   <td className="p-3.5 text-center">

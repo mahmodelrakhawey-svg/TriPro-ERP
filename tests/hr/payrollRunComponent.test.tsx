@@ -326,5 +326,27 @@ describe('💰 PayrollRun Component — Baseline & Interactions', () => {
     expect(findOverDeductedPayrollItems(capped)).toHaveLength(0);
     expect(capped[0].other_deductions).toBe(0);
     expect(capped[0].net_salary).toBe(0);
+
+    // اختبار تأجيل السلف وضبط التأمينات عند عدم كفاية الراتب المستحق
+    const withAdvanceExcess: PayrollItem[] = [
+      {
+        ...items[0],
+        effective_salary: 400,
+        advances_deducted: 1500,
+        advances_ids: ['adv-1'],
+        social_insurance: 500,
+        net_salary: 0,
+      },
+    ];
+    const flagged = findOverDeductedPayrollItems(withAdvanceExcess);
+    expect(flagged[0].advancesExceedEarnings).toBe(true);
+    expect(flagged[0].excess).toBe(1600);
+
+    const deferred = capOverDeductedPayrollItems(withAdvanceExcess, { deferUncoveredFixedDeductions: true });
+    expect(findOverDeductedPayrollItems(deferred)).toHaveLength(0);
+    expect(deferred[0].advances_deducted).toBe(0);
+    expect(deferred[0].advances_ids).toEqual([]);
+    expect(deferred[0].social_insurance).toBe(400);
+    expect(deferred[0].net_salary).toBe(0);
   });
 });

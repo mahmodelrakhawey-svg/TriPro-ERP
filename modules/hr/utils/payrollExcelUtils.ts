@@ -57,6 +57,10 @@ export interface OverDeductedPayrollInfo {
   employeeId: string;
   fullName: string;
   earnings: number;
+  advances: number;
+  insurance: number;
+  tax: number;
+  otherDeductions: number;
   totalDeductions: number;
   excess: number;
   advancesExceedEarnings: boolean;
@@ -69,16 +73,22 @@ export function findOverDeductedPayrollItems(items: PayrollItem[]): OverDeducted
   const result: OverDeductedPayrollInfo[] = [];
   for (const item of items) {
     const earnings = roundPayrollMoney((item.effective_salary ?? item.gross_salary ?? 0) + (item.additions || 0));
-    const fixedDed = roundPayrollMoney(
-      (item.advances_deducted || 0) + (item.payroll_tax || 0) + (item.social_insurance || 0)
-    );
-    const totalDeductions = roundPayrollMoney(fixedDed + (item.other_deductions || 0));
+    const advances = roundPayrollMoney(item.advances_deducted || 0);
+    const tax = roundPayrollMoney(item.payroll_tax || 0);
+    const insurance = roundPayrollMoney(item.social_insurance || 0);
+    const otherDeductions = roundPayrollMoney(item.other_deductions || 0);
+    const fixedDed = roundPayrollMoney(advances + tax + insurance);
+    const totalDeductions = roundPayrollMoney(fixedDed + otherDeductions);
     const excess = roundPayrollMoney(totalDeductions - earnings);
     if (excess > 0.005) {
       result.push({
         employeeId: item.employee_id,
         fullName: item.full_name,
         earnings,
+        advances,
+        insurance,
+        tax,
+        otherDeductions,
         totalDeductions,
         excess,
         advancesExceedEarnings: fixedDed > earnings + 0.005,
@@ -89,16 +99,35 @@ export function findOverDeductedPayrollItems(items: PayrollItem[]): OverDeducted
 }
 
 /**
- * Caps `other_deductions` to the remaining earnings after advances, taxes, and insurance so double-entry stays balanced.
+ * Caps `other_deductions` (and optionally defers/caps uncovered advances, insurance, and tax)
+ * so every employee's deductions never exceed their earnings and double-entry stays balanced.
  */
-export function capOverDeductedPayrollItems(items: PayrollItem[]): PayrollItem[] {
+export function capOverDeductedPayrollItems(
+  items: PayrollItem[],
+  options: { deferUncoveredFixedDeductions?: boolean } = {}
+): PayrollItem[] {
+  const { deferUncoveredFixedDeductions = false } = options;
   return items.map((item) => {
     const baseSalary = roundPayrollMoney(item.effective_salary ?? item.gross_salary ?? 0);
     const additions = roundPayrollMoney(item.additions || 0);
     const earnings = roundPayrollMoney(baseSalary + additions);
-    const advances = roundPayrollMoney(item.advances_deducted || 0);
-    const tax = roundPayrollMoney(item.payroll_tax || 0);
-    const insurance = roundPayrollMoney(item.social_insurance || 0);
+    let advances = roundPayrollMoney(item.advances_deducted || 0);
+    let tax = roundPayrollMoney(item.payroll_tax || 0);
+    let insurance = roundPayrollMoney(item.social_insurance || 0);
+    let advancesIds = item.advances_ids;
+
+    if (deferUncoveredFixedDeductions) {
+      if (tax + insurance > earnings + 0.005) {
+        tax = Math.min(tax, earnings);
+        insurance = Math.min(insurance, Math.max(0, roundPayrollMoney(earnings - tax)));
+      }
+      if (advances + tax + insurance > earnings + 0.005) {
+        // تأجيل السلفة بالكامل للشهر التالي عند عدم كفاية الراتب لتغطيتها حتى تبقى حالتها 'paid' في السلف
+        advances = 0;
+        advancesIds = [];
+      }
+    }
+
     const maxOtherDeductions = Math.max(0, roundPayrollMoney(earnings - advances - tax - insurance));
     const otherDeductions = Math.min(roundPayrollMoney(item.other_deductions || 0), maxOtherDeductions);
 
@@ -107,6 +136,7 @@ export function capOverDeductedPayrollItems(items: PayrollItem[]): PayrollItem[]
       effective_salary: baseSalary,
       additions,
       advances_deducted: advances,
+      advances_ids: advancesIds,
       payroll_tax: tax,
       social_insurance: insurance,
       other_deductions: otherDeductions,

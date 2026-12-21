@@ -740,6 +740,30 @@ const PayrollRun = () => {
     }));
   };
 
+  const handleAdvancesChange = (employeeId: string, value: number) => {
+    setPayrollData(prev => prev.map(emp => {
+      if (emp.employee_id === employeeId) {
+        const val = Math.max(0, Number(value) || 0);
+        const baseSal = emp.effective_salary ?? emp.gross_salary;
+        const newNet = calcNetSalary(
+          baseSal,
+          emp.additions,
+          val,
+          emp.other_deductions,
+          emp.payroll_tax,
+          emp.social_insurance || 0
+        );
+        return {
+          ...emp,
+          advances_deducted: val,
+          advances_ids: val > 0 ? emp.advances_ids : [],
+          net_salary: newNet,
+        };
+      }
+      return emp;
+    }));
+  };
+
   const handleTaxChange = (employeeId: string, value: number) => {
     setPayrollData(prev => prev.map(emp => {
       if (emp.employee_id === employeeId) {
@@ -1066,9 +1090,14 @@ const PayrollRun = () => {
 
   const overDeductedItems = useMemo(() => findOverDeductedPayrollItems(payrollData), [payrollData]);
 
-  const handleCapOverDeductions = () => {
-    setPayrollData((prev) => capOverDeductedPayrollItems(prev));
-    showToast('تم ضبط الخصومات الزائدة تلقائياً لتتوازن مع الراتب المستحق لكل موظف ✅', 'success');
+  const handleCapOverDeductions = (deferUncoveredFixedDeductions: boolean = false) => {
+    setPayrollData((prev) => capOverDeductedPayrollItems(prev, { deferUncoveredFixedDeductions }));
+    showToast(
+      deferUncoveredFixedDeductions
+        ? 'تم تأجيل السلف غير المغطاة للشهر التالي وضبط الخصومات/التأمينات لتتوازن مع المستحق ✅'
+        : 'تم ضبط الخصومات الزائدة تلقائياً لتتوازن مع الراتب المستحق لكل موظف ✅',
+      'success'
+    );
   };
 
   // تصدير كشف مسير الرواتب إلى Excel بدقة متناهية وتنسيق تفصيلي شامل
@@ -1422,23 +1451,38 @@ const PayrollRun = () => {
             </div>
             <div>
               <div className="font-black text-rose-900 text-sm">
-                تنبيه توازن القيد: يوجد ({overDeductedItems.length}) موظف إجمالي خصوماتهم أكبر من مستحقاتهم
+                تنبيه توازن القيد: يوجد ({overDeductedItems.length}) موظف إجمالي خصوماتهم/سلفهم أكبر من مستحقاتهم
               </div>
-              <p className="text-xs text-rose-700 mt-1">
-                {overDeductedItems.slice(0, 4).map((x) => `${x.fullName} (المستحق ${x.earnings.toLocaleString()} / الخصم ${x.totalDeductions.toLocaleString()} — فرق ${x.excess.toLocaleString()} ج.م)`).join(' • ')}
-                {overDeductedItems.length > 4 ? ` • و(${overDeductedItems.length - 4}) آخرين` : ''}
-              </p>
+              <div className="text-xs text-rose-700 mt-1 space-y-0.5">
+                {overDeductedItems.slice(0, 5).map((x) => (
+                  <div key={x.employeeId}>
+                    • <strong>{x.fullName}</strong>: المستحق {x.earnings.toLocaleString()} ج.م | سلف {x.advances.toLocaleString()} | تأمينات {x.insurance.toLocaleString()} | ضريبة {x.tax.toLocaleString()} | خصومات {x.otherDeductions.toLocaleString()} (<strong>فرق {x.excess.toLocaleString()} ج.م</strong>)
+                  </div>
+                ))}
+                {overDeductedItems.length > 5 && <div>• و({overDeductedItems.length - 5}) موظفين آخرين</div>}
+              </div>
             </div>
           </div>
-          {overDeductedItems.some((x) => !x.advancesExceedEarnings) && (
-            <button
-              type="button"
-              onClick={handleCapOverDeductions}
-              className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-black shadow-sm transition shrink-0"
-            >
-              ضبط الخصومات الزائدة تلقائياً
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {overDeductedItems.some((x) => x.advancesExceedEarnings) ? (
+              <button
+                type="button"
+                onClick={() => handleCapOverDeductions(true)}
+                className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-black shadow-sm transition"
+                title="يرحّل السلف غير المغطاة للشهر التالي (تبقى قائمة) ويضبط الخصومات/التأمينات ضمن حدود المستحق"
+              >
+                تأجيل السلف غير المغطاة وضبط الخصومات تلقائياً
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleCapOverDeductions(false)}
+                className="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-xl text-xs font-black shadow-sm transition"
+              >
+                ضبط الخصومات الزائدة تلقائياً
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1463,6 +1507,7 @@ const PayrollRun = () => {
         onPenaltyChange={handlePenaltyChange}
         onUnpaidLeaveDeductionChange={handleUnpaidLeaveDeductionChange}
         onDeductionChange={handleDeductionChange}
+        onAdvancesChange={handleAdvancesChange}
         onTaxChange={handleTaxChange}
         onSocialInsuranceChange={handleSocialInsuranceChange}
         onSelectPayslip={(emp) => setSelectedPayslip({
