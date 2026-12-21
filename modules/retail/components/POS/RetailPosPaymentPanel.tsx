@@ -1,13 +1,84 @@
-import React from 'react';
-import { User, Gift, Ticket, Coins, Printer, Pause, Loader2, CalendarCheck, Keyboard, Calculator, Percent, Truck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { User, Gift, Ticket, Coins, Printer, Pause, Loader2, CalendarCheck, Keyboard, Calculator, Percent, Truck, X, ChevronLeft } from 'lucide-react';
 import { PosCartItem } from '../../hooks/usePosCart';
 import { RetailCoupon } from '../../services/couponService';
 import './retailPosLayout.css';
 
-export const CASHIER_DISCOUNT_PERCENTAGES = [5, 10, 15, 20, 25, 30, 35] as const;
+export const CASHIER_DISCOUNT_PERCENTAGES = [5, 10, 15, 20, 25, 30, 35, 40, 50, 100] as const;
 export const DELIVERY_FEE_OPTIONS = [
-  20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100,
+  20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 100, 120, 150, 200,
 ] as const;
+
+type PosPickerModalType = 'discount' | 'delivery' | null;
+
+interface PosChoiceModalProps {
+  isOpen: boolean;
+  ariaLabel: string;
+  title: string;
+  icon: React.ReactNode;
+  headerGradientClass: string;
+  maxWidthClass?: string;
+  closeButtonAriaLabel: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}
+
+const PosChoiceModal: React.FC<PosChoiceModalProps> = ({
+  isOpen,
+  ariaLabel,
+  title,
+  icon,
+  headerGradientClass,
+  maxWidthClass = 'max-w-xs sm:max-w-sm',
+  closeButtonAriaLabel,
+  onClose,
+  children,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={ariaLabel}
+      onClick={onClose}
+      className="fixed inset-0 z-[110] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+      dir="rtl"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl w-full ${maxWidthClass} overflow-hidden flex flex-col max-h-[90dvh] animate-in fade-in zoom-in duration-150`}
+      >
+        <div className={`${headerGradientClass} text-white px-4 py-3 flex items-center justify-between shrink-0`}>
+          <div className="flex items-center gap-2 font-black text-sm sm:text-base">
+            {icon}
+            <span>{title}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={closeButtonAriaLabel}
+            className="p-1 rounded-lg hover:bg-white/15 text-white/85 hover:text-white transition"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="p-4 flex flex-col gap-2.5 overflow-y-auto">
+          {children}
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full py-2.5 px-4 rounded-xl text-sm font-black border border-rose-800/70 bg-rose-950/50 hover:bg-rose-900/70 text-rose-200 transition-all flex flex-col items-center justify-center gap-0.5 mt-0.5"
+          >
+            <X size={20} className="text-sky-400 stroke-[3]" />
+            <span>إلغاء</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export interface RetailPosPaymentPanelProps {
   selectedCustomer: Record<string, any> | null;
@@ -28,6 +99,7 @@ export interface RetailPosPaymentPanelProps {
   discountApprovedBy?: string | null;
   onSelectCashierDiscount?: (percent: number) => void;
   onClearCashierDiscount?: () => void;
+  onPickerModalOpenChange?: (isOpen: boolean) => void;
   deliveryFee?: number;
   onSelectDeliveryFee?: (fee: number) => void;
   cart: PosCartItem[];
@@ -67,6 +139,7 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
   discountApprovedBy = null,
   onSelectCashierDiscount,
   onClearCashierDiscount,
+  onPickerModalOpenChange,
   deliveryFee = 0,
   onSelectDeliveryFee,
   cart,
@@ -86,6 +159,30 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
   onOpenTouchCouponKeyboard,
   onOpenTouchCashPad
 }) => {
+  const [activePickerModal, setActivePickerModal] = useState<PosPickerModalType>(null);
+
+  const openPickerModal = (modal: PosPickerModalType) => {
+    setActivePickerModal(modal);
+    onPickerModalOpenChange?.(modal !== null);
+  };
+
+  useEffect(() => {
+    if (cart.length === 0 && activePickerModal === 'discount') {
+      openPickerModal(null);
+    }
+  }, [cart.length, activePickerModal]);
+
+  useEffect(() => {
+    if (!activePickerModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        openPickerModal(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activePickerModal]);
+
   return (
     <div className="pos-payment-panel custom-scrollbar bg-slate-950/60">
       {/* Customer Loyalty Search */}
@@ -217,7 +314,7 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
         </div>
       </div>
 
-      {/* 💯 Cashier Percentage Discount (5% - 35%) */}
+      {/* 💯 Cashier Percentage Discount (Single button -> Popup vertical menu) */}
       {onSelectCashierDiscount && (
         <div className="pos-pay-section">
           <div className="flex items-center justify-between gap-1">
@@ -235,34 +332,29 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-4 gap-1">
-            <button
-              type="button"
-              onClick={() => onClearCashierDiscount ? onClearCashierDiscount() : onSelectCashierDiscount(0)}
-              className={`py-1.5 rounded-lg text-[11px] font-black border transition-all ${
-                cashierDiscountPercent === 0
-                  ? 'bg-slate-800 border-slate-600 text-white'
-                  : 'bg-slate-950 border-slate-800 hover:bg-slate-900 text-slate-400'
-              }`}
-            >
-              بدون
-            </button>
-            {CASHIER_DISCOUNT_PERCENTAGES.map((pct) => (
-              <button
-                key={pct}
-                type="button"
-                disabled={cart.length === 0}
-                onClick={() => onSelectCashierDiscount(pct)}
-                className={`py-1.5 rounded-lg text-[11px] font-black border transition-all disabled:opacity-40 ${
-                  cashierDiscountPercent === pct
-                    ? 'bg-amber-500 border-amber-400 text-slate-950 shadow-sm'
-                    : 'bg-slate-950 border-slate-800 hover:bg-slate-900 text-amber-300'
-                }`}
-              >
-                {pct}%
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            disabled={cart.length === 0}
+            onClick={() => openPickerModal('discount')}
+            className={`w-full py-2.5 px-3 rounded-xl text-xs font-black border transition-all flex items-center justify-between gap-2 disabled:opacity-40 ${
+              cashierDiscountPercent > 0
+                ? 'bg-amber-500/15 border-amber-500/70 text-amber-300 hover:bg-amber-500/25 shadow-sm'
+                : 'bg-slate-950 border-slate-800 hover:bg-slate-900 hover:border-amber-500/50 text-amber-300'
+            }`}
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Percent size={15} className="text-amber-400 shrink-0" />
+              <span className="truncate">
+                {cashierDiscountPercent > 0
+                  ? `خصم نسبة (${cashierDiscountPercent}%)`
+                  : 'خصم نسبة %'}
+              </span>
+            </span>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 flex items-center gap-1 shrink-0">
+              <span>{cashierDiscountPercent > 0 ? 'تغيير' : 'اختيار'}</span>
+              <ChevronLeft size={12} />
+            </span>
+          </button>
 
           {cashierDiscountPercent > 0 && (
             <div className="text-[11px] bg-amber-950/40 border border-amber-800/50 text-amber-200 px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-1.5 font-bold">
@@ -277,47 +369,51 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
         </div>
       )}
 
-      {/* 🛵 Delivery Fee Selector (20 - 100 EGP step 5) */}
+      {/* 🛵 Delivery Fee Selector (Single button -> Popup sorted menu) */}
       {onSelectDeliveryFee && (
         <div className="pos-pay-section">
           <div className="flex items-center justify-between gap-1">
             <h3 className="pos-pay-heading font-black text-slate-400 flex items-center gap-1.5">
-              <Truck size={13} className="text-sky-400" /> الدليفري (20 إلى 100 ج)
+              <Truck size={13} className="text-sky-400" /> الدليفري (رسوم التوصيل)
             </h3>
             {deliveryFee > 0 && (
-              <span className="text-[10px] bg-sky-950 text-sky-300 border border-sky-800 px-1.5 py-0.5 rounded font-bold font-mono">
-                +{deliveryFee.toFixed(2)} {currencySymbol}
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[10px] bg-sky-950 text-sky-300 border border-sky-800 px-1.5 py-0.5 rounded font-bold font-mono">
+                  +{deliveryFee.toFixed(2)} {currencySymbol}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectDeliveryFee(0)}
+                  className="text-[10px] bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800 px-1.5 py-0.5 rounded font-bold"
+                >
+                  إلغاء الدليفري
+                </button>
+              </div>
             )}
           </div>
 
-          <div className="grid grid-cols-6 gap-1">
-            <button
-              type="button"
-              onClick={() => onSelectDeliveryFee(0)}
-              className={`py-1 rounded-lg text-[10px] font-black border transition-all ${
-                deliveryFee === 0
-                  ? 'bg-slate-800 border-slate-600 text-white'
-                  : 'bg-slate-950 border-slate-800 hover:bg-slate-900 text-slate-400'
-              }`}
-            >
-              بدون
-            </button>
-            {DELIVERY_FEE_OPTIONS.map((fee) => (
-              <button
-                key={fee}
-                type="button"
-                onClick={() => onSelectDeliveryFee(fee)}
-                className={`py-1 rounded-lg text-[10px] font-black font-mono border transition-all ${
-                  deliveryFee === fee
-                    ? 'bg-sky-500 border-sky-400 text-slate-950 shadow-sm'
-                    : 'bg-slate-950 border-slate-800 hover:bg-slate-900 text-sky-300'
-                }`}
-              >
-                {fee}
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            onClick={() => openPickerModal('delivery')}
+            className={`w-full py-2.5 px-3 rounded-xl text-xs font-black border transition-all flex items-center justify-between gap-2 ${
+              deliveryFee > 0
+                ? 'bg-sky-500/15 border-sky-500/70 text-sky-300 hover:bg-sky-500/25 shadow-sm'
+                : 'bg-slate-950 border-slate-800 hover:bg-slate-900 hover:border-sky-500/50 text-sky-300'
+            }`}
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Truck size={15} className="text-sky-400 shrink-0" />
+              <span className="truncate">
+                {deliveryFee > 0
+                  ? `رسوم الدليفري (${deliveryFee} ${currencySymbol})`
+                  : 'رسوم الدليفري'}
+              </span>
+            </span>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 flex items-center gap-1 shrink-0">
+              <span>{deliveryFee > 0 ? 'تغيير' : 'اختيار'}</span>
+              <ChevronLeft size={12} />
+            </span>
+          </button>
         </div>
       )}
 
@@ -476,6 +572,117 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
           </button>
         )}
       </div>
+
+      {/* 💯 Cashier Discount Percentage Picker Modal */}
+      {onSelectCashierDiscount && (
+        <PosChoiceModal
+          isOpen={activePickerModal === 'discount'}
+          ariaLabel="قائمة نسب الخصم"
+          title="نقطة البيع — اختيار نسبة الخصم"
+          icon={<Percent size={18} />}
+          headerGradientClass="bg-gradient-to-r from-amber-600 to-orange-600"
+          closeButtonAriaLabel="إغلاق قائمة الخصم"
+          onClose={() => openPickerModal(null)}
+        >
+          <div className="flex flex-col gap-2">
+            {CASHIER_DISCOUNT_PERCENTAGES.map((pct, index) => {
+              const isSelected = cashierDiscountPercent === pct;
+              return (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => {
+                    openPickerModal(null);
+                    onSelectCashierDiscount(pct);
+                  }}
+                  className={`w-full py-2.5 px-4 rounded-xl text-sm font-black border transition-all flex items-center justify-center gap-2 shadow-sm ${
+                    isSelected
+                      ? 'bg-amber-500 border-amber-400 text-slate-950 shadow-amber-500/20'
+                      : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700 hover:border-amber-500/60 text-white'
+                  }`}
+                >
+                  <span className={isSelected ? 'text-slate-900 font-mono' : 'text-amber-400 font-mono'}>
+                    {index + 1}.
+                  </span>
+                  <span>خصم {pct}%</span>
+                </button>
+              );
+            })}
+
+            {cashierDiscountPercent > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  openPickerModal(null);
+                  if (onClearCashierDiscount) {
+                    onClearCashierDiscount();
+                  } else {
+                    onSelectCashierDiscount(0);
+                  }
+                }}
+                className="w-full py-2.5 px-4 rounded-xl text-xs font-black border border-amber-700/60 bg-amber-950/40 hover:bg-amber-900/50 text-amber-200 transition-all flex items-center justify-center gap-1.5"
+              >
+                <span>بدون خصم (إلغاء الخصم الحالي)</span>
+              </button>
+            )}
+          </div>
+        </PosChoiceModal>
+      )}
+
+      {/* 🛵 Delivery Fee Picker Modal (Sorted ascending, 2-column touch layout) */}
+      {onSelectDeliveryFee && (
+        <PosChoiceModal
+          isOpen={activePickerModal === 'delivery'}
+          ariaLabel="قائمة رسوم الدليفري"
+          title="نقطة البيع — اختيار رسوم الدليفري"
+          icon={<Truck size={18} />}
+          headerGradientClass="bg-gradient-to-r from-sky-600 to-indigo-600"
+          maxWidthClass="max-w-sm sm:max-w-md"
+          closeButtonAriaLabel="إغلاق قائمة الدليفري"
+          onClose={() => openPickerModal(null)}
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {DELIVERY_FEE_OPTIONS.map((fee, index) => {
+              const isSelected = deliveryFee === fee;
+              return (
+                <button
+                  key={fee}
+                  type="button"
+                  onClick={() => {
+                    openPickerModal(null);
+                    onSelectDeliveryFee(fee);
+                  }}
+                  className={`w-full py-2.5 px-3 rounded-xl text-sm font-black border transition-all flex items-center justify-center gap-2 shadow-sm ${
+                    isSelected
+                      ? 'bg-sky-500 border-sky-400 text-slate-950 shadow-sky-500/20'
+                      : 'bg-slate-800/90 hover:bg-slate-700 border-slate-700 hover:border-sky-500/60 text-white'
+                  }`}
+                >
+                  <span className={isSelected ? 'text-slate-900 font-mono' : 'text-sky-400 font-mono'}>
+                    {index + 1}.
+                  </span>
+                  <span>دليفري {fee} {currencySymbol}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => {
+                openPickerModal(null);
+                onSelectDeliveryFee(0);
+              }}
+              className={`w-full py-2.5 px-3 rounded-xl text-sm font-black border transition-all flex items-center justify-center gap-1.5 ${
+                deliveryFee === 0
+                  ? 'bg-slate-800 border-slate-600 text-slate-200'
+                  : 'bg-amber-950/40 hover:bg-amber-900/50 border-amber-700/60 text-amber-200'
+              }`}
+            >
+              <span>إلغاء رسم التوصيل</span>
+            </button>
+          </div>
+        </PosChoiceModal>
+      )}
     </div>
   );
 };

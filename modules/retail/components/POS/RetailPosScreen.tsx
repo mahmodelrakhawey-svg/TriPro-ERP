@@ -365,6 +365,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   const [cashierDiscountPercent, setCashierDiscountPercent] = useState<number>(0);
   const [discountApprovedBy, setDiscountApprovedBy] = useState<string | null>(null);
   const [pendingDiscountPercent, setPendingDiscountPercent] = useState<number | null>(null);
+  const [isPaymentPickerModalOpen, setIsPaymentPickerModalOpen] = useState(false);
   const [deliveryFee, setDeliveryFee] = useState<number>(0);
 
   // 🔄 Split Payment State (تعدد طرق الدفع)
@@ -462,6 +463,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     setCashierDiscountPercent(0);
     setDiscountApprovedBy(null);
     setPendingDiscountPercent(null);
+    setIsPaymentPickerModalOpen(false);
     setDeliveryFee(0);
     setSplitPaymentData(null);
     setActivePrefillBooking(null);
@@ -750,6 +752,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     isScaleModalOpen || 
     supervisorModalState.isOpen || 
     pendingDiscountPercent !== null ||
+    isPaymentPickerModalOpen ||
     isBadgePrintOpen || 
     isHeldModalOpen || 
     isCashDropOpen ||
@@ -1794,6 +1797,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                 setCashierDiscountPercent(0);
                 setDiscountApprovedBy(null);
               }}
+              onPickerModalOpenChange={setIsPaymentPickerModalOpen}
               deliveryFee={safeDeliveryFee}
               onSelectDeliveryFee={(fee) => setDeliveryFee(fee)}
               cart={cart}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { useAccounting } from '../../../../context/AccountingContext';
 import { useToast } from '../../../../context/ToastContext';
 import { supabase } from '../../../../supabaseClient';
@@ -205,16 +205,36 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
     // Add item worth 400 EGP
     fireEvent.click(screen.getByText('تورتة شوكولاتة'));
 
-    // Verify full delivery range 20..100 step 5 exists and pick 25
-    expect(screen.getByRole('button', { name: '20' })).toBeDefined();
-    expect(screen.getByRole('button', { name: '100' })).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: '25' }));
-
-    // Verify discount buttons 5%..35% exist and pick 15%
-    for (const pct of ['5%', '10%', '15%', '20%', '25%', '30%', '35%']) {
-      expect(screen.getByRole('button', { name: pct })).toBeDefined();
+    // Open single delivery button -> verify popup list with all sorted values (20..200), test Cancel, then pick 25
+    fireEvent.click(screen.getByRole('button', { name: /رسوم الدليفري/ }));
+    const deliveryDialog = screen.getByRole('dialog', { name: 'قائمة رسوم الدليفري' });
+    expect(deliveryDialog).toBeDefined();
+    for (const fee of [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 100, 120, 150, 200]) {
+      expect(within(deliveryDialog).getByRole('button', { name: new RegExp(`دليفري ${fee}\\b`) })).toBeDefined();
     }
-    fireEvent.click(screen.getByRole('button', { name: '15%' }));
+    expect(within(deliveryDialog).getByRole('button', { name: 'إلغاء رسم التوصيل' })).toBeDefined();
+    fireEvent.click(within(deliveryDialog).getByRole('button', { name: 'إلغاء' }));
+    expect(screen.queryByRole('dialog', { name: 'قائمة رسوم الدليفري' })).toBeNull();
+
+    // Re-open delivery list and pick 25
+    fireEvent.click(screen.getByRole('button', { name: /رسوم الدليفري/ }));
+    const reopenedDeliveryDialog = screen.getByRole('dialog', { name: 'قائمة رسوم الدليفري' });
+    fireEvent.click(within(reopenedDeliveryDialog).getByRole('button', { name: /دليفري 25\b/ }));
+
+    // Open single discount button -> verify popup list of 5%..100% + Cancel, test Cancel, then pick 15%
+    fireEvent.click(screen.getByRole('button', { name: /خصم نسبة/ }));
+    const discountDialog = screen.getByRole('dialog', { name: 'قائمة نسب الخصم' });
+    expect(discountDialog).toBeDefined();
+    for (const pct of ['5%', '10%', '15%', '20%', '25%', '30%', '35%', '40%', '50%', '100%']) {
+      expect(within(discountDialog).getByRole('button', { name: new RegExp(`خصم ${pct}$`) })).toBeDefined();
+    }
+    fireEvent.click(within(discountDialog).getByRole('button', { name: 'إلغاء' }));
+    expect(screen.queryByRole('dialog', { name: 'قائمة نسب الخصم' })).toBeNull();
+
+    // Re-open discount list and pick 15%
+    fireEvent.click(screen.getByRole('button', { name: /خصم نسبة/ }));
+    const reopenedDialog = screen.getByRole('dialog', { name: 'قائمة نسب الخصم' });
+    fireEvent.click(within(reopenedDialog).getByRole('button', { name: /خصم 15%$/ }));
 
     // Discount Approver Modal opens -> choose أحمد المشرف and approve
     await waitFor(() => {
