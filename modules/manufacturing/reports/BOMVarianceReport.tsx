@@ -20,17 +20,43 @@ const BOMVarianceReport = () => {
   const [data, setData] = useState<VarianceData[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [startDate, setStartDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 90);
+    return d.toISOString().split('T')[0];
+  });
+  const [endDate, setEndDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [showAllPeriods, setShowAllPeriods] = useState(false);
 
   useEffect(() => {
     const fetchVariance = async () => {
       if (!orgId) return;
+      setLoading(true);
       try {
+        let supportsDateFilter = !showAllPeriods;
         const result = await fetchCompleteDataset<VarianceData>(async (from, to) => {
           let q = supabase
             .from('v_mfg_bom_variance')
             .select('*')
             .eq('organization_id', orgId);
-          return q.range(from, to);
+
+          if (supportsDateFilter && startDate) {
+            q = q.gte('created_at', `${startDate}T00:00:00`);
+          }
+          if (supportsDateFilter && endDate) {
+            q = q.lte('created_at', `${endDate}T23:59:59`);
+          }
+
+          const res = await q.range(from, to);
+          if (res.error && (res.error as { code?: string }).code === '42703') {
+            supportsDateFilter = false;
+            return supabase
+              .from('v_mfg_bom_variance')
+              .select('*')
+              .eq('organization_id', orgId)
+              .range(from, to);
+          }
+          return res;
         });
         setData(result || []);
       } catch {}
@@ -39,7 +65,7 @@ const BOMVarianceReport = () => {
     if (orgId) {
       fetchVariance();
     }
-  }, [orgId]);
+  }, [orgId, startDate, endDate, showAllPeriods]);
 
   // فلترة البيانات بناءً على رقم الطلب أو المنتج
   const filteredData = React.useMemo(() => {
@@ -81,7 +107,36 @@ const BOMVarianceReport = () => {
           </h1>
           <p className="text-gray-500 text-sm">مقارنة الاستهلاك المعياري مع الواقع الفعلي للإنتاج</p>
         </div>
-        <div className="flex gap-2 w-full md:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+          {!showAllPeriods && (
+            <>
+              <input
+                type="date"
+                aria-label="من تاريخ"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="px-3 py-2 border rounded-xl bg-white text-xs font-bold text-gray-700"
+              />
+              <input
+                type="date"
+                aria-label="إلى تاريخ"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="px-3 py-2 border rounded-xl bg-white text-xs font-bold text-gray-700"
+              />
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowAllPeriods((prev) => !prev)}
+            className={`px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
+              showAllPeriods
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            {showAllPeriods ? 'آخر 90 يوماً فقط' : 'كل الفترات'}
+          </button>
           <div className="relative flex-1 md:w-64">
             <Search className="absolute right-3 top-2.5 text-slate-400" size={18} />
             <input 

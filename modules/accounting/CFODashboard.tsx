@@ -25,7 +25,6 @@ import {
   ArrowUpRight,
   ArrowDownRight
 } from 'lucide-react';
-import { fetchCompleteDataset } from '../../services/balanceService';
 import { getActiveOrgIdSync, resolveActiveOrgId, isValidUUID } from '../../services/tenantContext';
 
 export const CFODashboard: React.FC = () => {
@@ -35,11 +34,36 @@ export const CFODashboard: React.FC = () => {
   const currentYear = selectedFiscalYear || new Date().getFullYear();
   const [year, setYear] = useState<number>(currentYear);
   const [loading, setLoading] = useState<boolean>(false);
-  const [ledgerLines, setLedgerLines] = useState<any[]>([]);
-  const [cumulativeLines, setCumulativeLines] = useState<any[]>([]);
+  const [bsBalanceMap, setBsBalanceMap] = useState<Record<string, number>>({});
+  const [pnlBalanceMap, setPnlBalanceMap] = useState<Record<string, number>>({});
 
   const startDate = `${year}-01-01`;
   const endDate = `${year}-12-31`;
+
+  const buildMapsFromContextEntries = () => {
+    const nextBs: Record<string, number> = {};
+    const nextPnl: Record<string, number> = {};
+    (entries || [])
+      .filter((e) => (e as unknown as Record<string, unknown>).status === 'posted')
+      .forEach((e) => {
+        const entryObj = e as unknown as Record<string, unknown>;
+        const tDate = String(entryObj.transaction_date || entryObj.date || '');
+        const ref = String(entryObj.reference || '');
+        const eLines = (entryObj.journal_lines || entryObj.lines || []) as Record<string, unknown>[];
+        if (tDate && tDate <= endDate) {
+          eLines.forEach((l) => {
+            const accId = String(l.account_id || l.accountId || '');
+            if (!accId) return;
+            const net = (Number(l.debit) || 0) - (Number(l.credit) || 0);
+            nextBs[accId] = (nextBs[accId] || 0) + net;
+            if (tDate >= startDate && !ref.startsWith('CLOSE-')) {
+              nextPnl[accId] = (nextPnl[accId] || 0) + net;
+            }
+          });
+        }
+      });
+    return { nextBs, nextPnl };
+  };
 
   const fetchDashboardData = async () => {
     setLoading(true);
@@ -47,88 +71,58 @@ export const CFODashboard: React.FC = () => {
       const explicitOrgId = currentSelectedOrgId || (currentUser as any)?.organization_id || (organization as any)?.id;
       const userOrgId = getActiveOrgIdSync(explicitOrgId) || await resolveActiveOrgId(explicitOrgId);
 
-      // 1. حركات السنة لبيان الدخل والمبيعات والتكلفة (بالتجزئة لمنع سقف 1000 سجل)
-      let periodData = await fetchCompleteDataset<any>(async (from, to) => {
-        let qPeriod = supabase
-          .from('journal_lines')
-          .select('account_id, debit, credit, journal_entries!inner(transaction_date, status, reference, organization_id)')
-          .eq('journal_entries.status', 'posted')
-          .gte('journal_entries.transaction_date', startDate)
-          .lte('journal_entries.transaction_date', endDate);
-        if (isValidUUID(userOrgId)) qPeriod = qPeriod.eq('journal_entries.organization_id', userOrgId);
-        return qPeriod.range(from, to);
-      });
-
-      // 2. الأرصدة التراكمية حتى نهاية السنة لحسابات المركز المالي (بالتجزئة لمنع سقف 1000 سجل)
-      let cumData = await fetchCompleteDataset<any>(async (from, to) => {
-        let qCum = supabase
-          .from('journal_lines')
-          .select('account_id, debit, credit, journal_entries!inner(transaction_date, status, organization_id)')
-          .eq('journal_entries.status', 'posted')
-          .lte('journal_entries.transaction_date', endDate);
-        if (isValidUUID(userOrgId)) qCum = qCum.eq('journal_entries.organization_id', userOrgId);
-        return qCum.range(from, to);
-      });
-
-      // 🛡️ احتراز إضافي: إذا عادت الاستعلامات فارغة وكان هناك قيود محملة في السياق، نستخدمها مباشرة
-      if ((!cumData || cumData.length === 0) && entries && entries.length > 0) {
-        const fallbackCum: Record<string, unknown>[] = [];
-        const fallbackPeriod: Record<string, unknown>[] = [];
-        entries.filter((e) => (e as unknown as Record<string, unknown>).status === 'posted').forEach((e) => {
-          const entryObj = e as unknown as Record<string, unknown>;
-          const tDate = String(entryObj.transaction_date || entryObj.date || '');
-          const eLines = (entryObj.journal_lines || entryObj.lines || []) as Record<string, unknown>[];
-          if (tDate <= endDate) {
-            eLines.forEach((l) => {
-              const lineObj = {
-                account_id: l.account_id || l.accountId,
-                debit: Number(l.debit) || 0,
-                credit: Number(l.credit) || 0,
-                journal_entries: { transaction_date: tDate, status: entryObj.status, reference: entryObj.reference }
-              };
-              fallbackCum.push(lineObj);
-              if (tDate >= startDate) {
-                fallbackPeriod.push(lineObj);
-              }
-            });
-          }
-        });
-        if (fallbackCum.length > 0) {
-          cumData = fallbackCum;
-          periodData = fallbackPeriod;
-        }
+      if (!isValidUUID(userOrgId)) {
+        const { nextBs, nextPnl } = buildMapsFromContextEntries();
+        setBsBalanceMap(nextBs);
+        setPnlBalanceMap(nextPnl);
+        return;
       }
 
-      setLedgerLines(periodData || []);
-      setCumulativeLines(cumData || []);
+      // استدعاء دوال التجميع الموازية على مستوى قاعدة البيانات (< 30ms بدلاً من سحب آلاف أسطر اليومية)
+      const [tbRes, isRes] = await Promise.all([
+        supabase.rpc('get_trial_balance_summary_rpc', {
+          p_org_id: userOrgId,
+          p_start_date: startDate,
+          p_end_date: endDate,
+        }),
+        supabase.rpc('get_income_statement_summary_rpc', {
+          p_org_id: userOrgId,
+          p_start_date: startDate,
+          p_end_date: endDate,
+        }),
+      ]);
 
+      if (tbRes.error) throw tbRes.error;
+      if (isRes.error) throw isRes.error;
+
+      const nextBs: Record<string, number> = {};
+      ((tbRes.data || []) as Array<{ account_id?: string; closing_balance?: number }>).forEach((row) => {
+        if (row.account_id) {
+          nextBs[row.account_id] = Number(row.closing_balance || 0);
+        }
+      });
+
+      const nextPnl: Record<string, number> = {};
+      ((isRes.data || []) as Array<{ account_id?: string; net_movement?: number }>).forEach((row) => {
+        if (row.account_id) {
+          nextPnl[row.account_id] = Number(row.net_movement || 0);
+        }
+      });
+
+      if (Object.keys(nextBs).length === 0 && Object.keys(nextPnl).length === 0 && entries && entries.length > 0) {
+        const fallback = buildMapsFromContextEntries();
+        setBsBalanceMap(fallback.nextBs);
+        setPnlBalanceMap(fallback.nextPnl);
+      } else {
+        setBsBalanceMap(nextBs);
+        setPnlBalanceMap(nextPnl);
+      }
     } catch (err) {
       logger.error('Error fetching CFO dashboard data:', err);
-      // Fallback إلى entries في حالة الخطأ
       if (entries && entries.length > 0) {
-        const fallbackCum: Record<string, unknown>[] = [];
-        const fallbackPeriod: Record<string, unknown>[] = [];
-        entries.filter((e) => (e as unknown as Record<string, unknown>).status === 'posted').forEach((e) => {
-          const entryObj = e as unknown as Record<string, unknown>;
-          const tDate = String(entryObj.transaction_date || entryObj.date || '');
-          const eLines = (entryObj.journal_lines || entryObj.lines || []) as Record<string, unknown>[];
-          if (tDate <= endDate) {
-            eLines.forEach((l) => {
-              const lineObj = {
-                account_id: l.account_id || l.accountId,
-                debit: Number(l.debit) || 0,
-                credit: Number(l.credit) || 0,
-                journal_entries: { transaction_date: tDate, status: entryObj.status, reference: entryObj.reference }
-              };
-              fallbackCum.push(lineObj);
-              if (tDate >= startDate) {
-                fallbackPeriod.push(lineObj);
-              }
-            });
-          }
-        });
-        setCumulativeLines(fallbackCum);
-        setLedgerLines(fallbackPeriod);
+        const fallback = buildMapsFromContextEntries();
+        setBsBalanceMap(fallback.nextBs);
+        setPnlBalanceMap(fallback.nextPnl);
       } else {
         const errMsg = err instanceof Error ? err.message : String(err);
         showToast('خطأ أثناء جلب مؤشرات السيولة: ' + errMsg, 'error');
@@ -140,22 +134,12 @@ export const CFODashboard: React.FC = () => {
 
   useEffect(() => {
     fetchDashboardData();
-  }, [year, currentSelectedOrgId, accounts, entries]);
+  }, [year, currentSelectedOrgId]);
 
   // حساب المؤشرات والنسب التنفيذية
   const metrics = useMemo(() => {
-    // 1. أرصدة المركز المالي (الأصول والخصوم)
-    const bsBalances: Record<string, number> = {};
-    cumulativeLines.forEach(line => {
-      bsBalances[line.account_id] = (bsBalances[line.account_id] || 0) + (Number(line.debit) || 0) - (Number(line.credit) || 0);
-    });
-
-    // 2. حركات الدخل (المبيعات والتكلفة والمصروفات)
-    const pnlBalances: Record<string, number> = {};
-    ledgerLines.forEach(line => {
-      if (line.journal_entries?.reference?.startsWith('CLOSE-')) return;
-      pnlBalances[line.account_id] = (pnlBalances[line.account_id] || 0) + (Number(line.debit) || 0) - (Number(line.credit) || 0);
-    });
+    const bsBalances = bsBalanceMap;
+    const pnlBalances = pnlBalanceMap;
 
     let totalCash = 0;
     let totalReceivables = 0;
@@ -312,7 +296,7 @@ export const CFODashboard: React.FC = () => {
       defensiveDays,
       healthScore
     };
-  }, [accounts, cumulativeLines, ledgerLines]);
+  }, [accounts, bsBalanceMap, pnlBalanceMap]);
 
   const formatMoney = (val: number) => {
     return Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

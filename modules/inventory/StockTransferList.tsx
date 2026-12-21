@@ -9,7 +9,7 @@ import {
   CheckCircle, Clock, X, Edit3, Package, FileSpreadsheet, Plus, Zap 
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { fetchCompleteDataset } from '../../services/balanceService';
+import PaginationBar from '../../components/PaginationBar';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
 
 const StockTransferList = () => {
@@ -18,58 +18,97 @@ const StockTransferList = () => {
   const [transfers, setTransfers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [totalCount, setTotalCount] = useState(0);
   const [selectedTransfer, setSelectedTransfer] = useState<any | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalItemsLoading, setModalItemsLoading] = useState(false);
   const [modalItemSearch, setModalItemSearch] = useState('');
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
     fetchTransfers();
-  }, [selectedFiscalYear, currentSelectedOrgId]);
+  }, [selectedFiscalYear, currentSelectedOrgId, page, pageSize, debouncedSearch]);
 
   const fetchTransfers = async () => {
     if (currentUser?.role === 'demo') {
-        // use context demo transfers so new ones appear
-        setTransfers(contextTransfers);
-        setLoading(false);
-        return;
+      const term = debouncedSearch.toLowerCase();
+      const filtered = !term
+        ? contextTransfers
+        : contextTransfers.filter((t) =>
+            t.transfer_number?.toLowerCase().includes(term) ||
+            getWarehouseName(t.from_warehouse_id).toLowerCase().includes(term) ||
+            getWarehouseName(t.to_warehouse_id).toLowerCase().includes(term)
+          );
+      const from = (page - 1) * pageSize;
+      setTotalCount(filtered.length);
+      setTransfers(filtered.slice(from, from + pageSize));
+      setLoading(false);
+      return;
     }
 
+    setLoading(true);
     try {
       const explicitOrgId = currentSelectedOrgId || (currentUser as any)?.organization_id;
       const userOrgId = getActiveOrgIdSync(explicitOrgId) || await resolveActiveOrgId(explicitOrgId);
       if (!userOrgId) {
         setTransfers([]);
+        setTotalCount(0);
         setLoading(false);
         return;
       }
 
-      const data = await fetchCompleteDataset<any>(async (from, to) => {
-        let query = supabase
-          .from('stock_transfers')
-          .select(`
-            *,
-            stock_transfer_items (
-              id,
-              product_id,
-              quantity,
-              uom_id,
-              products (id, name, unit, sku)
-            )
-          `)
-          .eq('organization_id', userOrgId)
-          .order('transfer_date', { ascending: false });
+      const from = (page - 1) * pageSize;
+      const to = from + pageSize - 1;
 
-        if (selectedFiscalYear) {
-          query = query
-            .gte('transfer_date', `${selectedFiscalYear}-01-01`)
-            .lte('transfer_date', `${selectedFiscalYear}-12-31`);
+      let query = supabase
+        .from('stock_transfers')
+        .select('*, stock_transfer_items(id)', { count: 'exact' })
+        .eq('organization_id', userOrgId);
+
+      if (selectedFiscalYear) {
+        query = query
+          .gte('transfer_date', `${selectedFiscalYear}-01-01`)
+          .lte('transfer_date', `${selectedFiscalYear}-12-31`);
+      }
+
+      if (debouncedSearch) {
+        const cleanTerm = debouncedSearch.replace(/[,()"%]/g, ' ').trim();
+        const matchingWarehouseIds = warehouses
+          .filter((w) => (w.name || '').toLowerCase().includes(debouncedSearch.toLowerCase()))
+          .map((w) => w.id)
+          .filter(Boolean);
+
+        const orFilters: string[] = [];
+        if (cleanTerm) {
+          orFilters.push(`transfer_number.ilike.%${cleanTerm}%`);
         }
+        if (matchingWarehouseIds.length > 0) {
+          const idList = matchingWarehouseIds.join(',');
+          orFilters.push(`from_warehouse_id.in.(${idList})`, `to_warehouse_id.in.(${idList})`);
+        }
+        if (orFilters.length > 0) {
+          query = query.or(orFilters.join(','));
+        }
+      }
 
-        return query.range(from, to);
-      });
+      const { data, count, error } = await query
+        .order('transfer_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .range(from, to);
 
+      if (error) throw error;
       setTransfers(data || []);
+      setTotalCount(count || 0);
     } catch (error) {
       logger.error('Error fetching transfers:', error);
     } finally {
@@ -168,11 +207,8 @@ const StockTransferList = () => {
     XLSX.writeFile(wb, `StockTransfer_${selectedTransfer.transfer_number}.xlsx`);
   };
 
-  const filteredTransfers = transfers.filter(t => 
-    t.transfer_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    getWarehouseName(t.from_warehouse_id).toLowerCase().includes(searchTerm.toLowerCase()) ||
-    getWarehouseName(t.to_warehouse_id).toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const filteredTransfers = transfers;
 
   // الأصناف المفلترة داخل النافذة المنبثقة
   const currentModalItems = (selectedTransfer?.stock_transfer_items || []).filter((item: Record<string, any>) => {
@@ -315,6 +351,22 @@ const StockTransferList = () => {
             </tbody>
         </table>
       </div>
+
+      <PaginationBar
+        currentCount={transfers.length}
+        totalCount={totalCount}
+        page={page}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        pageSizeOptions={[20, 25, 50, 100]}
+        itemLabel="تحويل مخزني"
+        loading={loading}
+        onPageChange={(nextPage) => setPage(nextPage)}
+        onPageSizeChange={(nextSize) => {
+          setPageSize(nextSize);
+          setPage(1);
+        }}
+      />
 
       {/* نافذة عرض تفاصيل التحويل المخزني بجميع أصنافه */}
       {isModalOpen && selectedTransfer && (

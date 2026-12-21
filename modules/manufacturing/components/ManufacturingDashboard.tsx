@@ -44,6 +44,25 @@ const ManufacturingDashboard = () => {
   const fetchDashboardData = useCallback(async () => {
       if (!orgId) return;
 
+      const thirtyDaysAgoIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+
+      const fetchHighVarianceAlerts = async () => {
+        const res = await supabase
+          .from('v_mfg_bom_variance')
+          .select('variance_percentage')
+          .gt('variance_percentage', 10)
+          .eq('organization_id', orgId)
+          .gte('created_at', thirtyDaysAgoIso);
+        if (res.error && (res.error as { code?: string }).code === '42703') {
+          return supabase
+            .from('v_mfg_bom_variance')
+            .select('variance_percentage')
+            .gt('variance_percentage', 10)
+            .eq('organization_id', orgId);
+        }
+        return res;
+      };
+
       const [
         activeCountRes,
         effDataRes,
@@ -67,11 +86,7 @@ const ManufacturingDashboard = () => {
           .eq('organization_id', orgId)
           .neq('status', 'completed')
           .order('created_at', { ascending: false }),
-        supabase
-          .from('v_mfg_bom_variance')
-          .select('variance_percentage')
-          .gt('variance_percentage', 10)
-          .eq('organization_id', orgId),
+        fetchHighVarianceAlerts(),
         supabase
           .from('mfg_order_progress')
           .select('*', { count: 'exact', head: true })

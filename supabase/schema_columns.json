@@ -3754,10 +3754,13 @@
   ],
   "v_mfg_bom_variance": [
     "actual_quantity",
+    "created_at",
     "material_name",
     "order_number",
+    "order_status",
     "organization_id",
     "product_name",
+    "production_order_id",
     "standard_quantity",
     "variance_percentage",
     "variance_qty"
