@@ -188,6 +188,17 @@ const mapRongtaUnitWeightCode = (unit?: string | null): number => {
   return 4;
 };
 
+const DEFAULT_RONGTA_DEPARTMENT = 20;
+// Barcode Type = 2 في Rongta RLS-1100C يطبع باركود EAN-13 بصيغة DD IIIII PPPPP C (القسم + كود الصنف + السعر الإجمالي + خانة التحقق)
+const DEFAULT_RONGTA_BARCODE_TYPE = 2;
+
+const resolveRongtaDepartment = (scalePrefix?: string | null): number => {
+  const digits = String(scalePrefix || '').replace(/\D/g, '');
+  if (!digits) return DEFAULT_RONGTA_DEPARTMENT;
+  const parsed = parseInt(digits, 10);
+  return parsed > 0 && parsed <= 99 ? parsed : DEFAULT_RONGTA_DEPARTMENT;
+};
+
 /**
  * يحوّل أصناف الميزان إلى صفوف متوافقة مع قاعدة استيراد From Excel Input PLU (بدءاً من Name في العمود A).
  */
@@ -197,16 +208,17 @@ export const buildRongtaScalePluRows = (scaleItems: Array<Record<string, any>>):
     const pluNumber = Number(item.plu_number) || (rawCode ? parseInt(rawCode, 10) : (idx + 1));
     const paddedPlu = String(pluNumber).padStart(5, '0');
     const unitPrice = Number(Number(item.sales_price || 0).toFixed(2));
+    const department = resolveRongtaDepartment(item.scale_prefix);
 
     return {
       'Name': String(item.name || '').trim(),
       'LFCode': pluNumber,
       'Code': paddedPlu,
-      'Barcode Type': 0,
+      'Barcode Type': DEFAULT_RONGTA_BARCODE_TYPE,
       'Unit Price': unitPrice,
       'Unit Weight': mapRongtaUnitWeightCode(item.unit),
       'Unit Amount': 0,
-      'Department': 0,
+      'Department': department,
       'PT Weight': 0,
       'Shelf Time': 0,
       'Pack Type': 0,
@@ -236,7 +248,7 @@ export const exportScalePLUToExcel = async (
 
     const { data: scaleItems, error } = await supabase
       .from('products')
-      .select('id, name, sku, plu_number, sales_price, unit')
+      .select('id, name, sku, plu_number, sales_price, unit, scale_prefix')
       .eq('organization_id', orgId)
       .eq('is_active', true)
       .eq('is_scale_item', true)

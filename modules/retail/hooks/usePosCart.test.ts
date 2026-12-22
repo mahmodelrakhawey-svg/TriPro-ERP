@@ -254,6 +254,27 @@ describe('Pastry POS Product Filtering, Cart Lines, Tax & Offline Checkout', () 
       expect(resPriceMode.weight).toBe(1);
       expect(resPriceMode.scalePriceFallback).toBe(false);
     });
+
+    it('resolves the printed Rongta label barcode 2000104600005 (600.00 JD, PLU 104, Dept 20) to 1 unit', async () => {
+      (db.products.toArray as any).mockResolvedValue([
+        {
+          id: 'baklava-104',
+          name: 'بقلاوة أساور فستق',
+          plu_number: 104,
+          scale_prefix: '20',
+          sales_price: 600,
+          is_scale_item: true,
+          is_active: true,
+        },
+      ]);
+
+      const res = await resolveScannedBarcode('2000104600005', 'org-1', undefined, 'WEIGHT');
+      expect(res.matchedProduct?.id).toBe('baklava-104');
+      expect(res.parsedScale?.prefix).toBe('20');
+      expect(res.parsedScale?.productCode).toBe('00104');
+      expect(res.parsedScale?.totalPrice).toBe(600);
+      expect(res.weight).toBe(1);
+    });
   });
 
   describe('usePosCart line isolation, splitting, and item tax overrides', () => {

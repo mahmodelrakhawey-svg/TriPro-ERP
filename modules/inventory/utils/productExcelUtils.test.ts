@@ -29,7 +29,7 @@ describe('Rongta RLS-1100C PLU Excel export formatter', () => {
     ]);
   });
 
-  it('maps scale items with numeric Unit Weight/Pack Type codes, padded 5-digit Code, and Name in column A', () => {
+  it('maps scale items with numeric Unit Weight/Pack Type codes, Barcode Type 2, Department from scale_prefix (default 20), and Name in column A', () => {
     const rows = buildRongtaScalePluRows([
       {
         name: 'جبنة رومي قديمة',
@@ -37,6 +37,7 @@ describe('Rongta RLS-1100C PLU Excel export formatter', () => {
         sku: 'SKU-999',
         sales_price: 320.5,
         unit: 'kg',
+        scale_prefix: '20P',
       },
       {
         name: 'فلفل أسود حصى',
@@ -44,6 +45,7 @@ describe('Rongta RLS-1100C PLU Excel export formatter', () => {
         sku: 'AB-42',
         sales_price: 450,
         unit: 'جرام',
+        scale_prefix: '24',
       },
       {
         name: 'لحم مفروم بلدي',
@@ -59,11 +61,11 @@ describe('Rongta RLS-1100C PLU Excel export formatter', () => {
         'Name': 'جبنة رومي قديمة',
         'LFCode': 153,
         'Code': '00153',
-        'Barcode Type': 0,
+        'Barcode Type': 2,
         'Unit Price': 320.5,
         'Unit Weight': 4,
         'Unit Amount': 0,
-        'Department': 0,
+        'Department': 20,
         'PT Weight': 0,
         'Shelf Time': 0,
         'Pack Type': 0,
@@ -79,11 +81,11 @@ describe('Rongta RLS-1100C PLU Excel export formatter', () => {
         'Name': 'فلفل أسود حصى',
         'LFCode': 42,
         'Code': '00042',
-        'Barcode Type': 0,
+        'Barcode Type': 2,
         'Unit Price': 450,
         'Unit Weight': 1,
         'Unit Amount': 0,
-        'Department': 0,
+        'Department': 24,
         'PT Weight': 0,
         'Shelf Time': 0,
         'Pack Type': 0,
@@ -99,11 +101,11 @@ describe('Rongta RLS-1100C PLU Excel export formatter', () => {
         'Name': 'لحم مفروم بلدي',
         'LFCode': 3,
         'Code': '00003',
-        'Barcode Type': 0,
+        'Barcode Type': 2,
         'Unit Price': 390.13,
         'Unit Weight': 4,
         'Unit Amount': 0,
-        'Department': 0,
+        'Department': 20,
         'PT Weight': 0,
         'Shelf Time': 0,
         'Pack Type': 0,
@@ -123,8 +125,10 @@ describe('Rongta RLS-1100C PLU Excel export formatter', () => {
     expect(aoa[1][0]).toBe('جبنة رومي قديمة');
     expect(aoa[1][1]).toBe(153);
     expect(aoa[1][2]).toBe('00153');
+    expect(aoa[1][3]).toBe(2);
     expect(aoa[1][4]).toBe(320.5);
     expect(aoa[1][5]).toBe(4);
+    expect(aoa[1][7]).toBe(20);
     expect(aoa[1][10]).toBe(0);
     expect(aoa[1][12]).toBe(0);
   });
