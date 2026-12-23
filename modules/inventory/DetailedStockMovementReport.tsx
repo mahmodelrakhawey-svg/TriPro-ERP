@@ -43,6 +43,7 @@ const DetailedStockMovementReport = () => {
   const [selectedWarehouse, setSelectedWarehouse] = useState('');
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [loading, setLoading] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
   const [openingBalance, setOpeningBalance] = useState(0);
   const [uoms, setUoms] = useState<any[]>([]);
   const [displayUnit, setDisplayUnit] = useState<'base' | 'original'>('base');
@@ -86,6 +87,7 @@ const DetailedStockMovementReport = () => {
   };
 
   const fetchData = async () => {
+    setHasSearched(true);
     setLoading(true);
     if (currentUser?.role === 'demo') {
         setMovements([
@@ -796,10 +798,6 @@ const DetailedStockMovementReport = () => {
     }
   };
 
-  useEffect(() => {
-    fetchData();
-  }, [startDate, endDate, selectedProduct, selectedWarehouse]);
-
   const processedMovements = useMemo(() => {
     let running = openingBalance || 0;
     const prodBalances: Record<string, number> = {};
@@ -926,12 +924,18 @@ const DetailedStockMovementReport = () => {
             <option value="original">الوحدة الأصلية للحركة (كرتونة / قطعة)</option>
           </select>
         </div>
-        <button onClick={fetchData} className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 font-bold h-[42px]">
-            عرض
+        <button
+          onClick={fetchData}
+          disabled={loading}
+          className="flex items-center gap-2 bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 font-bold h-[42px] disabled:opacity-50 transition-colors"
+        >
+          {loading ? <Loader2 className="animate-spin" size={18} /> : <Search size={18} />}
+          عرض
         </button>
       </div>
 
       {/* 📊 بطاقات مؤشرات حركة المخزون التلخيصية (KPI Summary Cards) */}
+      {hasSearched && (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print:grid-cols-3">
         <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 shadow-sm">
           <div className="text-xs font-bold text-emerald-700 mb-1">إجمالي كمية الوارد (IN)</div>
@@ -954,12 +958,18 @@ const DetailedStockMovementReport = () => {
           </div>
         </div>
       </div>
+      )}
 
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden print:shadow-none print:border-none">
         <ReportHeader title="تقرير حركة المخزون التفصيلي" subtitle={`الفترة من ${startDate} إلى ${endDate}`} />
         
         {loading ? (
             <div className="p-12 text-center"><Loader2 className="animate-spin mx-auto text-blue-600" size={32} /></div>
+        ) : !hasSearched ? (
+            <div className="p-12 text-center text-slate-500 flex flex-col items-center gap-2">
+              <Search size={32} className="text-slate-300" />
+              <p className="font-medium">حدد الفلاتر المطلوبة (الفترة، الصنف، المستودع) ثم اضغط على «عرض» لبدء البحث</p>
+            </div>
         ) : processedMovements.length === 0 && openingBalance === 0 ? (
             <div className="p-12 text-center text-slate-500">لا توجد حركات مخزنية في هذه الفترة</div>
         ) : (
