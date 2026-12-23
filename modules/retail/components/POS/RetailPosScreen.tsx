@@ -7,11 +7,15 @@ import { db, offlineService, isValidUUID } from '../../../../services/offlineSer
 import type { CachedProduct } from '../../../../services/offlineService';
 import { secureStorage } from '../../../../utils/securityMiddleware';
 import SupervisorPinModal from './SupervisorPinModal';
-import CashDropModal from './CashDropModal';
+import CashDropModal, {
+  mergeProductIntoReservedItems,
+  calcReservedItemsTotal,
+  buildSelectedLabelsByProductId,
+} from './CashDropModal';
 import PosReturnModal from './PosReturnModal';
 import PosBookingsReportModal from './PosBookingsReportModal';
 import CustodyReceiptModal, { type CustodyReceiptData } from './CustodyReceiptModal';
-import { updatePosBookingStatus, type PosBookingRecord } from '../../services/posBookingsService';
+import { updatePosBookingStatus, type PosBookingRecord, type PosBookingReservedItem } from '../../services/posBookingsService';
 import SupervisorBadgePrintModal from './SupervisorBadgePrintModal';
 import SplitPaymentModal, { SplitPaymentDetails } from './SplitPaymentModal';
 import ScaleConnectModal from './ScaleConnectModal';
@@ -61,7 +65,11 @@ import {
   Percent,
   Ticket,
   CreditCard,
-  Gift
+  Gift,
+  CheckCircle2,
+  PackagePlus,
+  Keyboard,
+  X
 } from 'lucide-react';
 import RetailPosHeader from './RetailPosHeader';
 import RetailPosCartTable from './RetailPosCartTable';
@@ -244,7 +252,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
   const [touchNumpadState, setTouchNumpadState] = useState<{
     isOpen: boolean;
-    mode: 'weight_add' | 'weight_edit' | 'qty_edit' | 'cash_paid' | 'barcode';
+    mode: 'weight_add' | 'weight_edit' | 'qty_edit' | 'cash_paid' | 'barcode' | 'booking_weight_add';
     title: string;
     subtitle?: string;
     initialValue: string;
@@ -262,7 +270,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
   const [touchKeyboardState, setTouchKeyboardState] = useState<{
     isOpen: boolean;
-    mode: 'product_search' | 'customer_search' | 'coupon' | 'item_note';
+    mode: 'product_search' | 'customer_search' | 'coupon' | 'item_note' | 'booking_catalog_search';
     title: string;
     placeholder?: string;
     initialValue: string;
@@ -316,6 +324,9 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
   // 💵 Cash Drop State (سحب النقدية أثناء الوردية)
   const [isCashDropOpen, setIsCashDropOpen] = useState(false);
+  const [isPickingBookingItems, setIsPickingBookingItems] = useState(false);
+  const [bookingReservedItems, setBookingReservedItems] = useState<PosBookingReservedItem[]>([]);
+  const [bookingCatalogSearch, setBookingCatalogSearch] = useState('');
   const [cashDrops, setCashDrops] = useState<Array<{ amount: number; reason: string; receiverName: string; time: string; type?: string }>>([]);
   const [isBookingsModalOpen, setIsBookingsModalOpen] = useState(false);
   const [activePrefillBooking, setActivePrefillBooking] = useState<PosBookingRecord | null>(null);
@@ -827,6 +838,12 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           setIsHeldModalOpen(false);
           return;
         }
+        if (isPickingBookingItems) {
+          e.preventDefault();
+          setIsPickingBookingItems(false);
+          setBookingCatalogSearch('');
+          return;
+        }
         if (!isAnyModalActive) {
           e.preventDefault();
           setSearchQuery('');
@@ -907,7 +924,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
     window.addEventListener('keydown', handleShortcuts);
     return () => window.removeEventListener('keydown', handleShortcuts);
-  }, [activeShift, cart, amountPaid, total, isPrinting, isAnyModalActive, touchNumpadState.isOpen, touchKeyboardState.isOpen, isHeldModalOpen]);
+  }, [activeShift, cart, amountPaid, total, isPrinting, isAnyModalActive, touchNumpadState.isOpen, touchKeyboardState.isOpen, isHeldModalOpen, isPickingBookingItems]);
 
   const fetchTerminalsAndCheckShifts = async () => {
     if (!currentUser) return;
@@ -1427,8 +1444,49 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     await processBarcodeCode(barcodeInput);
   };
 
+  const addProductToBookingItems = (product: CachedProduct, customWeight?: number) => {
+    const unitPrice = getItemEffectivePrice(product);
+    setBookingReservedItems((prev) =>
+      mergeProductIntoReservedItems(prev, product, {
+        weight: customWeight,
+        unitPrice,
+      })
+    );
+  };
+
+  const finishBookingItemPicking = () => {
+    setIsPickingBookingItems(false);
+    setBookingCatalogSearch('');
+  };
+
+  const bookingEstimatedTotal = calcReservedItemsTotal(bookingReservedItems);
+  const bookingSelectedLabels = buildSelectedLabelsByProductId(bookingReservedItems);
+
   // Handle selecting a product from Pastry Touch Catalog or Search Dropdown
   const handleCatalogProductSelect = (product: CachedProduct) => {
+    if (isPickingBookingItems) {
+      if (isWeightProduct(product)) {
+        const initialWeight = scaleReading.connected && scaleReading.weight > 0
+          ? scaleReading.weight.toFixed(3)
+          : '';
+        setTouchNumpadState({
+          isOpen: true,
+          mode: 'booking_weight_add',
+          title: `تحديد وزن للحجز: ${product.name}`,
+          subtitle: `${getItemEffectivePrice(product).toFixed(2)} ${currencySymbol} / كجم`,
+          initialValue: initialWeight,
+          allowDecimal: true,
+          unitLabel: 'كجم',
+          targetProduct: product,
+        });
+        return;
+      }
+      playBeep();
+      addProductToBookingItems(product);
+      showToast(`تمت إضافة "${product.name}" للأصناف المحجوزة`, 'success');
+      return;
+    }
+
     const proceedSelect = () => {
       if (isWeightProduct(product)) {
         const initialWeight = scaleReading.connected && scaleReading.weight > 0
@@ -1646,6 +1704,9 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         }}
         onOpenCashDrop={() => {
           setCashDropPrefillBooking(null);
+          setIsPickingBookingItems(false);
+          setBookingReservedItems([]);
+          setBookingCatalogSearch('');
           setIsCashDropOpen(true);
         }}
         onOpenBookingsReport={() => setIsBookingsModalOpen(true)}
@@ -1673,24 +1734,214 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         />
       ) : (
         /* 🛒 Main Cashier Interface */
-        <div className="pos-workspace print:hidden" data-layout={layoutMode}>
-          {layoutMode === 'pastry_touch' && (
-            <section className="pos-area-catalog" aria-label="كتالوج الأصناف والتصنيفات">
-              <PastryTouchCatalog
-                products={catalogProducts}
-                categories={menuCategories}
-                searchQuery={searchQuery}
-                currencySymbol={currencySymbol}
-                pricingTier={pricingTier}
-                warehouseId={activeWarehouseId}
-                onSelectProduct={handleCatalogProductSelect}
-              />
-            </section>
+        <>
+          {isPickingBookingItems && (
+            <div
+              role="region"
+              aria-label="شريط اختيار الأصناف المحجوزة"
+              className="bg-gradient-to-r from-teal-900 via-emerald-900 to-teal-900 border-b-2 border-teal-400 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-lg print:hidden"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="p-2 rounded-xl bg-teal-500/20 border border-teal-400/50 text-teal-200">
+                  <PackagePlus size={18} />
+                </span>
+                <div>
+                  <div className="text-sm font-black text-white">
+                    وضع اختيار الأصناف المحجوزة (استلام عربون حجز)
+                  </div>
+                  <div className="text-[11px] text-teal-100 font-medium">
+                    اضغط على أزرار الأصناف في شاشة الكاشير لإضافتها للحجز دون التأثير على سلة البيع الحالية
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <span className="px-3 py-1.5 rounded-xl bg-slate-950/60 border border-teal-400/40 text-xs font-black text-teal-200">
+                  {bookingReservedItems.length} صنف • {bookingEstimatedTotal.toFixed(2)} {currencySymbol}
+                </span>
+                <button
+                  type="button"
+                  onClick={finishBookingItemPicking}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
+                >
+                  <CheckCircle2 size={15} />
+                  <span>تأكيد الأصناف والعودة للعربون ({bookingReservedItems.length})</span>
+                </button>
+              </div>
+            </div>
           )}
 
-          {/* Scanned Items & Cart */}
-          <section className="pos-area-cart" aria-label="سلة المشتريات">
-            <RetailPosCartTable
+          <div
+            className="pos-workspace print:hidden"
+            data-layout={isPickingBookingItems ? 'pastry_touch' : layoutMode}
+          >
+            {(layoutMode === 'pastry_touch' || isPickingBookingItems) && (
+              <section className="pos-area-catalog" aria-label="كتالوج الأصناف والتصنيفات">
+                <PastryTouchCatalog
+                  products={catalogProducts}
+                  categories={menuCategories}
+                  searchQuery={isPickingBookingItems ? bookingCatalogSearch : searchQuery}
+                  currencySymbol={currencySymbol}
+                  pricingTier={pricingTier}
+                  warehouseId={activeWarehouseId}
+                  selectedLabelsByProductId={isPickingBookingItems ? bookingSelectedLabels : undefined}
+                  onSelectProduct={handleCatalogProductSelect}
+                />
+              </section>
+            )}
+
+            {/* Scanned Items & Cart OR Reserved Items Picker Panel */}
+            <section className="pos-area-cart" aria-label={isPickingBookingItems ? 'الأصناف المحجوزة المختارة' : 'سلة المشتريات'}>
+              {isPickingBookingItems ? (
+                <div className="h-full flex flex-col bg-slate-950/70 p-3 gap-3 overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <PackagePlus size={18} className="text-teal-400" />
+                      <h2 className="text-sm font-black text-white">الأصناف المحجوزة للحجز</h2>
+                    </div>
+                    <span className="text-xs font-black text-teal-300 bg-teal-950/70 border border-teal-700/60 px-2.5 py-1 rounded-lg">
+                      {bookingReservedItems.length} صنف
+                    </span>
+                  </div>
+
+                  {/* Quick filter for catalog buttons */}
+                  <div className="flex gap-1.5">
+                    <div className="relative flex-1">
+                      <Search size={14} className="absolute right-3 top-2.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={bookingCatalogSearch}
+                        onChange={(e) => setBookingCatalogSearch(e.target.value)}
+                        placeholder="تصفية أزرار الأصناف بالاسم أو الباركود..."
+                        className="w-full pr-8 pl-8 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-white placeholder:text-slate-500 focus:border-teal-400 outline-none"
+                      />
+                      {bookingCatalogSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setBookingCatalogSearch('')}
+                          className="absolute left-2.5 top-2 text-slate-400 hover:text-white"
+                          title="مسح البحث"
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTouchKeyboardState({
+                          isOpen: true,
+                          mode: 'booking_catalog_search',
+                          title: 'تصفية أزرار الأصناف بالحجز',
+                          placeholder: 'اكتب اسم الصنف لتصفية الأزرار...',
+                          initialValue: bookingCatalogSearch,
+                        })
+                      }
+                      className="px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 shrink-0"
+                      title="بحث بكيبورد التاتش"
+                    >
+                      <Keyboard size={15} />
+                    </button>
+                  </div>
+
+                  {/* Selected reserved items list */}
+                  <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar space-y-2 pr-0.5">
+                    {bookingReservedItems.length === 0 ? (
+                      <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center p-4 border-2 border-dashed border-slate-800 rounded-2xl text-slate-400 gap-2">
+                        <PackagePlus size={28} className="text-teal-500/70" />
+                        <p className="text-xs font-bold text-slate-300">
+                          لم يتم اختيار أصناف محجوزة بعد
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          اضغط على أي صنف من أزرار الكاشير لإضافته مباشرة إلى قائمة الحجز
+                        </p>
+                      </div>
+                    ) : (
+                      bookingReservedItems.map((it, idx) => {
+                        const isWeight = it.weight !== undefined;
+                        const lineVal = Number(it.unitPrice || 0) * Number(isWeight ? it.weight : it.quantity);
+                        return (
+                          <div key={`${it.productId}-${idx}`} className="bg-slate-900 border border-slate-800 rounded-xl p-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-black text-white truncate">{it.productName}</div>
+                                <div className="text-[11px] text-slate-400 font-mono">
+                                  {it.unitPrice.toFixed(2)} {currencySymbol} ×{' '}
+                                  {isWeight ? `${Number(it.weight).toFixed(3)} كجم` : `${it.quantity} ${it.uomName || 'قطعة'}`}{' '}
+                                  = <strong className="text-teal-300">{lineVal.toFixed(2)} {currencySymbol}</strong>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBookingReservedItems((prev) =>
+                                      prev.map((row, rIdx) =>
+                                        rIdx !== idx
+                                          ? row
+                                          : isWeight
+                                          ? { ...row, weight: Math.max(0.1, Number(((row.weight || 1) - 0.25).toFixed(3))) }
+                                          : { ...row, quantity: Math.max(1, row.quantity - 1) }
+                                      )
+                                    )
+                                  }
+                                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                                  title="إنقاص"
+                                >
+                                  <Minus size={12} />
+                                </button>
+                                <span className="min-w-[2.5rem] text-center text-xs font-mono font-black text-white">
+                                  {isWeight ? Number(it.weight).toFixed(2) : it.quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBookingReservedItems((prev) =>
+                                      prev.map((row, rIdx) =>
+                                        rIdx !== idx
+                                          ? row
+                                          : isWeight
+                                          ? { ...row, weight: Number(((row.weight || 1) + 0.25).toFixed(3)) }
+                                          : { ...row, quantity: row.quantity + 1 }
+                                      )
+                                    )
+                                  }
+                                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                                  title="زيادة"
+                                >
+                                  <Plus size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBookingReservedItems((prev) => prev.filter((_, rIdx) => rIdx !== idx))
+                                  }
+                                  className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-950/60"
+                                  title="حذف الصنف"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              type="text"
+                              value={it.note || ''}
+                              onChange={(e) =>
+                                setBookingReservedItems((prev) =>
+                                  prev.map((row, rIdx) => (rIdx === idx ? { ...row, note: e.target.value } : row))
+                                )
+                              }
+                              placeholder="ملاحظة خاصة بالصنف (مثال: كتابة الاسم على التورتة)..."
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200 placeholder:text-slate-500 focus:border-teal-500 outline-none"
+                            />
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <RetailPosCartTable
               barcodeInput={barcodeInput}
               setBarcodeInput={setBarcodeInput}
               barcodeInputRef={barcodeInputRef}
@@ -1764,10 +2015,56 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               scaleBarcodeMode={scaleBarcodeMode}
               onChangeScaleBarcodeMode={handleChangeScaleBarcodeMode}
             />
+              )}
           </section>
 
-          {/* Payment & Quick Keys */}
-          <section className="pos-area-payment" aria-label="لوحة الدفع">
+          {/* Payment & Quick Keys OR Booking Picker Summary */}
+          <section className="pos-area-payment" aria-label={isPickingBookingItems ? 'تأكيد أصناف الحجز' : 'لوحة الدفع'}>
+            {isPickingBookingItems ? (
+              <div className="h-full bg-slate-950/80 p-4 flex flex-col justify-between gap-4">
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-2xl bg-teal-950/60 border border-teal-700/60 space-y-1.5">
+                    <div className="text-xs font-black text-teal-300">اختيار أصناف الحجز من الكاشير</div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      اضغط على أزرار الأصناف في الكتالوج لإضافتها إلى استلام العربون. يمكنك تعديل الكميات والأوزان والملاحظات ثم الضغط على زر العودة لإكمال بيانات العربون.
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-slate-400">
+                      <span>عدد الأصناف المختارة:</span>
+                      <strong className="text-white font-mono text-sm">{bookingReservedItems.length}</strong>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-slate-400 border-t border-slate-800 pt-2">
+                      <span>الإجمالي التقديري للأصناف:</span>
+                      <strong className="text-amber-400 font-mono text-base">
+                        {bookingEstimatedTotal.toFixed(2)} {currencySymbol}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={finishBookingItemPicking}
+                    className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-black text-sm shadow-lg flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  >
+                    <CheckCircle2 size={18} />
+                    <span>اعتماد الأصناف والعودة للعربون</span>
+                  </button>
+                  {bookingReservedItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setBookingReservedItems([])}
+                      className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-rose-300 font-bold text-xs transition-all cursor-pointer"
+                    >
+                      مسح كل الأصناف المختارة
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
             <RetailPosPaymentPanel
               selectedCustomer={selectedCustomer}
               setSelectedCustomer={setSelectedCustomer}
@@ -1849,9 +2146,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                 unitLabel: currencySymbol,
               })}
             />
+            )}
           </section>
 
         </div>
+        </>
       )}
 
       {/* ⏸️ Held / Parked Orders Modal */}
@@ -1985,13 +2284,23 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       {/* 💵 Cash Drop Modal */}
       <CashDropModal
         isOpen={isCashDropOpen}
+        isPosPickingMode={isPickingBookingItems}
+        onStartPosPicking={() => setIsPickingBookingItems(true)}
+        reservedItems={bookingReservedItems}
+        onReservedItemsChange={setBookingReservedItems}
         onClose={() => {
           setIsCashDropOpen(false);
+          setIsPickingBookingItems(false);
+          setBookingReservedItems([]);
+          setBookingCatalogSearch('');
           setCashDropPrefillBooking(null);
         }}
         organizationId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id}
         prefillBooking={cashDropPrefillBooking}
         catalogProducts={catalogProducts}
+        categories={menuCategories}
+        pricingTier={pricingTier}
+        warehouseId={activeWarehouseId}
         currencySymbol={currencySymbol}
         onConfirm={async (amt, reason, receiver, payoutType, expenseAccountId, targetAccountId, depositDetails, meta) => {
           const isDeposit = payoutType === 'ADVANCE_DEPOSIT_IN';
@@ -2218,6 +2527,9 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         }}
         onRefundBooking={(booking) => {
           setIsBookingsModalOpen(false);
+          setIsPickingBookingItems(false);
+          setBookingReservedItems([]);
+          setBookingCatalogSearch('');
           setCashDropPrefillBooking(booking);
           setIsCashDropOpen(true);
         }}
@@ -2303,22 +2615,22 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         initialValue={touchNumpadState.initialValue}
         allowDecimal={touchNumpadState.allowDecimal}
         maxDecimalPlaces={
-          touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit'
+          touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' || touchNumpadState.mode === 'booking_weight_add'
             ? 3
             : touchNumpadState.mode === 'cash_paid'
             ? 2
             : 0
         }
         minValue={
-          touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit'
+          touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' || touchNumpadState.mode === 'booking_weight_add'
             ? 0.001
             : touchNumpadState.mode === 'qty_edit'
             ? 1
             : 0
         }
         unitLabel={touchNumpadState.unitLabel}
-        presets={touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' ? PASTRY_WEIGHT_PRESETS : undefined}
-        liveScaleReading={touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' ? scaleReading : undefined}
+        presets={touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' || touchNumpadState.mode === 'booking_weight_add' ? PASTRY_WEIGHT_PRESETS : undefined}
+        liveScaleReading={touchNumpadState.mode === 'weight_add' || touchNumpadState.mode === 'weight_edit' || touchNumpadState.mode === 'booking_weight_add' ? scaleReading : undefined}
         onClose={() => setTouchNumpadState(prev => ({ ...prev, isOpen: false }))}
         onConfirm={(val) => {
           const num = Number(val);
@@ -2329,6 +2641,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           }
           if (touchNumpadState.mode === 'cash_paid' && !isNaN(num) && num >= 0) {
             setAmountPaid(num);
+          } else if (touchNumpadState.mode === 'booking_weight_add' && touchNumpadState.targetProduct && !isNaN(num) && num > 0) {
+            playBeep();
+            addProductToBookingItems(touchNumpadState.targetProduct, num);
+            showToast(`تمت إضافة "${touchNumpadState.targetProduct.name}" (${num.toFixed(3)} كجم) للأصناف المحجوزة`, 'success');
           } else if (touchNumpadState.mode === 'weight_add' && touchNumpadState.targetProduct && !isNaN(num) && num > 0) {
             playBeep();
             addToCart(touchNumpadState.targetProduct, num, 1, 'كجم', undefined, undefined, { skipAgeConfirm: true });
@@ -2362,6 +2678,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         onConfirm={(val) => {
           if (touchKeyboardState.mode === 'product_search') {
             setSearchQuery(val);
+          } else if (touchKeyboardState.mode === 'booking_catalog_search') {
+            setBookingCatalogSearch(val);
           } else if (touchKeyboardState.mode === 'customer_search') {
             setCustomerSearch(val);
           } else if (touchKeyboardState.mode === 'coupon') {

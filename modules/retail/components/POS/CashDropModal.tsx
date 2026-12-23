@@ -4,16 +4,85 @@ import {
   Banknote, Printer, X, AlertCircle, Building2, Landmark, 
   Receipt, PlusCircle, CalendarCheck, RotateCcw, Smartphone, 
   Zap, CreditCard, Phone, Calendar, CheckCircle2, Calculator, Keyboard,
-  Search, PackagePlus, Trash2, Plus, Minus
+  Search, PackagePlus, Trash2, Plus, Minus, LayoutGrid
 } from 'lucide-react';
 import { TouchNumpadModal, TouchKeyboardModal } from './TouchInputModals';
+import PastryTouchCatalog from './PastryTouchCatalog';
 import { useToast } from '../../../../context/ToastContext';
 import { supabase } from '../../../../supabaseClient';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
 import { printHtmlDocument } from '../../../../utils/printHtml';
 import { fetchPosBookings, type PosBookingRecord, type PosBookingReservedItem } from '../../services/posBookingsService';
 import { db, type CachedProduct } from '../../../../services/offlineService';
-import { isWeightProduct } from '../../utils/posProductFilter';
+import { isWeightProduct, type PosCategoryLike } from '../../utils/posProductFilter';
+import type { PricingTier } from '../../hooks/usePosCart';
+
+export function mergeProductIntoReservedItems(
+  prev: PosBookingReservedItem[],
+  product: CachedProduct,
+  options?: { weight?: number; unitPrice?: number }
+): PosBookingReservedItem[] {
+  const isWeight = isWeightProduct(product);
+  const price =
+    options?.unitPrice !== undefined
+      ? options.unitPrice
+      : Number(product.offer_price || 0) > 0
+      ? Number(product.offer_price)
+      : Number(product.sales_price || 0);
+  const addedWeight = options?.weight;
+
+  const idx = prev.findIndex((it) => it.productId === product.id && !it.note);
+  if (idx >= 0) {
+    return prev.map((it, i) => {
+      if (i !== idx) return it;
+      if (isWeight) {
+        const delta = addedWeight !== undefined && addedWeight > 0 ? addedWeight : 0.5;
+        return { ...it, weight: Number(((it.weight || 0) + delta).toFixed(3)) };
+      }
+      return { ...it, quantity: it.quantity + 1 };
+    });
+  }
+
+  return [
+    ...prev,
+    {
+      productId: product.id,
+      productName: product.name,
+      quantity: 1,
+      weight: isWeight ? Number((addedWeight && addedWeight > 0 ? addedWeight : 1).toFixed(3)) : undefined,
+      unitPrice: price,
+      uomName: isWeight ? 'كجم' : (product.uom || product.unit || 'قطعة'),
+      note: undefined,
+    },
+  ];
+}
+
+export function calcReservedItemsTotal(items: PosBookingReservedItem[]): number {
+  return items.reduce(
+    (sum, it) => sum + Number(it.unitPrice || 0) * Number(it.weight !== undefined ? it.weight : it.quantity || 1),
+    0
+  );
+}
+
+export function buildSelectedLabelsByProductId(items: PosBookingReservedItem[]): Record<string, string> {
+  const totals = new Map<string, { qty: number; weight: number; isWeight: boolean }>();
+  for (const it of items) {
+    if (!it.productId) continue;
+    const prev = totals.get(it.productId) || { qty: 0, weight: 0, isWeight: it.weight !== undefined };
+    if (it.weight !== undefined) {
+      prev.isWeight = true;
+      prev.weight += Number(it.weight || 0);
+    } else {
+      prev.qty += Number(it.quantity || 1);
+    }
+    totals.set(it.productId, prev);
+  }
+  const labels: Record<string, string> = {};
+  totals.forEach((v, id) => {
+    labels[id] = v.isWeight ? `${v.weight.toFixed(2)} كجم` : `× ${v.qty}`;
+  });
+  return labels;
+}
 
 export type CashDropPayoutType = 
   | 'EXPENSE' 
@@ -64,6 +133,13 @@ interface CashDropModalProps {
   initialPayoutType?: CashDropPayoutType;
   prefillBooking?: PosBookingRecord | null;
   catalogProducts?: CachedProduct[];
+  categories?: PosCategoryLike[];
+  pricingTier?: PricingTier;
+  warehouseId?: string | null;
+  isPosPickingMode?: boolean;
+  onStartPosPicking?: () => void;
+  reservedItems?: PosBookingReservedItem[];
+  onReservedItemsChange?: (items: PosBookingReservedItem[]) => void;
   currencySymbol?: string;
 }
 
@@ -123,6 +199,13 @@ export default function CashDropModal({
   initialPayoutType,
   prefillBooking,
   catalogProducts = [],
+  categories = [],
+  pricingTier = 'retail',
+  warehouseId = null,
+  isPosPickingMode = false,
+  onStartPosPicking,
+  reservedItems: controlledReservedItems,
+  onReservedItemsChange,
   currencySymbol = 'ج.م'
 }: CashDropModalProps) {
   const { showToast } = useToast();
@@ -147,9 +230,23 @@ export default function CashDropModal({
   const [confirmOverdraft, setConfirmOverdraft] = useState(false);
   const [touchNumpadTarget, setTouchNumpadTarget] = useState<'amount' | 'customerPhone' | null>(null);
   const [touchKeyboardTarget, setTouchKeyboardTarget] = useState<'receiverName' | 'reason' | 'itemSearch' | null>(null);
-  const [reservedItems, setReservedItems] = useState<PosBookingReservedItem[]>([]);
+  const [internalReservedItems, setInternalReservedItems] = useState<PosBookingReservedItem[]>([]);
   const [itemSearchQuery, setItemSearchQuery] = useState<string>('');
   const [fallbackCatalog, setFallbackCatalog] = useState<CachedProduct[]>([]);
+  const [showEmbeddedCatalog, setShowEmbeddedCatalog] = useState(false);
+
+  const reservedItems = controlledReservedItems ?? internalReservedItems;
+  const setReservedItems = React.useCallback(
+    (updater: PosBookingReservedItem[] | ((prev: PosBookingReservedItem[]) => PosBookingReservedItem[])) => {
+      if (onReservedItemsChange) {
+        const next = typeof updater === 'function' ? updater(controlledReservedItems ?? []) : updater;
+        onReservedItemsChange(next);
+      } else {
+        setInternalReservedItems(updater);
+      }
+    },
+    [controlledReservedItems, onReservedItemsChange]
+  );
 
   useEffect(() => {
     setConfirmOverdraft(false);
@@ -177,41 +274,17 @@ export default function CashDropModal({
   }, [availableProducts, itemSearchQuery]);
 
   const reservedItemsEstimatedTotal = React.useMemo(
-    () =>
-      reservedItems.reduce(
-        (sum, it) => sum + Number(it.unitPrice || 0) * Number(it.weight !== undefined ? it.weight : it.quantity || 1),
-        0
-      ),
+    () => calcReservedItemsTotal(reservedItems),
+    [reservedItems]
+  );
+
+  const selectedLabelsByProductId = React.useMemo(
+    () => buildSelectedLabelsByProductId(reservedItems),
     [reservedItems]
   );
 
   const handleAddReservedProduct = (product: CachedProduct) => {
-    const isWeight = isWeightProduct(product);
-    const price = Number(product.offer_price || 0) > 0 ? Number(product.offer_price) : Number(product.sales_price || 0);
-    setReservedItems((prev) => {
-      const idx = prev.findIndex((it) => it.productId === product.id && !it.note);
-      if (idx >= 0) {
-        return prev.map((it, i) =>
-          i === idx
-            ? isWeight
-              ? { ...it, weight: Number(((it.weight || 1) + 0.5).toFixed(3)) }
-              : { ...it, quantity: it.quantity + 1 }
-            : it
-        );
-      }
-      return [
-        ...prev,
-        {
-          productId: product.id,
-          productName: product.name,
-          quantity: 1,
-          weight: isWeight ? 1 : undefined,
-          unitPrice: price,
-          uomName: isWeight ? 'كجم' : (product.uom || product.unit || 'قطعة'),
-          note: undefined,
-        },
-      ];
-    });
+    setReservedItems((prev) => mergeProductIntoReservedItems(prev, product));
     setItemSearchQuery('');
   };
 
@@ -310,7 +383,7 @@ export default function CashDropModal({
     }
   }, [payoutType, prefillBooking]);
 
-  if (!isOpen) return null;
+  if (!isOpen || isPosPickingMode) return null;
 
   const selectedType = PAYOUT_TYPES.find(t => t.value === payoutType)!;
   const isDepositAction = payoutType === 'ADVANCE_DEPOSIT_IN' || payoutType === 'REFUND_DEPOSIT_OUT';
@@ -510,11 +583,19 @@ export default function CashDropModal({
     setDeliveryDate('');
     setReservedItems([]);
     setItemSearchQuery('');
+    setShowEmbeddedCatalog(false);
     setSelectedExpenseAccount('');
     setSelectedTargetAccount('');
     setSelectedRefundBookingId('');
     setDepositPaymentMethod('CASH');
     setPayoutType('VAULT_TRANSFER');
+    onClose();
+  };
+
+  const handleCancelAndClose = () => {
+    setShowEmbeddedCatalog(false);
+    setReservedItems([]);
+    setItemSearchQuery('');
     onClose();
   };
 
@@ -528,7 +609,7 @@ export default function CashDropModal({
             <Banknote size={22} className="text-amber-200" />
             <span>حركات الدرج النقدية والعربونات</span>
           </div>
-          <button onClick={onClose} className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer">
+          <button type="button" onClick={handleCancelAndClose} className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer">
             <X size={20} />
           </button>
         </div>
@@ -750,7 +831,7 @@ export default function CashDropModal({
           {/* ── تحديد الأصناف المحجوزة (أكثر من صنف) عند استلام عربون حجز ── */}
           {payoutType === 'ADVANCE_DEPOSIT_IN' && (
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                   <PackagePlus size={15} className="text-teal-600" />
                   <span>الأصناف المحجوزة (يمكن إضافة أكثر من صنف)</span>
@@ -761,6 +842,21 @@ export default function CashDropModal({
                   </span>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onStartPosPicking) {
+                    onStartPosPicking();
+                  } else {
+                    setShowEmbeddedCatalog(true);
+                  }
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-black text-xs shadow-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <LayoutGrid size={16} />
+                <span>اختيار من أزرار الكاشير (بدون كتابة)</span>
+              </button>
 
               <div className="relative flex gap-1.5">
                 <div className="relative flex-1">
@@ -1093,7 +1189,7 @@ export default function CashDropModal({
           <div className="flex gap-2 pt-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCancelAndClose}
               className="w-1/2 py-2.5 rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50 font-bold text-sm transition-colors cursor-pointer"
             >
               إلغاء
@@ -1165,6 +1261,51 @@ export default function CashDropModal({
           setTouchKeyboardTarget(null);
         }}
       />
+
+      {showEmbeddedCatalog && !onStartPosPicking && (
+        <div
+          className="fixed inset-0 z-[115] bg-slate-950/90 backdrop-blur-sm flex flex-col p-3 sm:p-4"
+          dir="rtl"
+          role="dialog"
+          aria-label="اختيار الأصناف المحجوزة من أزرار الكاشير"
+        >
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl flex-1 min-h-0 flex flex-col overflow-hidden text-slate-100">
+            <div className="p-3.5 bg-gradient-to-r from-teal-800 to-emerald-800 border-b border-teal-500/40 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <LayoutGrid size={18} className="text-teal-200" />
+                <div>
+                  <h3 className="font-black text-sm text-white">اختيار الأصناف المحجوزة من أزرار الكاشير</h3>
+                  <p className="text-[11px] text-teal-100">
+                    اضغط على الصنف لإضافته للحجز ({reservedItems.length} صنف • {reservedItemsEstimatedTotal.toFixed(2)} {currencySymbol})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEmbeddedCatalog(false)}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-sm"
+              >
+                تم — العودة للعربون ({reservedItems.length})
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <PastryTouchCatalog
+                products={availableProducts}
+                categories={categories}
+                searchQuery={itemSearchQuery}
+                currencySymbol={currencySymbol}
+                pricingTier={pricingTier}
+                warehouseId={warehouseId}
+                selectedLabelsByProductId={selectedLabelsByProductId}
+                onSelectProduct={(prod) => {
+                  setReservedItems((prev) => mergeProductIntoReservedItems(prev, prod));
+                  showToast(`تمت إضافة "${prod.name}" للأصناف المحجوزة`, 'success');
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

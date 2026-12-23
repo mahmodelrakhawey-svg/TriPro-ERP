@@ -346,4 +346,94 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
     );
     expect(res.mappings.DELIVERY_EXPENSE).toBe('acc-deliv');
   });
+
+  it('transfers from advance deposit modal to POS item buttons to pick reserved items without typing, preserves form state, and submits them', async () => {
+    render(<RetailPosScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('تورتة شوكولاتة')).toBeDefined();
+    });
+
+    // Open Cash Drop / Deposit modal and choose "استلام عربون حجز"
+    fireEvent.click(screen.getByRole('button', { name: /الدرج والعربون/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /استلام عربون حجز/ }));
+
+    // Fill customer name & deposit amount before picking items from POS buttons
+    fireEvent.change(screen.getByPlaceholderText('الاسم ثلاثي'), { target: { value: 'محمود علي' } });
+    fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '250' } });
+
+    // Click "اختيار من أزرار الكاشير (بدون كتابة)" to jump to POS catalog buttons
+    fireEvent.click(screen.getByRole('button', { name: /اختيار من أزرار الكاشير/ }));
+
+    // Modal should hide and POS booking-picker banner + item buttons should be active
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'شريط اختيار الأصناف المحجوزة' })).toBeDefined();
+    });
+    expect(screen.queryByPlaceholderText('الاسم ثلاثي')).toBeNull();
+
+    // Pick items directly by tapping POS catalog buttons (2x chocolate cake, 1x petit four)
+    const catalogSection = screen.getByRole('region', { name: 'كتالوج الأصناف والتصنيفات' });
+    fireEvent.click(within(catalogSection).getByText('تورتة شوكولاتة'));
+    fireEvent.click(within(catalogSection).getByText('تورتة شوكولاتة'));
+    fireEvent.click(within(catalogSection).getByText('بتي فور مشكل'));
+
+    // Verify badges and estimated total (2*400 + 150 = 950.00)
+    expect(within(catalogSection).getByText('✓ × 2')).toBeDefined();
+    expect(within(catalogSection).getByText('✓ × 1')).toBeDefined();
+    expect(screen.getAllByText(/950\.00/).length).toBeGreaterThanOrEqual(1);
+
+    // Confirm and return to advance deposit modal
+    fireEvent.click(screen.getByRole('button', { name: /تأكيد الأصناف والعودة للعربون/ }));
+
+    // Modal returns with customer name, deposit amount, and picked reserved items preserved
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('الاسم ثلاثي') as HTMLInputElement).value).toBe('محمود علي');
+    });
+    expect((screen.getByPlaceholderText('0.00') as HTMLInputElement).value).toBe('250');
+    expect(screen.getByText(/2 صنف • الإجمالي التقديري: 950\.00 ج\.م/)).toBeDefined();
+
+    // Submit and verify RPC receives the picked reserved items
+    fireEvent.click(screen.getByText('تأكيد وطباعة الإيصال'));
+
+    await waitFor(() => {
+      expect(supabase.rpc).toHaveBeenCalledWith(
+        'record_pos_drawer_transaction',
+        expect.objectContaining({
+          p_transaction_type: 'ADVANCE_DEPOSIT_IN',
+          p_amount: 250,
+          p_custodian_name: 'محمود علي',
+          p_reserved_items: expect.arrayContaining([
+            expect.objectContaining({ productId: 'cake-1', productName: 'تورتة شوكولاتة', quantity: 2 }),
+            expect.objectContaining({ productId: 'sweet-1', productName: 'بتي فور مشكل', quantity: 1 }),
+          ]),
+        })
+      );
+    });
+  }, 15000);
+
+  it('supports standalone embedded POS button catalog inside CashDropModal when onStartPosPicking is omitted', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <CashDropModal
+        isOpen
+        onClose={vi.fn()}
+        onConfirm={onConfirm}
+        currentDrawerTotal={1000}
+        cashierName="كاشير 1"
+        organizationId="org-lenza"
+        initialPayoutType="ADVANCE_DEPOSIT_IN"
+        categories={[{ id: 'cat-torte', name: 'تورت وجاتوهات' }]}
+        catalogProducts={[
+          { id: 'cake-1', name: 'تورتة شوكولاتة', barcode: '1001', sku: 'C1', category_id: 'cat-torte', sales_price: 400, stock: 5, cost: 200 },
+        ]}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /اختيار من أزرار الكاشير/ }));
+    const catalogDialog = screen.getByRole('dialog', { name: 'اختيار الأصناف المحجوزة من أزرار الكاشير' });
+    fireEvent.click(within(catalogDialog).getByText('تورتة شوكولاتة'));
+    fireEvent.click(within(catalogDialog).getByRole('button', { name: /تم — العودة للعربون/ }));
+
+    expect(screen.getByText(/1 صنف • الإجمالي التقديري: 400\.00 ج\.م/)).toBeDefined();
+  });
 });

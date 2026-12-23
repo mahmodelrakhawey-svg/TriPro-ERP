@@ -37,6 +37,7 @@ export interface PastryTouchCatalogProps {
   pricingTier: PricingTier;
   warehouseId?: string | null;
   onSelectProduct: (product: CachedProduct) => void;
+  selectedLabelsByProductId?: Record<string, string>;
 }
 
 function getPastryCategoryIcon(name: string) {
@@ -72,6 +73,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
   pricingTier,
   warehouseId,
   onSelectProduct,
+  selectedLabelsByProductId,
 }) => {
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
 
@@ -406,6 +408,7 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
               const isStopped86 = Boolean((product as any).is_86);
               const isLowStock = hasStockData && availableStock > 0 && availableStock <= 5;
               const isOutOfStock = hasStockData && availableStock <= 0;
+              const selectedBadgeLabel = product.id ? selectedLabelsByProductId?.[product.id] : undefined;
 
               return (
                 <button
@@ -416,6 +419,8 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
                   className={`pos-product-card group relative text-right border rounded-2xl flex flex-col justify-between transition-all shadow-sm ${
                     isStopped86
                       ? 'bg-slate-900/40 border-rose-900/50 opacity-55 cursor-not-allowed'
+                      : selectedBadgeLabel
+                      ? 'bg-teal-950/60 hover:bg-teal-900/60 active:scale-[0.98] border-teal-400 ring-2 ring-teal-400/50'
                       : 'bg-slate-900 hover:bg-slate-800/90 active:scale-[0.98] border-slate-800 hover:border-amber-500/60'
                   }`}
                 >
@@ -436,6 +441,11 @@ export const PastryTouchCatalog: React.FC<PastryTouchCatalogProps> = ({
                     </div>
 
                     <div className="flex flex-col items-end gap-0.5 min-w-0">
+                      {selectedBadgeLabel && (
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-teal-500 text-slate-950 shadow-xs whitespace-nowrap">
+                          ✓ {selectedBadgeLabel}
+                        </span>
+                      )}
                       {weighed && (
                         <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-950 text-emerald-300 border border-emerald-800/60 whitespace-nowrap">
                           ⚖️ وزن
