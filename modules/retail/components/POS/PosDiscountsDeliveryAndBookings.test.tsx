@@ -272,6 +272,60 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
     });
   }, 15000);
 
+  it('allows entering the 4-digit supervisor PIN via touch keypad when selecting a discount', async () => {
+    render(<RetailPosScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('تورتة شوكولاتة')).toBeDefined();
+    });
+
+    // Add item worth 400 EGP
+    fireEvent.click(screen.getByText('تورتة شوكولاتة'));
+
+    // Pick 10% discount
+    fireEvent.click(screen.getByRole('button', { name: /خصم نسبة/ }));
+    const discountDialog = screen.getByRole('dialog', { name: 'قائمة نسب الخصم' });
+    fireEvent.click(within(discountDialog).getByRole('button', { name: /خصم 10%$/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText('تسجيل المسؤول عن الخصم (10%)')).toBeDefined();
+    });
+
+    // Pick approver via touch button
+    fireEvent.click(screen.getByRole('button', { name: 'أحمد المشرف' }));
+
+    const keypad = screen.getByRole('group', { name: 'لوحة أرقام رمز المشرف' });
+    // Tap wrong digit, backspace, tap full wrong PIN, check error & reset, then tap 4-8-2-9
+    fireEvent.click(within(keypad).getByRole('button', { name: '1' }));
+    fireEvent.click(within(keypad).getByRole('button', { name: '2' }));
+    fireEvent.click(within(keypad).getByRole('button', { name: /حذف/ }));
+    expect(screen.getByText('1/4')).toBeDefined();
+
+    fireEvent.click(within(keypad).getByRole('button', { name: 'مسح' }));
+    expect(screen.getByText('0/4')).toBeDefined();
+
+    // Enter wrong 4-digit PIN via touch keypad
+    for (const digit of ['1', '1', '1', '1']) {
+      fireEvent.click(within(keypad).getByRole('button', { name: digit }));
+    }
+    expect(screen.getByText('4/4')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'اعتماد الخصم (10%)' }));
+    expect(screen.getByText('رمز تصريح المشرف (PIN) غير صحيح')).toBeDefined();
+    expect(screen.getByText('0/4')).toBeDefined();
+
+    // Enter valid 4-digit PIN (4829) via touch keypad only
+    for (const digit of ['4', '8', '2', '9']) {
+      fireEvent.click(within(keypad).getByRole('button', { name: digit }));
+    }
+    expect(screen.getByText('4/4')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'اعتماد الخصم (10%)' }));
+
+    // 400 - 10% (40) = 360.00 EGP
+    await waitFor(() => {
+      expect(screen.getByText('360.00 ج.م')).toBeDefined();
+    });
+  }, 15000);
+
   it('allows selecting multiple reserved items inside advance deposit booking modal', async () => {
     const onConfirm = vi.fn();
     render(
