@@ -64,8 +64,9 @@ export default function SplitPaymentModal({
   >(null);
 
   // حساب النقاط المتاحة للعميل (مثال: كل نقطة = 1 جنيه)
+  // totalAmount القادم من شاشة الكاشير مخصوم منه الكوبون مسبقاً
   const customerPoints = selectedCustomer?.loyalty_points || 0;
-  const maxLoyaltyValue = Math.min(customerPoints, totalAmount - couponDiscount);
+  const maxLoyaltyValue = Math.max(0, Math.min(customerPoints, totalAmount));
 
   // جلب الحجوزات غير المنفذة لربطها عند استهلاك العربون
   useEffect(() => {
@@ -75,10 +76,10 @@ export default function SplitPaymentModal({
       .catch(() => setPendingBookings([]));
   }, [isOpen, orgId]);
 
-  // إعادة ضبط القيم عند الفتح
+  // إعادة ضبط القيم عند الفتح (totalAmount مخصوم منه الكوبون بالفعل في شاشة الكاشير)
   useEffect(() => {
     if (isOpen) {
-      const netTotal = Math.max(0, totalAmount - couponDiscount);
+      const netTotal = Math.max(0, totalAmount);
       const initialDep = prefillBooking ? Math.min(netTotal, Number(prefillBooking.amount || 0)) : 0;
       const initialCash = Math.max(0, Number((netTotal - initialDep).toFixed(2)));
       setDeposit(initialDep);
@@ -91,7 +92,7 @@ export default function SplitPaymentModal({
       setCredit(0);
       setLoyalty(0);
     }
-  }, [isOpen, totalAmount, couponDiscount, prefillBooking]);
+  }, [isOpen, totalAmount, prefillBooking]);
 
   if (!isOpen) return null;
 
@@ -101,8 +102,7 @@ export default function SplitPaymentModal({
                     Number(wallet || 0) + 
                     Number(deposit || 0) + 
                     Number(credit || 0) + 
-                    Number(loyalty || 0) + 
-                    Number(couponDiscount || 0);
+                    Number(loyalty || 0);
 
   const remaining = Math.max(0, Number((totalAmount - totalPaid).toFixed(2)));
   const isFullyCovered = totalPaid >= totalAmount - 0.01;
@@ -231,7 +231,7 @@ export default function SplitPaymentModal({
             <div className="p-3 bg-amber-950/30 border border-amber-800/50 rounded-xl flex items-center justify-between text-amber-300 text-sm font-bold">
               <div className="flex items-center gap-2">
                 <Percent size={16} />
-                <span>كوبون خصم مفعّل: <code className="bg-amber-900/60 px-1.5 py-0.5 rounded font-mono">{couponCode}</code></span>
+                <span>كوبون خصم مفعّل (مخصوم مسبقاً من الإجمالي): <code className="bg-amber-900/60 px-1.5 py-0.5 rounded font-mono">{couponCode}</code></span>
               </div>
               <span className="font-mono font-black">-{couponDiscount.toFixed(2)} {currencySymbol}</span>
             </div>

@@ -25,16 +25,30 @@ export interface ShiftSummaryData {
   [key: string]: any;
 }
 
+function filterShiftCashReturnRows(rows: Record<string, any>[], shiftId?: string): number {
+  return rows
+    .filter((r) => {
+      const status = String(r.status || '').toLowerCase();
+      if (status === 'cancelled' || status === 'rejected' || status === 'void') return false;
+      if (shiftId && r.shift_id && String(r.shift_id) !== String(shiftId)) return false;
+      const refundMethod = String(r.refund_method || '').toUpperCase();
+      if (refundMethod === 'STORE_CREDIT') return false;
+      if (refundMethod === 'CASH') return true;
+      return !r.notes || String(r.notes).includes('نقدي') || String(r.notes).includes('CASH');
+    })
+    .reduce((sum, r) => sum + Number(r.total_amount || 0), 0);
+}
+
 /**
  * جلب وتحديث الموقف المالي اللحظي للدرج أثناء عمل الكاشير
  */
 export async function getLiveShiftFinancials(
   supabase: SupabaseClient,
-  shift: { id: string; opening_balance?: number; start_time?: string },
+  shift: { id: string; opening_balance?: number; opening_float?: number; start_time?: string },
   userId: string,
   cashDropsTotal: number
 ): Promise<ShiftFinancialsResult> {
-  const openingBal = Number(shift.opening_balance) || 0;
+  const openingBal = Number(shift.opening_balance ?? shift.opening_float ?? 0) || 0;
   let cashSales = 0;
   let cashReturns = 0;
 
@@ -107,12 +121,12 @@ export async function getLiveShiftFinancials(
         .reduce((sum: number, o: Record<string, any>) => sum + Number(o.grand_total || 0), 0);
     }
 
-    // 2. التحقق من المرتجعات النقدية بشكل صريح لضمان الدقة
+    // 2. التحقق من المرتجعات النقدية كخيار احتياطي فقط إذا تعذر جلبها من RPC
     if (cashReturns === 0 && userId && isValidUUID(userId)) {
       try {
         let retQuery: Record<string, any> = supabase
           .from('sales_returns')
-          .select('total_amount, notes, user_id, created_at')
+          .select('total_amount, notes, user_id, shift_id, refund_method, status, created_at')
           .eq('user_id', userId);
 
         if (shift.start_time) {
@@ -123,12 +137,7 @@ export async function getLiveShiftFinancials(
         const safeRetRows = Array.isArray(retRows) ? retRows : [];
 
         if (safeRetRows.length > 0) {
-          cashReturns = safeRetRows
-            .filter((r: Record<string, any>) => {
-              const isCash = !r.notes || r.notes.includes('نقدي') || r.notes.includes('CASH');
-              return isCash;
-            })
-            .reduce((sum: number, r: Record<string, any>) => sum + Number(r.total_amount || 0), 0);
+          cashReturns = filterShiftCashReturnRows(safeRetRows, shift.id);
         }
       } catch (e) {
         logger.warn('Could not query sales_returns for shift balance:', e);
@@ -159,11 +168,11 @@ export async function getLiveShiftFinancials(
  */
 export async function calculateClosingShiftSummary(
   supabase: SupabaseClient,
-  shift: { id: string; opening_balance?: number; start_time?: string },
+  shift: { id: string; opening_balance?: number; opening_float?: number; start_time?: string },
   userId: string,
   cashDropsTotal: number
 ): Promise<{ summary: ShiftSummaryData; calculatedExpectedCash: number }> {
-  const openingBal = Number(shift.opening_balance) || 0;
+  const openingBal = Number(shift.opening_balance ?? shift.opening_float ?? 0) || 0;
 
   // 🛡️ إذا كان معرّف الوردية محلي/أوفلاين أو غير صالح كـ UUID، نحسب ملخص الإغلاق من Dexie
   if (!shift?.id || !isValidUUID(shift.id)) {
@@ -199,13 +208,14 @@ export async function calculateClosingShiftSummary(
     p_shift_id: shift.id
   });
 
-  // 2. التحقق من المرتجعات النقدية
-  let detectedCashReturns = Number(data?.cash_returns) || 0;
-  if (userId && isValidUUID(userId)) {
+  // 2. التحقق من المرتجعات النقدية كمسار احتياطي فقط إذا لم يرجع RPC قيمة cash_returns لتفادي تضاربها مع expected_cash
+  const hasRpcCashReturns = !error && data?.cash_returns !== undefined && data?.cash_returns !== null;
+  let detectedCashReturns = hasRpcCashReturns ? (Number(data?.cash_returns) || 0) : 0;
+  if (!hasRpcCashReturns && userId && isValidUUID(userId)) {
     try {
       let retQuery: DynamicQuery = supabase
         .from('sales_returns')
-        .select('total_amount, notes, user_id, created_at')
+        .select('total_amount, notes, user_id, shift_id, refund_method, status, created_at')
         .eq('user_id', userId);
 
       if (shift.start_time) {
@@ -216,9 +226,7 @@ export async function calculateClosingShiftSummary(
       const safeRetRows = Array.isArray(retRows) ? retRows : [];
 
       if (safeRetRows.length > 0) {
-        detectedCashReturns = safeRetRows
-          .filter((r: Record<string, any>) => !r.notes || r.notes.includes('نقدي') || r.notes.includes('CASH'))
-          .reduce((sum: number, r: Record<string, any>) => sum + Number(r.total_amount || 0), 0);
+        detectedCashReturns = filterShiftCashReturnRows(safeRetRows, shift.id);
       }
     } catch (reErr) {
       logger.warn('Could not query sales_returns for shift close:', reErr);

@@ -617,4 +617,48 @@ describe('Pastry POS Touch & Component Enhancements', () => {
     expect(supabase.rpc).not.toHaveBeenCalledWith('restock_pos_return_item', expect.anything());
     expect(onSuccess).not.toHaveBeenCalled();
   });
+
+  it('SplitPaymentModal does not double-subtract couponDiscount when totalAmount already reflects coupon', () => {
+    const onConfirm = vi.fn();
+    render(
+      <SplitPaymentModal
+        isOpen
+        onClose={vi.fn()}
+        totalAmount={450} // 500 - 50 coupon already deducted
+        couponDiscount={50}
+        couponCode="LENZA50"
+        selectedCustomer={null}
+        currencySymbol="ج.م"
+        onConfirm={onConfirm}
+      />
+    );
+
+    // Initial cash should equal full 450 (NOT 400!), and submitting collects all 450
+    fireEvent.click(screen.getByText(/تأكيد الدفع المتعدد \(450\.00/));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm.mock.calls[0][0]).toMatchObject({
+      cash: 450,
+      couponDiscount: 50,
+    });
+  });
+
+  it('SupervisorPinModal refuses default 1234 fallback when custom PIN is not configured', () => {
+    const onSuccess = vi.fn();
+    render(
+      <SupervisorPinModal
+        isOpen
+        onClose={vi.fn()}
+        onSuccess={onSuccess}
+        actionTitle="إلغاء صنف"
+      />
+    );
+
+    for (const ch of '1234') {
+      fireEvent.click(screen.getByRole('button', { name: ch }));
+    }
+    const confirmBtn = screen.getByText('تأكيد الصلاحية') as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+    fireEvent.click(confirmBtn);
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
 });

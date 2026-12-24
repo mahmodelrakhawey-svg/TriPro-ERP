@@ -1,5 +1,5 @@
 import { logger } from '../utils/logger';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useToast } from '../context/ToastContext';
 import { offlineService, db } from '../services/offlineService';
 import { Wifi, WifiOff, UploadCloud, AlertCircle, Loader2, Trash2 } from 'lucide-react';
@@ -9,6 +9,7 @@ export const OfflineSyncProvider = () => {
   const { showToast } = useToast();
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
+  const isSyncingRef = useRef(false);
 
   const pendingCount = useLiveQuery(
     async () => {
@@ -61,13 +62,15 @@ export const OfflineSyncProvider = () => {
     };
 
     const triggerSync = async () => {
-      if (isSyncing) return;
+      if (isSyncingRef.current) return;
+      isSyncingRef.current = true;
       setIsSyncing(true);
       try {
         await offlineService.processQueue();
       } catch (err) {
         logger.error("Sync process crashed:", err);
       } finally {
+        isSyncingRef.current = false;
         setIsSyncing(false);
       }
     };
@@ -82,7 +85,7 @@ export const OfflineSyncProvider = () => {
       window.removeEventListener('offline', handleOffline);
       clearInterval(interval);
     };
-  }, [showToast, isSyncing]);
+  }, [showToast]);
 
   const clearQueue = async () => {
     if (window.confirm('⚠️ هل أنت متأكد من حذف جميع العمليات والطلبات المعلقة؟\nسيتم حذفها نهائياً.')) {

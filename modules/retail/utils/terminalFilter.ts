@@ -33,6 +33,5 @@ export function filterTerminalsForUser<T extends PosTerminalCandidate>(
   if (allowedIds.length === 0) return terminals;
 
   const allowedSet = new Set(allowedIds);
-  const matched = terminals.filter((term) => Boolean(term.cash_account_id && allowedSet.has(term.cash_account_id)));
-  return matched.length > 0 ? matched : terminals;
+  return terminals.filter((term) => Boolean(term.cash_account_id && allowedSet.has(term.cash_account_id)));
 }

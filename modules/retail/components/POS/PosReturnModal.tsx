@@ -23,6 +23,8 @@ interface ReturnItem {
   sku?: string;
   barcode?: string;
   sold_qty: number;
+  previously_returned_qty?: number;
+  remaining_qty: number;
   return_qty: number;
   unit_price: number;
   total_price: number;
@@ -102,10 +104,59 @@ export default function PosReturnModal({
     }
   };
 
-  const setupOrderForReturn = (order: Record<string, any>) => {
+  const fetchPreviouslyReturnedMap = async (order: Record<string, any>): Promise<Record<string, number>> => {
+    const returnedByProduct: Record<string, number> = {};
+    if (!orgId) return returnedByProduct;
+    try {
+      const orderNum = String(order.order_number || '').trim();
+      const safeNum = orderNum.replace(/[,%()]/g, '').trim();
+      let query: Record<string, any> = supabase
+        .from('sales_returns')
+        .select('id, original_invoice_id, notes, status, sales_return_items(product_id, quantity)')
+        .eq('organization_id', orgId);
+
+      if (!order.is_pos_order && order.id) {
+        query = query.eq('original_invoice_id', order.id);
+      } else if (safeNum) {
+        query = query.ilike('notes', `%${safeNum}%`);
+      }
+
+      const { data: priorReturns } = await query.limit(50);
+      const rows = Array.isArray(priorReturns) ? priorReturns : [];
+      const orderTokenRegex = safeNum
+        ? new RegExp(`(?:^|\\s)${safeNum.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|\\s)`)
+        : null;
+
+      for (const ret of rows) {
+        const retStatus = String(ret?.status || '').toLowerCase();
+        if (retStatus === 'cancelled' || retStatus === 'rejected' || retStatus === 'void') continue;
+        const matchesInvoice = !order.is_pos_order
+          ? String(ret?.original_invoice_id || '') === String(order.id || '')
+          : Boolean(orderTokenRegex && orderTokenRegex.test(String(ret?.notes || '')));
+        if (!matchesInvoice) continue;
+
+        const retItems = Array.isArray(ret?.sales_return_items) ? ret.sales_return_items : [];
+        for (const rit of retItems) {
+          const pid = String(rit?.product_id || '');
+          const qty = Number(rit?.quantity || 0);
+          if (pid && qty > 0) {
+            returnedByProduct[pid] = Number(((returnedByProduct[pid] || 0) + qty).toFixed(3));
+          }
+        }
+      }
+    } catch (e) {
+      logger.warn('Could not load previously returned quantities:', e);
+    }
+    return returnedByProduct;
+  };
+
+  const setupOrderForReturn = async (order: Record<string, any>) => {
     setOriginalInvoice(order);
+    const returnedByProduct = await fetchPreviouslyReturnedMap(order);
     const items: ReturnItem[] = (order.order_items || []).map((it: Record<string, any>) => {
       const soldQty = Number(it.quantity || 1);
+      const prevReturned = Number(returnedByProduct[String(it.product_id || '')] || 0);
+      const remainingQty = Math.max(0, Number((soldQty - prevReturned).toFixed(3)));
       const weightFlag = Boolean(
         (it.products && isWeightProduct(it.products)) || !Number.isInteger(soldQty)
       );
@@ -120,6 +171,8 @@ export default function PosReturnModal({
         sku: it.products?.sku || '',
         barcode: it.products?.barcode || '',
         sold_qty: soldQty,
+        previously_returned_qty: prevReturned,
+        remaining_qty: remainingQty,
         return_qty: 0,
         unit_price: Number(it.unit_price || 0),
         total_price: 0,
@@ -177,23 +230,27 @@ export default function PosReturnModal({
         }
       }
 
-      // C. Flexible partial search in order_number or notes (WITHOUT invalid UUID casting)
+      // C. Flexible partial search in order_number or notes (WITHOUT invalid UUID casting or PostgREST operator injection)
       if (!foundOrder) {
-        const cleanNum = q.replace(/[^a-zA-Z0-9]/g, '');
-        const { data: fuzzyOrders } = await supabase
-          .from('orders')
-          .select('*, order_items(*, products(name, sku, barcode, sales_price, is_scale_item, unit, uom))')
-          .eq('organization_id', orgId)
-          .or(`order_number.ilike.%${q}%,order_number.ilike.%${cleanNum}%,notes.ilike.%${q}%`)
-          .order('created_at', { ascending: false })
-          .limit(1);
+        const cleanNum = q.replace(/[^a-zA-Z0-9-]/g, '');
+        const safeQ = q.replace(/[,%()]/g, ' ').trim();
+        const searchTerm = safeQ || cleanNum;
+        if (searchTerm) {
+          const { data: fuzzyOrders } = await supabase
+            .from('orders')
+            .select('*, order_items(*, products(name, sku, barcode, sales_price, is_scale_item, unit, uom))')
+            .eq('organization_id', orgId)
+            .or(`order_number.ilike.%${searchTerm}%,order_number.ilike.%${cleanNum || searchTerm}%,notes.ilike.%${searchTerm}%`)
+            .order('created_at', { ascending: false })
+            .limit(1);
 
-        if (fuzzyOrders && fuzzyOrders.length > 0) {
-          foundOrder = {
-            ...fuzzyOrders[0],
-            is_pos_order: true,
-            total_amount: fuzzyOrders[0].grand_total ?? fuzzyOrders[0].total_amount ?? 0
-          };
+          if (fuzzyOrders && fuzzyOrders.length > 0) {
+            foundOrder = {
+              ...fuzzyOrders[0],
+              is_pos_order: true,
+              total_amount: fuzzyOrders[0].grand_total ?? fuzzyOrders[0].total_amount ?? 0
+            };
+          }
         }
       }
 
@@ -279,7 +336,7 @@ export default function PosReturnModal({
         return;
       }
 
-      setupOrderForReturn(foundOrder);
+      await setupOrderForReturn(foundOrder);
     } catch (err) {
       showToast('خطأ أثناء البحث عن الفاتورة: ' + err.message, 'error');
     } finally {
@@ -292,7 +349,7 @@ export default function PosReturnModal({
       const copy = [...prev];
       const item = copy[index];
       if (!item) return prev;
-      const maxQty = item.sold_qty;
+      const maxQty = item.remaining_qty ?? item.sold_qty;
       const safeNum = Number.isFinite(qty) ? qty : 0;
       const clamped = Math.max(0, Math.min(maxQty, safeNum));
       const validQty = item.is_weight
@@ -309,11 +366,14 @@ export default function PosReturnModal({
 
   const rawReturnSubtotal = itemsToReturn.reduce((sum, it) => sum + (it.return_qty * it.unit_price), 0);
   const originalItemsRawTotal = itemsToReturn.reduce((sum, it) => sum + (it.sold_qty * it.unit_price), 0);
+  const originalDeliveryFee = Number(originalInvoice?.delivery_fee || 0);
   const originalGrandTotal = Number(originalInvoice?.grand_total ?? originalInvoice?.total_amount ?? originalItemsRawTotal);
+  // استبعاد رسوم التوصيل عند حساب معامل خصم/ضريبة المرتجع حتى لا تُرد رسوم التوصيل ضمنياً
+  const originalGoodsGrandTotal = Math.max(0, originalGrandTotal - originalDeliveryFee);
   const originalTaxTotal = Number(originalInvoice?.total_tax ?? originalInvoice?.tax ?? 0);
   const refundMultiplier =
-    originalItemsRawTotal > 0 && originalGrandTotal > 0 && Math.abs(originalGrandTotal - originalItemsRawTotal) > 0.01
-      ? originalGrandTotal / originalItemsRawTotal
+    originalItemsRawTotal > 0 && originalGoodsGrandTotal > 0 && Math.abs(originalGoodsGrandTotal - originalItemsRawTotal) > 0.01
+      ? originalGoodsGrandTotal / originalItemsRawTotal
       : 1;
   const totalRefund = Math.round(((rawReturnSubtotal * refundMultiplier) + Number.EPSILON) * 100) / 100;
   const proportionalTax =
@@ -325,6 +385,12 @@ export default function PosReturnModal({
   const handleConfirmReturn = async () => {
     if (totalReturnUnits === 0) {
       showToast('يرجى تحديد كمية صنف واحد على الأقل للإرجاع', 'error');
+      return;
+    }
+
+    const overReturned = itemsToReturn.find(it => it.return_qty > ((it.remaining_qty ?? it.sold_qty) + 0.0005));
+    if (overReturned) {
+      showToast(`الكمية المطلوب إرجاعها للصنف (${overReturned.name}) تتجاوز الرصيد المتاح للإرجاع!`, 'error');
       return;
     }
 
@@ -679,6 +745,11 @@ export default function PosReturnModal({
                             سعر البيع: {item.unit_price.toFixed(2)} ج.م | المباع:{' '}
                             {item.is_weight ? Number(item.sold_qty).toFixed(3) : item.sold_qty}{' '}
                             {item.unit_label || ''}
+                            {(item.previously_returned_qty || 0) > 0 && (
+                              <span className="text-rose-600 font-bold">
+                                {' '}| تم إرجاع: {item.is_weight ? Number(item.previously_returned_qty).toFixed(3) : item.previously_returned_qty} (المتبقي: {item.is_weight ? Number(item.remaining_qty).toFixed(3) : item.remaining_qty})
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -697,15 +768,16 @@ export default function PosReturnModal({
                               type="number"
                               step={item.is_weight ? '0.001' : '1'}
                               min="0"
-                              max={item.sold_qty}
+                              max={item.remaining_qty}
                               value={item.return_qty}
                               onChange={e => handleQtyChange(idx, parseFloat(e.target.value) || 0)}
                               className="w-16 text-center font-bold text-sm py-1 border-x border-slate-200 outline-none"
                             />
                             <button
                               type="button"
+                              disabled={item.return_qty >= item.remaining_qty}
                               onClick={() => handleQtyChange(idx, item.return_qty + stepDelta)}
-                              className="px-2.5 py-1 text-slate-600 hover:bg-slate-100 font-bold"
+                              className="px-2.5 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 font-bold"
                             >
                               +
                             </button>

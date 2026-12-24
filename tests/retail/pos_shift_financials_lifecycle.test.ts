@@ -123,4 +123,34 @@ describe('🛒 POS Shift Financials Lifecycle (حسابات نقدية ومطا�
     const variance = actualCashCounted - calculatedExpectedCash;
     expect(variance).toBe(-50);
   });
+
+  it('تعتمد calculateClosingShiftSummary قيمة RPC cash_returns وتدعم opening_float للوردية الأوفلاين', async () => {
+    const mockSupabase: any = {
+      rpc: vi.fn().mockResolvedValue({
+        data: {
+          opening_balance: 500,
+          total_sales: 1000,
+          cash_sales: 1000,
+          card_sales: 0,
+          cash_returns: 100,
+          cash_drops: 0,
+          expected_cash: 1400
+        },
+        error: null
+      }),
+      from: vi.fn()
+    };
+
+    const { summary, calculatedExpectedCash } = await calculateClosingShiftSummary(
+      mockSupabase,
+      { id: mockValidShiftId, opening_float: 500, start_time: '2026-10-30T09:00:00Z' },
+      mockUserId,
+      0
+    );
+
+    expect(summary.opening_balance).toBe(500);
+    expect(summary.cash_returns).toBe(100);
+    expect(calculatedExpectedCash).toBe(1400);
+    expect(mockSupabase.from).not.toHaveBeenCalled();
+  });
 });

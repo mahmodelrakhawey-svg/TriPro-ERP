@@ -30,7 +30,8 @@ export default function SupervisorPinModal({
 
   const configuredPin = (expectedPin || '').trim();
   const isDefaultFallbackPin = configuredPin.length < 4;
-  const activeExpectedPin = isDefaultFallbackPin ? '1234' : configuredPin;
+  // منع استخدام كلمة مرور افتراضية ثابتة (1234) عند عدم ضبط رمز المشرف في الإعدادات المالية
+  const activeExpectedPin = isDefaultFallbackPin ? '' : configuredPin;
 
   // Auto-focus barcode scanner input on open
   useEffect(() => {
@@ -79,6 +80,9 @@ export default function SupervisorPinModal({
   };
 
   const validateCode = (codeToTest: string) => {
+    if (isDefaultFallbackPin || !activeExpectedPin) {
+      return false;
+    }
     // Clean string from scanned prefixes like SUP- or SUPERVISOR-
     const cleaned = codeToTest.trim().toUpperCase().replace(/^(SUP-|SUPERVISOR-|PIN-)/i, '');
     if (cleaned === activeExpectedPin || codeToTest.trim() === activeExpectedPin) {
@@ -165,7 +169,7 @@ export default function SupervisorPinModal({
             {isDefaultFallbackPin && (
               <div className="mb-2.5 px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold flex items-center gap-1.5">
                 <AlertTriangle size={14} className="shrink-0 text-amber-600" />
-                <span>رمز المشرف المخصص غير مضبوط؛ يُرجى تعيين رمز سري خاص من الإعدادات المالية.</span>
+                <span>رمز المشرف المخصص غير مضبوط؛ لن تُقبل موافقة المشرف حتى يتم تعيين رمز سري خاص من الإعدادات المالية.</span>
               </div>
             )}
             <div className={`flex items-center justify-center gap-3 h-12 rounded-xl border-2 transition-all ${
@@ -234,7 +238,7 @@ export default function SupervisorPinModal({
             <button
               type="button"
               onClick={() => handleVerify()}
-              disabled={pin.length < 4}
+              disabled={isDefaultFallbackPin || pin.length < 4}
               className="w-1/2 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold text-sm shadow-md transition-all active:scale-98"
             >
               تأكيد الصلاحية

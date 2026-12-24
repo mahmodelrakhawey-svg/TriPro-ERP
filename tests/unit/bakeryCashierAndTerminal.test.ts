@@ -153,9 +153,9 @@ describe('POS Terminal Filtering via Allowed Treasuries', () => {
     ).toHaveLength(2);
   });
 
-  it('falls back to all active terminals if allowed_treasury_ids matches none', () => {
+  it('blocks access across unmatched branches when allowed_treasury_ids matches none (fail-closed)', () => {
     expect(
       filterTerminalsForUser(terminals, { role: 'bakery_cashier', allowed_treasury_ids: ['acc-unmatched'] })
-    ).toHaveLength(2);
+    ).toHaveLength(0);
   });
 });

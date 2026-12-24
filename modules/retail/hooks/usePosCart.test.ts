@@ -423,5 +423,36 @@ describe('Pastry POS Product Filtering, Cart Lines, Tax & Offline Checkout', () 
       expect(queued.items[0].notes).toBe('كل عام وأنتم بخير');
       expect(queued.items[0].unit_cost).toBe(220);
     });
+
+    it('defaults getScaleBarcodeMode to PRICE when unset and resolves <= 300 EGP price-embedded labels cleanly', async () => {
+      window.localStorage.clear();
+      expect(getScaleBarcodeMode()).toBe('PRICE');
+
+      (db.products.toArray as any).mockResolvedValue([
+        {
+          id: 'inactive-104',
+          name: 'صنف معطل',
+          plu_number: 104,
+          scale_prefix: '20',
+          sales_price: 550,
+          is_scale_item: true,
+          is_active: false,
+        },
+        {
+          id: 'baklava-104',
+          name: 'بقلاوة أساور فستق',
+          plu_number: 104,
+          scale_prefix: '20',
+          sales_price: 500,
+          is_scale_item: true,
+          is_active: true,
+        },
+      ]);
+
+      // 20 00104 15000 0 -> 150.00 <= 300 (would be misread as 15kg if default was WEIGHT)
+      const res = await resolveScannedBarcode('2000104150000', 'org-1');
+      expect(res.matchedProduct?.id).toBe('baklava-104');
+      expect(res.weight).toBe(0.3);
+    });
   });
 });

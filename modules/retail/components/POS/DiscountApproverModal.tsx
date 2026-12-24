@@ -40,7 +40,8 @@ export default function DiscountApproverModal({
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [isTouchKeyboardOpen, setIsTouchKeyboardOpen] = useState(false);
 
-  const requiresPin = Boolean((configuredSupervisorPin || '').trim().length >= 4);
+  const trimmedConfiguredPin = (configuredSupervisorPin || '').trim();
+  const hasConfiguredPin = trimmedConfiguredPin.length >= 4;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -82,12 +83,14 @@ export default function DiscountApproverModal({
       setErrorMsg('يرجى تحديد أو كتابة اسم المسؤول عن الخصم');
       return;
     }
-    if (requiresPin) {
-      const cleanedPin = pinInput.trim().toUpperCase().replace(/^(SUP-|SUPERVISOR-|PIN-)/i, '');
-      if (cleanedPin !== (configuredSupervisorPin || '').trim()) {
-        setErrorMsg('رمز تصريح المشرف (PIN) غير صحيح');
-        return;
-      }
+    if (!hasConfiguredPin) {
+      setErrorMsg('رمز تصريح المشرف (PIN) غير مضبوط في الإعدادات المالية. يرجى تعيينه أولاً.');
+      return;
+    }
+    const cleanedPin = pinInput.trim().toUpperCase().replace(/^(SUP-|SUPERVISOR-|PIN-)/i, '');
+    if (cleanedPin !== trimmedConfiguredPin) {
+      setErrorMsg('رمز تصريح المشرف (PIN) غير صحيح');
+      return;
     }
     onConfirm(cleanName);
   };
@@ -176,7 +179,7 @@ export default function DiscountApproverModal({
             </div>
           </div>
 
-          {requiresPin && (
+          {hasConfiguredPin ? (
             <div>
               <label className="block font-bold text-slate-300 mb-1.5 flex items-center gap-1.5">
                 <Lock size={14} className="text-rose-400" />
@@ -184,6 +187,7 @@ export default function DiscountApproverModal({
               </label>
               <input
                 type="password"
+                required
                 value={pinInput}
                 onChange={(e) => {
                   setPinInput(e.target.value);
@@ -192,6 +196,11 @@ export default function DiscountApproverModal({
                 placeholder="أدخل رمز المشرف المعتمد..."
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white font-mono font-bold focus:border-rose-500 outline-none"
               />
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-700 text-rose-200 font-bold flex items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0 text-rose-400" />
+              <span>رمز تصريح المشرف (PIN) غير مضبوط في الإعدادات المالية؛ يجب تعيينه (4 أرقام على الأقل) لاعتماد خصومات الكاشير.</span>
             </div>
           )}
 
@@ -212,7 +221,8 @@ export default function DiscountApproverModal({
             </button>
             <button
               type="submit"
-              className="w-1/2 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shadow-lg"
+              disabled={!hasConfiguredPin}
+              className="w-1/2 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black shadow-lg"
             >
               اعتماد الخصم ({percent}%)
             </button>

@@ -1,6 +1,7 @@
 import { logger } from '../../../utils/logger';
 import { supabase } from '../../../supabaseClient';
 import { secureStorage } from '../../../utils/securityMiddleware';
+import { getLocalDateString } from '../../../utils/formatters';
 
 export interface RetailCoupon {
   id: string;
@@ -63,7 +64,7 @@ export const couponService = {
       return { valid: false, discountAmount: 0, message: 'هذا الكوبون متوقف حالياً' };
     }
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString();
     if (coupon.start_date && coupon.start_date > today) {
       return { valid: false, discountAmount: 0, message: `الكوبون سيبدأ تفعيله في تاريخ ${coupon.start_date}` };
     }

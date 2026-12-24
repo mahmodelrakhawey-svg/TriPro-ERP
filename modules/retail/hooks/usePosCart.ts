@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import type { CachedProduct } from '../../../services/offlineService';
+import { getLocalDateString } from '../../../utils/formatters';
 
 export interface PosCartItem {
   lineId?: string;
@@ -47,7 +48,7 @@ export type PricingTier = 'retail' | 'wholesale' | 'half';
  * 🏷️ دالة التحقق من سريان عرض كارت الصنف (Item Card Offer)
  */
 export function isItemOfferActive(product: CachedProduct): boolean {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalDateString();
   const offerPrice = Number(product.offer_price || 0);
   if (offerPrice > 0) {
     if (product.offer_start_date && product.offer_end_date) {

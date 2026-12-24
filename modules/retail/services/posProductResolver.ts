@@ -27,7 +27,7 @@ export function getScaleBarcodeMode(): ScaleBarcodeMode {
   } catch {
     // Ignore storage access errors in restricted environments
   }
-  return 'WEIGHT';
+  return 'PRICE';
 }
 
 export function setScaleBarcodeMode(mode: ScaleBarcodeMode): void {
@@ -177,15 +177,22 @@ export async function resolveScannedBarcode(
     const { productCode } = scaleParse;
     const numericPlu = parseInt(productCode, 10);
 
-    // البحث في كاش Dexie المحلي
+    // البحث في كاش Dexie المحلي (مع استبعاد الأصناف المعطلة/المحذوفة وتفضيل تطابق بادئة الميزان)
     const allCached = await db.products.toArray();
-    matchedProduct = allCached.find(p =>
+    const activeCached = allCached.filter(p => p.is_active !== false && !(p as Record<string, any>).deleted_at);
+    const matchesScaleCode = (p: CachedProduct) =>
       (p.plu_number && p.plu_number === numericPlu) ||
       p.barcode === productCode ||
       p.sku === productCode ||
       p.sku === String(numericPlu) ||
-      p.barcode2 === productCode
-    );
+      p.barcode2 === productCode;
+    const normalizeScalePrefix = (val?: string | null) =>
+      String(val || '').trim().toUpperCase().replace(/P$/, '');
+
+    matchedProduct =
+      activeCached.find(p => matchesScaleCode(p) && normalizeScalePrefix(p.scale_prefix) === scaleParse.prefix) ||
+      activeCached.find(p => matchesScaleCode(p) && !normalizeScalePrefix(p.scale_prefix)) ||
+      activeCached.find(matchesScaleCode);
 
     // Fallback أونلاين
     if (!matchedProduct && organizationId) {
@@ -197,7 +204,10 @@ export async function resolveScannedBarcode(
         .is('deleted_at', null)
         .or(`plu_number.eq.${numericPlu},barcode.eq.${productCode},sku.eq.${productCode},sku.eq.${numericPlu},barcode2.eq.${productCode}`);
       if (onlineList && onlineList.length > 0) {
-        matchedProduct = onlineList[0] as any;
+        matchedProduct = (
+          onlineList.find((p: Record<string, any>) => normalizeScalePrefix(p.scale_prefix) === scaleParse.prefix) ||
+          onlineList[0]
+        ) as any;
         try { await db.products.put(matchedProduct as any); } catch (e) {}
       }
     }

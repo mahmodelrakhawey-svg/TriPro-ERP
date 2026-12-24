@@ -144,7 +144,7 @@ vi.mock('../../../../supabaseClient', () => {
         if (table === 'retail_promotions' || table === 'retail_coupons' || table === 'accounts') {
           return makeQueryChain([]);
         }
-        return makeQueryChain({ account_mappings: { CASH: 'cash-acc' } });
+        return makeQueryChain({ account_mappings: { CASH: 'cash-acc', POS_SUPERVISOR_PIN: '4829' } });
       }),
       rpc: vi.fn().mockImplementation((fnName: string) => {
         if (fnName === 'complete_pos_sale_atomic') {
@@ -188,7 +188,12 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
     (useAccounting as any).mockReturnValue({
       currentUser: { id: 'user-1', name: 'كاشير 1', role: 'bakery_cashier', organization_id: 'org-lenza' },
       organization: { id: 'org-lenza', name: 'حلواني لينزا', activity_type: 'bakery_confectionery' },
-      settings: { currency: 'ج.م', enable_tax: false, vat_rate: 0 },
+      settings: {
+        currency: 'ج.م',
+        enable_tax: false,
+        vat_rate: 0,
+        accountMappings: { CASH: 'cash-acc', POS_SUPERVISOR_PIN: '4829' },
+      },
       menuCategories: [{ id: 'cat-torte', name: 'تورت وجاتوهات' }],
       warehouses: [{ id: 'wh-1', name: 'المعرض' }],
       refreshData: vi.fn(),
@@ -236,11 +241,12 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
     const reopenedDialog = screen.getByRole('dialog', { name: 'قائمة نسب الخصم' });
     fireEvent.click(within(reopenedDialog).getByRole('button', { name: /خصم 15%$/ }));
 
-    // Discount Approver Modal opens -> choose أحمد المشرف and approve
+    // Discount Approver Modal opens -> choose أحمد المشرف, enter Supervisor PIN, and approve
     await waitFor(() => {
       expect(screen.getByText('تسجيل المسؤول عن الخصم (15%)')).toBeDefined();
     });
     fireEvent.click(screen.getByRole('button', { name: 'أحمد المشرف' }));
+    fireEvent.change(screen.getByPlaceholderText('أدخل رمز المشرف المعتمد...'), { target: { value: '4829' } });
     fireEvent.click(screen.getByRole('button', { name: 'اعتماد الخصم (15%)' }));
 
     // 400 - 15% (60) + 25 delivery = 365.00 EGP (discount did NOT include delivery!)

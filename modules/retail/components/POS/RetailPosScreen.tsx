@@ -1090,6 +1090,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           id: 'shift-retail-offline-' + Date.now(),
           shift_number: 'SHIFT-' + Math.floor(1000 + Math.random() * 9000),
           user_id: currentUser.id,
+          opening_balance: Number(openingBalance) || 0,
           opening_float: Number(openingBalance) || 0,
           start_time: new Date().toISOString(),
           status: 'OPEN',
@@ -1262,6 +1263,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         id: 'shift-retail-offline-' + Date.now(),
         shift_number: 'SHIFT-' + Math.floor(1000 + Math.random() * 9000),
         user_id: currentUser.id,
+        opening_balance: Number(openingBalance) || 0,
         opening_float: Number(openingBalance) || 0,
         start_time: new Date().toISOString(),
         status: 'OPEN',
@@ -1290,6 +1292,26 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     const financials = await getLiveShiftFinancials(supabase, shift, currentUser?.id, totalSafeDrops);
     setShiftFinancials(financials);
   }, [activeShift, currentUser?.id, cashDrops]);
+
+  // استعادة حركات الدرج المحفوظة محلياً للوردية النشطة (تضمن عدم فقدان السحوبات أوفلاين عند إعادة التشغيل)
+  useEffect(() => {
+    if (!activeShift?.id) {
+      setCashDrops([]);
+      return;
+    }
+    try {
+      const saved = secureStorage.getItem<Array<{ amount: number; reason: string; receiverName: string; time: string; type?: string }>>(
+        `tripro_cash_drops_${activeShift.id}`
+      );
+      if (Array.isArray(saved)) {
+        setCashDrops(saved);
+      } else {
+        setCashDrops([]);
+      }
+    } catch {
+      setCashDrops([]);
+    }
+  }, [activeShift?.id]);
 
   useEffect(() => {
     if (activeShift) {
@@ -1325,6 +1347,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     try {
       if (!navigator.onLine || currentUser?.role === 'demo' || !isValidUUID(activeShift?.id) || String(activeShift?.id).startsWith('shift-retail-offline-')) {
         showToast('تم إغلاق الوردية وترحيل المبيعات بنجاح 🏁', 'success');
+        if (activeShift?.id) secureStorage.removeItem(`tripro_cash_drops_${activeShift.id}`);
         secureStorage.removeItem(`tripro_shift_${currentUser.id}`);
         setActiveShift(null);
         setCashDrops([]);
@@ -1343,6 +1366,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       if (error) throw error;
 
       showToast('تم إغلاق الوردية وترحيل المبيعات بنجاح 🏁', 'success');
+      if (activeShift?.id) secureStorage.removeItem(`tripro_cash_drops_${activeShift.id}`);
       secureStorage.removeItem(`tripro_shift_${currentUser.id}`);
       setActiveShift(null);
       setCashDrops([]);
@@ -2337,7 +2361,13 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               receiverName: receiver,
               time: new Date().toLocaleTimeString('ar-EG')
             };
-            setCashDrops(prev => [newDrop, ...prev]);
+            setCashDrops(prev => {
+              const updated = [newDrop, ...prev];
+              if (activeShift?.id) {
+                secureStorage.setItem(`tripro_cash_drops_${activeShift.id}`, updated);
+              }
+              return updated;
+            });
           }
 
           let recordedViaRpc = false;

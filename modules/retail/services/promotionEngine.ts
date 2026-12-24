@@ -1,3 +1,5 @@
+import { getLocalDateString } from '../../../utils/formatters';
+
 export interface PromotionRule {
   id: string;
   name: string;
@@ -41,7 +43,7 @@ export const evaluatePromotions = (
 } => {
   let totalPromoDiscount = 0;
   const appliedPromotions: EvaluatedCartDiscount[] = [];
-  const now = new Date().toISOString().split('T')[0];
+  const now = getLocalDateString();
 
   const activePromos = promotions.filter(p => {
     if (!p.is_active) return false;
@@ -50,10 +52,20 @@ export const evaluatePromotions = (
     return true;
   });
 
+  // تجميع الكمية والسعر المرجح على مستوى الصنف لدعم تقسيم السطور بملاحظات مختلفة
+  const aggregateCartProduct = (productId: string) => {
+    const matches = cartItems.filter(item => item.product.id === productId);
+    if (matches.length === 0) return null;
+    const totalQty = matches.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+    const totalValue = matches.reduce((sum, item) => sum + (Number(item.price || 0) * Number(item.quantity || 0)), 0);
+    const unitPrice = totalQty > 0 ? totalValue / totalQty : Number(matches[0].price || 0);
+    return { product: matches[0].product, quantity: totalQty, price: unitPrice };
+  };
+
   for (const promo of activePromos) {
     // 1. BOGO: Buy X Get Y Free (e.g. Buy 2 Get 1 Free = in 3 items, 1 is free)
     if (promo.type === 'BOGO' && promo.product_id && promo.buy_qty && promo.get_free_qty) {
-      const match = cartItems.find(item => item.product.id === promo.product_id);
+      const match = aggregateCartProduct(promo.product_id);
       if (match) {
         const bundleSize = promo.buy_qty + promo.get_free_qty;
         const completeBundles = Math.floor(match.quantity / bundleSize);
@@ -73,7 +85,7 @@ export const evaluatePromotions = (
 
     // 2. TIERED_QTY: Buy X for Special Price (e.g. 3 pieces for 100 EGP)
     if (promo.type === 'TIERED_QTY' && promo.product_id && promo.tiered_qty && promo.tiered_fixed_price) {
-      const match = cartItems.find(item => item.product.id === promo.product_id);
+      const match = aggregateCartProduct(promo.product_id);
       if (match && match.quantity >= promo.tiered_qty) {
         const tierSets = Math.floor(match.quantity / promo.tiered_qty);
         const regularPriceForSets = tierSets * promo.tiered_qty * match.price;
@@ -132,8 +144,8 @@ export const evaluatePromotions = (
 
     // 5. BUNDLE: Buy Product A + Product B together at a discount or special fixed price
     if (promo.type === 'BUNDLE' && promo.product_id && promo.secondary_product_id) {
-      const matchA = cartItems.find(item => item.product.id === promo.product_id);
-      const matchB = cartItems.find(item => item.product.id === promo.secondary_product_id);
+      const matchA = aggregateCartProduct(promo.product_id);
+      const matchB = aggregateCartProduct(promo.secondary_product_id);
 
       if (matchA && matchB && matchA.quantity > 0 && matchB.quantity > 0) {
         const bundleCount = Math.min(Math.floor(matchA.quantity), Math.floor(matchB.quantity));

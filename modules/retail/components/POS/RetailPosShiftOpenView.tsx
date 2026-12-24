@@ -76,6 +76,11 @@ export const RetailPosShiftOpenView: React.FC<RetailPosShiftOpenViewProps> = ({
                   <option key={t.id} value={t.id}>{t.name}</option>
                 ))}
               </select>
+              {terminals.length === 0 && (
+                <p className="mt-1.5 text-[11px] font-bold text-rose-400">
+                  ⚠️ لا توجد نقاط بيع مرتبطة بخزينتك المصرح بها في هذا الفرع. يرجى مراجعة المدير لربط نقطة البيع بحساب الخزينة الصحيح.
+                </p>
+              )}
             </div>
 
             <div>
