@@ -28,6 +28,8 @@ const EmployeeAdvances = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'deducted'>('all');
   const [treasuryFilter, setTreasuryFilter] = useState<string>('all');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
 
   const [formData, setFormData] = useState({
     employeeId: '',
@@ -233,7 +235,35 @@ const EmployeeAdvances = () => {
     return defaultTreasury || 'الخزينة الرئيسية';
   };
 
-  // تصفية السلف بناءً على البحث وحالة السلفة والخزينة
+  // استخراج تاريخ السلفة بصيغة موحدة YYYY-MM-DD
+  const getAdvanceDateStr = (adv: Record<string, any>): string => {
+    const raw = adv.request_date || adv.advance_date || adv.created_at || '';
+    if (!raw) return '';
+    return String(raw).split('T')[0].slice(0, 10);
+  };
+
+  const formatLocalDate = (d: Date): string => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const applyTodayDateFilter = () => {
+    const today = formatLocalDate(new Date());
+    setDateFrom(today);
+    setDateTo(today);
+  };
+
+  const applyCurrentMonthDateFilter = () => {
+    const now = new Date();
+    const startOfMonth = formatLocalDate(new Date(now.getFullYear(), now.getMonth(), 1));
+    const endOfMonth = formatLocalDate(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+    setDateFrom(startOfMonth);
+    setDateTo(endOfMonth);
+  };
+
+  // تصفية السلف بناءً على البحث والتاريخ وحالة السلفة والخزينة
   const filteredAdvances = useMemo(() => {
     return advances.filter(adv => {
       const empName = adv.employees?.full_name?.toLowerCase() || '';
@@ -249,9 +279,17 @@ const EmployeeAdvances = () => {
         adv.treasury_account_id === treasuryFilter ||
         (accountsMap[treasuryFilter] && getAdvanceTreasuryName(adv) === accountsMap[treasuryFilter]);
 
-      return matchesSearch && matchesStatus && matchesTreasury;
+      const advDate = getAdvanceDateStr(adv);
+      const matchesDateFrom = !dateFrom || (Boolean(advDate) && advDate >= dateFrom);
+      const matchesDateTo = !dateTo || (Boolean(advDate) && advDate <= dateTo);
+
+      return matchesSearch && matchesStatus && matchesTreasury && matchesDateFrom && matchesDateTo;
     });
-  }, [advances, searchTerm, statusFilter, treasuryFilter, accountsMap, treasuryAccounts]);
+  }, [advances, searchTerm, statusFilter, treasuryFilter, dateFrom, dateTo, accountsMap, treasuryAccounts]);
+
+  const filteredTotalAmount = useMemo(() => {
+    return filteredAdvances.reduce((sum, adv) => sum + Number(adv.amount || 0), 0);
+  }, [filteredAdvances]);
 
     // تصدير سجل السلف إلى ملف Excel منسق واحترافي
   const handleExportExcel = () => {
@@ -702,64 +740,140 @@ const EmployeeAdvances = () => {
         </div>
       </div>
 
-      {/* شريط البحث وفلترة الحالة والخزينة */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-3">
-        <div className="relative flex-1 w-full">
-          <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            placeholder="البحث باسم الموظف، القسم، الخزينة، الوظيفة، أو الملاحظات..."
-            className="w-full pl-4 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all"
-          />
-        </div>
-        <div className="flex items-center gap-2 w-full md:w-auto flex-wrap">
-          {/* فلتر الخزينة المنصرف منها */}
-          {treasuryAccounts.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-bold text-slate-700">
-              <Wallet size={14} className="text-slate-500 mr-1.5 shrink-0" />
-              <select
-                value={treasuryFilter}
-                onChange={e => setTreasuryFilter(e.target.value)}
-                className="bg-transparent outline-none text-xs font-bold text-slate-700 cursor-pointer pr-1"
-              >
-                <option value="all">كافة الخزن ({advances.length})</option>
-                {treasuryAccounts.map(acc => {
-                  const count = advances.filter(a => 
-                    a.treasury_account_id === acc.id || 
-                    (!a.treasury_account_id && getAdvanceTreasuryName(a) === acc.name)
-                  ).length;
-                  return (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} ({count})
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-          )}
+      {/* شريط البحث وفلترة التاريخ والحالة والخزينة */}
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-3">
+          <div className="relative flex-1 w-full">
+            <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={e => setSearchTerm(e.target.value)}
+              placeholder="البحث باسم الموظف، القسم، الخزينة، الوظيفة، أو الملاحظات..."
+              className="w-full pl-4 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all"
+            />
+          </div>
+          <div className="flex items-center gap-2 w-full md:w-auto flex-wrap">
+            {/* فلتر الخزينة المنصرف منها */}
+            {treasuryAccounts.length > 0 && (
+              <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-bold text-slate-700">
+                <Wallet size={14} className="text-slate-500 mr-1.5 shrink-0" />
+                <select
+                  value={treasuryFilter}
+                  onChange={e => setTreasuryFilter(e.target.value)}
+                  className="bg-transparent outline-none text-xs font-bold text-slate-700 cursor-pointer pr-1"
+                >
+                  <option value="all">كافة الخزن ({advances.length})</option>
+                  {treasuryAccounts.map(acc => {
+                    const count = advances.filter(a => 
+                      a.treasury_account_id === acc.id || 
+                      (!a.treasury_account_id && getAdvanceTreasuryName(a) === acc.name)
+                    ).length;
+                    return (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name} ({count})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
 
-          {/* أزرار فلترة الحالة */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold text-slate-600 w-full md:w-auto justify-center">
+            {/* أزرار فلترة الحالة */}
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold text-slate-600 w-full md:w-auto justify-center">
+              <button
+                onClick={() => setStatusFilter('all')}
+                className={`px-3 py-1.5 rounded-lg transition-all ${statusFilter === 'all' ? 'bg-white text-blue-600 shadow-xs font-black' : 'hover:text-slate-800'}`}
+              >
+                الكل ({advances.length})
+              </button>
+              <button
+                onClick={() => setStatusFilter('paid')}
+                className={`px-3 py-1.5 rounded-lg transition-all ${statusFilter === 'paid' ? 'bg-white text-emerald-600 shadow-xs font-black' : 'hover:text-slate-800'}`}
+              >
+                قائمة ({advances.filter(a => a.status === 'paid').length})
+              </button>
+              <button
+                onClick={() => setStatusFilter('deducted')}
+                className={`px-3 py-1.5 rounded-lg transition-all ${statusFilter === 'deducted' ? 'bg-white text-blue-700 shadow-xs font-black' : 'hover:text-slate-800'}`}
+              >
+                مخصومة ({advances.filter(a => a.status === 'deducted').length})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* صف فلتر التاريخ وإجمالي النتائج */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
+          <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
+              <Calendar size={15} className="text-blue-600 shrink-0" />
+              <span>التاريخ:</span>
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 focus-within:border-blue-500 focus-within:bg-white transition-all">
+              <label htmlFor="advances-date-from" className="text-[11px] font-bold text-slate-500">من</label>
+              <input
+                id="advances-date-from"
+                aria-label="من تاريخ"
+                type="date"
+                value={dateFrom}
+                onChange={e => setDateFrom(e.target.value)}
+                className="bg-transparent text-xs font-bold text-slate-700 outline-none cursor-pointer"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 focus-within:border-blue-500 focus-within:bg-white transition-all">
+              <label htmlFor="advances-date-to" className="text-[11px] font-bold text-slate-500">إلى</label>
+              <input
+                id="advances-date-to"
+                aria-label="إلى تاريخ"
+                type="date"
+                value={dateTo}
+                onChange={e => setDateTo(e.target.value)}
+                className="bg-transparent text-xs font-bold text-slate-700 outline-none cursor-pointer"
+              />
+            </div>
+
             <button
-              onClick={() => setStatusFilter('all')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${statusFilter === 'all' ? 'bg-white text-blue-600 shadow-xs font-black' : 'hover:text-slate-800'}`}
+              type="button"
+              onClick={applyTodayDateFilter}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-blue-600 text-slate-600 text-xs font-bold transition-colors cursor-pointer"
             >
-              الكل ({advances.length})
+              اليوم
             </button>
+
             <button
-              onClick={() => setStatusFilter('paid')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${statusFilter === 'paid' ? 'bg-white text-emerald-600 shadow-xs font-black' : 'hover:text-slate-800'}`}
+              type="button"
+              onClick={applyCurrentMonthDateFilter}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-blue-600 text-slate-600 text-xs font-bold transition-colors cursor-pointer"
             >
-              قائمة ({advances.filter(a => a.status === 'paid').length})
+              هذا الشهر
             </button>
-            <button
-              onClick={() => setStatusFilter('deducted')}
-              className={`px-3 py-1.5 rounded-lg transition-all ${statusFilter === 'deducted' ? 'bg-white text-blue-700 shadow-xs font-black' : 'hover:text-slate-800'}`}
-            >
-              مخصومة ({advances.filter(a => a.status === 'deducted').length})
-            </button>
+
+            {(dateFrom || dateTo) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 text-xs font-bold transition-colors cursor-pointer"
+                title="مسح فلتر التاريخ"
+              >
+                <RotateCcw size={13} />
+                <span>مسح التاريخ</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
+            <span className="bg-slate-100 px-2.5 py-1 rounded-lg">
+              العدد: <span className="text-slate-800">{filteredAdvances.length}</span>
+            </span>
+            <span className="bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg">
+              الإجمالي: {filteredTotalAmount.toLocaleString()} ج.م
+            </span>
           </div>
         </div>
       </div>
@@ -802,7 +916,7 @@ const EmployeeAdvances = () => {
                       {!adv.employees?.department && !adv.employees?.position && <span>-</span>}
                     </div>
                   </td>
-                  <td className="p-4 text-slate-600">{adv.request_date || adv.advance_date}</td>
+                  <td className="p-4 text-slate-600">{getAdvanceDateStr(adv) || '-'}</td>
                   <td className="p-4 font-bold text-blue-600">
                     {Number(adv.amount).toLocaleString()} ج.م
                   </td>
@@ -864,7 +978,7 @@ const EmployeeAdvances = () => {
                   <td colSpan={8} className="p-12 text-center text-slate-400">
                     <Banknote size={40} className="mx-auto mb-2 text-slate-300" />
                     <p className="font-bold">لا توجد سلف مطابقة للبحث أو التصفية الحالية</p>
-                    <p className="text-xs text-slate-400 mt-1">جرّب تغيير عبارة البحث أو اختيار خزينة أو حالة سلف مختلفة</p>
+                    <p className="text-xs text-slate-400 mt-1">جرّب تغيير عبارة البحث أو نطاق التاريخ أو اختيار خزينة أو حالة سلف مختلفة</p>
                   </td>
                 </tr>
               )}
