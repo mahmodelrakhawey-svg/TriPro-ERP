@@ -62,6 +62,7 @@ import SplitPaymentModal from './SplitPaymentModal';
 import PosReturnModal from './PosReturnModal';
 import RetailPosPrintReceipt from './RetailPosPrintReceipt';
 import SupervisorPinModal from './SupervisorPinModal';
+import SupervisorBadgePrintModal from './SupervisorBadgePrintModal';
 import { supabase } from '../../../../supabaseClient';
 
 describe('Pastry POS Touch & Component Enhancements', () => {
@@ -660,5 +661,28 @@ describe('Pastry POS Touch & Component Enhancements', () => {
     expect(confirmBtn.disabled).toBe(true);
     fireEvent.click(confirmBtn);
     expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('SupervisorBadgePrintModal blocks default 1234 badge generation until a valid 4+ digit PIN is set', () => {
+    render(
+      <SupervisorBadgePrintModal
+        isOpen
+        onClose={vi.fn()}
+        orgName="حلواني لينزا"
+        supervisorName="أحمد المشرف"
+        supervisorPin=""
+      />
+    );
+
+    const printBtn = screen.getByRole('button', { name: /طباعة الشارة الآن/ }) as HTMLButtonElement;
+    expect(printBtn.disabled).toBe(true);
+    expect(screen.queryByText(/SUP-1234/)).toBeNull();
+
+    fireEvent.change(screen.getByPlaceholderText('4 أرقام على الأقل (مثال: 4829)'), {
+      target: { value: '4829' },
+    });
+
+    expect(printBtn.disabled).toBe(false);
+    expect(screen.getAllByText(/SUP-4829/).length).toBeGreaterThan(0);
   });
 });

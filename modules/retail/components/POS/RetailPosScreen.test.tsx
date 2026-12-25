@@ -405,5 +405,43 @@ describe('🛒 RetailPosScreen Integration Tests', () => {
     expect(printCss).toContain('margin-left: 0 !important;');
     expect(printCss).toContain('max-width: 70mm !important;');
   });
+
+  it('يجب منع مسح الوردية الأونلاين محلياً إذا انقطع الإنترنت أثناء محاولة إغلاقها', async () => {
+    const originalOnLineDescriptor = Object.getOwnPropertyDescriptor(Navigator.prototype, 'onLine');
+
+    try {
+      render(<RetailPosScreen />);
+
+      await waitFor(() => {
+        expect(screen.getByText('إغلاق')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByText('إغلاق'));
+
+      await waitFor(() => {
+        expect(screen.getByText('إغلاق الوردية وترحيل القيد')).toBeDefined();
+      });
+
+      // محاكاة انقطاع الإنترنت قبل تأكيد إغلاق الوردية
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+
+      fireEvent.click(screen.getByText('إغلاق الوردية وترحيل القيد'));
+
+      await waitFor(() => {
+        expect(mockShowToast).toHaveBeenCalledWith(
+          'تعذر إغلاق الوردية وترحيل المبيعات لانقطاع الإنترنت؛ تظل الوردية مفتوحة حتى عودة الاتصال.',
+          'error'
+        );
+      });
+
+      expect(supabase.rpc).not.toHaveBeenCalledWith('close_shift', expect.anything());
+      expect(secureStorage.getItem('tripro_shift_user-123')).not.toBeNull();
+    } finally {
+      if (originalOnLineDescriptor) {
+        Object.defineProperty(Navigator.prototype, 'onLine', originalOnLineDescriptor);
+      }
+      delete (navigator as unknown as { onLine?: boolean }).onLine;
+    }
+  });
 });
 

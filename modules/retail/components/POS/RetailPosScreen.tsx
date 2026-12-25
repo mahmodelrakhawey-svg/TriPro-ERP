@@ -1345,7 +1345,17 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   const executeCloseShift = async (reconciliation?: ShiftReconciliationPayload) => {
     setIsClosingShift(true);
     try {
-      if (!navigator.onLine || currentUser?.role === 'demo' || !isValidUUID(activeShift?.id) || String(activeShift?.id).startsWith('shift-retail-offline-')) {
+      const isOnlineServerShift =
+        currentUser?.role !== 'demo' &&
+        isValidUUID(activeShift?.id) &&
+        !String(activeShift?.id).startsWith('shift-retail-offline-');
+
+      if (isOnlineServerShift && !navigator.onLine) {
+        showToast('تعذر إغلاق الوردية وترحيل المبيعات لانقطاع الإنترنت؛ تظل الوردية مفتوحة حتى عودة الاتصال.', 'error');
+        return;
+      }
+
+      if (!isOnlineServerShift) {
         showToast('تم إغلاق الوردية وترحيل المبيعات بنجاح 🏁', 'success');
         if (activeShift?.id) secureStorage.removeItem(`tripro_cash_drops_${activeShift.id}`);
         secureStorage.removeItem(`tripro_shift_${currentUser.id}`);

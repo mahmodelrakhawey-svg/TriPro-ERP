@@ -35,12 +35,19 @@ export default function SupervisorBadgePrintModal({
 
   if (!isOpen) return null;
 
-  const effectiveBadgePin = customPin.trim() || '1234';
+  const effectiveBadgePin = customPin.trim();
+  const hasValidPin = effectiveBadgePin.length >= 4;
   // The barcode payload scanned by barcode reader: SUP-<PIN>
-  const barcodeValue = `SUP-${effectiveBadgePin}`;
-  const barcodeSvg = generateCode128Svg(barcodeValue, { height: 45, barWidth: 2, showText: true });
+  const barcodeValue = hasValidPin ? `SUP-${effectiveBadgePin}` : '';
+  const barcodeSvg = hasValidPin
+    ? generateCode128Svg(barcodeValue, { height: 45, barWidth: 2, showText: true })
+    : '';
 
   const handlePrint = () => {
+    if (!hasValidPin) {
+      showToast('يجب ضبط أو إدخال رمز مشرف سري (4 أرقام على الأقل) قبل طباعة الشارة.', 'error');
+      return;
+    }
     const widthCss = printFormat === 'CARD' ? '85mm' : '74mm';
     const html = `
       <!DOCTYPE html>
@@ -127,10 +134,16 @@ export default function SupervisorBadgePrintModal({
                 value={customPin}
                 onChange={e => setCustomPin(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-mono text-center text-amber-400 font-black tracking-widest outline-none focus:border-indigo-500"
-                placeholder="1234"
+                placeholder="4 أرقام على الأقل (مثال: 4829)"
               />
             </div>
           </div>
+
+          {!hasValidPin && (
+            <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-700 text-rose-200 text-xs font-bold">
+              ⚠️ يجب تعيين رمز مشرف سري مخصص (4 أرقام على الأقل) في الإعدادات المالية أو إدخاله أعلاه؛ تم إلغاء الرمز الافتراضي 1234 أمنياً.
+            </div>
+          )}
 
           <div className="flex items-center gap-3">
             <label className="text-xs font-bold text-slate-400">شكل الطباعة:</label>
@@ -188,8 +201,14 @@ export default function SupervisorBadgePrintModal({
 
               {/* Barcode Rendered */}
               <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex flex-col items-center justify-center my-2">
-                <div dangerouslySetInnerHTML={{ __html: barcodeSvg }} className="max-w-full flex justify-center" />
-                <span className="text-[9px] text-slate-400 font-mono mt-1">كود التصريح السريع: {barcodeValue}</span>
+                {hasValidPin ? (
+                  <>
+                    <div dangerouslySetInnerHTML={{ __html: barcodeSvg }} className="max-w-full flex justify-center" />
+                    <span className="text-[9px] text-slate-400 font-mono mt-1">كود التصريح السريع: {barcodeValue}</span>
+                  </>
+                ) : (
+                  <span className="text-[11px] text-rose-600 font-bold py-3">أدخل رمز المشرف (4 أرقام على الأقل) لتوليد الباركود</span>
+                )}
               </div>
 
               {/* Security Warning */}
@@ -214,7 +233,8 @@ export default function SupervisorBadgePrintModal({
             </button>
             <button
               onClick={handlePrint}
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-black text-xs hover:from-indigo-500 hover:to-purple-500 flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all"
+              disabled={!hasValidPin}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-black text-xs hover:from-indigo-500 hover:to-purple-500 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all"
             >
               <Printer size={16} /> طباعة الشارة الآن
             </button>
