@@ -446,6 +446,16 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setCustomers([{ id: 'cust-walkin', name: 'عميل نقدي صالة', phone: '0000000000' }]);
     setSuppliers([{ id: 'sup-main', name: 'مورد عام معتمد', phone: '01000000000' }]);
 
+    // استعادة إعدادات الشركة المخبأة محلياً لهذه المنظمة لمنع تفعيل الضريبة أو فقدان الإعدادات أثناء الأوفلاين
+    try {
+      const cachedSettings = secureStorage.getItem<Record<string, any>>(`tripro_company_settings_${effectiveOfflineOrgId}`);
+      if (cachedSettings && typeof cachedSettings === 'object' && Object.keys(cachedSettings).length > 0) {
+        setSettings(cachedSettings);
+      }
+    } catch (e) {
+      logger.warn('[AccountingContext] Failed to read cached company settings:', e);
+    }
+
     // استرجاع الوردية المفتوحة محلياً أو إنشاء وردية جاهزة للعمل
     let localShift: Record<string, any> | null = null;
     try {
@@ -558,10 +568,22 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         allowed_treasury_ids: authUser.allowed_treasury_ids
       });
 
-      // جلب الإعدادات وتوحيد الحقول عبر الدالة المشتركة الآمنة
+      // جلب الإعدادات وتوحيد الحقول عبر الدالة المشتركة الآمنة مع التخزين المحلي للأوفلاين
       const { data: sett } = await supabase.rpc('get_current_company_settings', { p_org_id: fetchOrgId }).maybeSingle();
-
-      setSettings(normalizeCompanySettings((sett || {}) as Record<string, any>, activeOrgObj as Record<string, any> | null));
+      if (sett && typeof sett === 'object') {
+        const normalizedSettings = normalizeCompanySettings(sett as Record<string, any>, activeOrgObj as Record<string, any> | null);
+        setSettings(normalizedSettings);
+        try {
+          secureStorage.setItem(`tripro_company_settings_${fetchOrgId}`, normalizedSettings);
+        } catch {}
+      } else {
+        const cachedSettings = secureStorage.getItem<Record<string, any>>(`tripro_company_settings_${fetchOrgId}`);
+        if (cachedSettings && typeof cachedSettings === 'object' && Object.keys(cachedSettings).length > 0) {
+          setSettings(cachedSettings);
+        } else {
+          setSettings(normalizeCompanySettings({ enable_tax: false, vat_rate: 0 } as Record<string, any>, activeOrgObj as Record<string, any> | null));
+        }
+      }
 
       syncLenzaNegativeStockIfNeeded({
         supabaseClient: supabase,

@@ -605,13 +605,14 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
   // Calculations & Promotions Evaluation
   const roundMoney = (val: number): number => Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
-  const isTaxEnabled = settings?.enable_tax !== false;
+  // إذا لم تُحمَّل إعدادات الشركة بعد أو في وضع أوفلاين بدون إعدادات محفوظة، لا تُفعَّل الضريبة افتراضياً
+  const isTaxEnabled = Boolean(settings?.enable_tax ?? settings?.enableTax ?? false);
   const vatRate = isTaxEnabled ? (settings?.vat_rate !== undefined ? Number(settings.vat_rate) : 0.14) : 0;
 
   const subtotal = roundMoney(cart.reduce((sum, item) => {
     const price = getItemEffectivePrice(item.product, item.customPrice);
     const qty = item.weight !== undefined ? item.weight : item.quantity;
-    return sum + (price * qty);
+    return sum + roundMoney(price * qty);
   }, 0));
 
   const { totalPromoDiscount, appliedPromotions } = evaluatePromotions(
@@ -654,7 +655,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           price: itemPrice,
           weight: it.weight,
           note: it.note,
-          total: itemPrice * (it.weight !== undefined ? it.weight : it.quantity),
+          total: roundMoney(itemPrice * (it.weight !== undefined ? it.weight : it.quantity)),
           image_url: it.product.image_url,
           uomName: it.uomName,
           isOffer: isItemOfferActive(it.product) && it.customPrice === undefined,
@@ -1716,22 +1717,14 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   };
 
   const handleVoidCartItem = (item: PosCartItem) => {
-    setSupervisorModalState({
-      isOpen: true,
-      actionTitle: `إلغاء صنف: ${item.product.name}`,
-      actionDescription: "حذف صنف مسجل في الفاتورة يتطلب تصريح المشرف (Void Line)",
-      onSuccess: () => {
-        setCart(prev =>
-          prev.filter(i =>
-            item.lineId
-              ? i.lineId !== item.lineId
-              : !(i.product.id === item.product.id && i.uomId === item.uomId)
-          )
-        );
-        setSupervisorModalState(prev => ({ ...prev, isOpen: false }));
-        showToast(`تم حذف الصنف (${item.product.name}) بتصريح المشرف`, "info");
-      }
-    });
+    setCart(prev =>
+      prev.filter(i =>
+        item.lineId
+          ? i.lineId !== item.lineId
+          : !(i.product.id === item.product.id && i.uomId === item.uomId)
+      )
+    );
+    showToast(`تم حذف الصنف (${item.product.name}) من السلة`, 'info');
   };
 
   const cashierDisplayName = currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير';
@@ -2412,6 +2405,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               const cleanReservedItems = Array.isArray(depositDetails?.reservedItems) && depositDetails.reservedItems.length > 0
                 ? depositDetails.reservedItems
                 : null;
+              const cleanBookingDeliveryFee = Number(depositDetails?.deliveryFee || 0);
 
               const baseDrawerParams = {
                 p_shift_id: activeShift.id,
@@ -2431,6 +2425,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
               let drawerRes = await supabase.rpc('record_pos_drawer_transaction', {
                 ...baseDrawerParams,
                 p_reserved_items: cleanReservedItems,
+                ...(cleanBookingDeliveryFee > 0 ? { p_delivery_fee: cleanBookingDeliveryFee } : {}),
               });
 
               if (
@@ -2440,7 +2435,19 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                   String(drawerRes.error.message || '').includes('function') ||
                   String(drawerRes.error.message || '').includes('candidate'))
               ) {
-                drawerRes = await supabase.rpc('record_pos_drawer_transaction', baseDrawerParams);
+                drawerRes = await supabase.rpc('record_pos_drawer_transaction', {
+                  ...baseDrawerParams,
+                  p_reserved_items: cleanReservedItems,
+                });
+                if (
+                  drawerRes.error &&
+                  (drawerRes.error.code === 'PGRST202' ||
+                    drawerRes.error.code === '42883' ||
+                    String(drawerRes.error.message || '').includes('function') ||
+                    String(drawerRes.error.message || '').includes('candidate'))
+                ) {
+                  drawerRes = await supabase.rpc('record_pos_drawer_transaction', baseDrawerParams);
+                }
               }
 
               const { data: drawerData, error: drawerErr } = drawerRes;
@@ -2531,6 +2538,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           setIsBookingsModalOpen(false);
           setActivePrefillBooking(booking);
 
+          const bookingDelivery = Number(booking.deliveryFee || 0);
+          if (bookingDelivery > 0) {
+            setDeliveryFee(bookingDelivery);
+          }
+
           const bookingItems = booking.reservedItems || [];
           if (bookingItems.length > 0) {
             const allDbProducts = catalogProducts.length > 0
@@ -2570,7 +2582,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
             setIsSplitPaymentOpen(true);
             showToast(
-              `تم تنزيل ${bookingItems.length} صنف من حجز (${booking.customerName}) وخصم العربون (${booking.amount.toFixed(2)} ${currencySymbol})`,
+              `تم تنزيل ${bookingItems.length} صنف من حجز (${booking.customerName})${bookingDelivery > 0 ? ` + دليفري ${bookingDelivery.toFixed(2)} ${currencySymbol}` : ''} وخصم العربون (${booking.amount.toFixed(2)} ${currencySymbol})`,
               'success'
             );
             return;
@@ -2653,6 +2665,9 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         couponCode={appliedCoupon?.code}
         orgId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id || ''}
         prefillBooking={activePrefillBooking}
+        onSelectBookingDeliveryFee={(fee) => {
+          if (fee > 0) setDeliveryFee(fee);
+        }}
         onConfirm={(details) => {
           setSplitPaymentData(details);
           handlePayment(details);

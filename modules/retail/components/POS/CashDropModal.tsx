@@ -4,10 +4,11 @@ import {
   Banknote, Printer, X, AlertCircle, Building2, Landmark, 
   Receipt, PlusCircle, CalendarCheck, RotateCcw, Smartphone, 
   Zap, CreditCard, Phone, Calendar, CheckCircle2, Calculator, Keyboard,
-  Search, PackagePlus, Trash2, Plus, Minus, LayoutGrid
+  Search, PackagePlus, Trash2, Plus, Minus, LayoutGrid, Truck
 } from 'lucide-react';
 import { TouchNumpadModal, TouchKeyboardModal } from './TouchInputModals';
 import PastryTouchCatalog from './PastryTouchCatalog';
+import { DELIVERY_FEE_OPTIONS } from './RetailPosPaymentPanel';
 import { useToast } from '../../../../context/ToastContext';
 import { supabase } from '../../../../supabaseClient';
 import { escapeHtml } from '../../../../utils/htmlSanitizer';
@@ -106,6 +107,7 @@ export interface DepositDetailsPayload {
   deliveryDate?: string;
   bookingNotes?: string;
   reservedItems?: PosBookingReservedItem[];
+  deliveryFee?: number;
 }
 
 export interface CashDropMetaPayload {
@@ -234,6 +236,8 @@ export default function CashDropModal({
   const [itemSearchQuery, setItemSearchQuery] = useState<string>('');
   const [fallbackCatalog, setFallbackCatalog] = useState<CachedProduct[]>([]);
   const [showEmbeddedCatalog, setShowEmbeddedCatalog] = useState(false);
+  const [bookingDeliveryFee, setBookingDeliveryFee] = useState<number>(0);
+  const [showBookingDeliveryPicker, setShowBookingDeliveryPicker] = useState(false);
 
   const reservedItems = controlledReservedItems ?? internalReservedItems;
   const setReservedItems = React.useCallback(
@@ -403,13 +407,14 @@ export default function CashDropModal({
     phone: string,
     dateStr: string,
     desc: string,
-    itemsList: PosBookingReservedItem[] = []
+    itemsList: PosBookingReservedItem[] = [],
+    delivFee = 0
   ) => {
     try {
-      const itemsHtml = itemsList.length > 0
+      const itemsHtml = itemsList.length > 0 || delivFee > 0
         ? `
           <div style="margin:8px 0; border:1px dashed #666; border-radius:6px; padding:6px;">
-            <div style="font-weight:800; font-size:12px; margin-bottom:4px;">الأصناف المحجوزة (${itemsList.length}):</div>
+            ${itemsList.length > 0 ? `<div style="font-weight:800; font-size:12px; margin-bottom:4px;">الأصناف المحجوزة (${itemsList.length}):</div>` : ''}
             ${itemsList
               .map((it) => {
                 const qtyLabel = it.weight !== undefined ? `${Number(it.weight).toFixed(3)} كجم` : `${it.quantity} ${it.uomName || 'قطعة'}`;
@@ -420,6 +425,10 @@ export default function CashDropModal({
                 </div>`;
               })
               .join('')}
+            ${delivFee > 0 ? `<div style="display:flex; justify-content:space-between; font-size:11px; padding:3px 0; color:#0369a1; font-weight:700;">
+              <span>رسوم التوصيل (دليفري)</span>
+              <strong>+${delivFee.toFixed(2)}</strong>
+            </div>` : ''}
           </div>
         `
         : '';
@@ -525,7 +534,13 @@ export default function CashDropModal({
           .join('، ')
       : '';
 
-    const combinedBookingNotes = [reason.trim(), reservedItemsSummary ? `الأصناف: ${reservedItemsSummary}` : '']
+    const safeBookingDeliveryFee = payoutType === 'ADVANCE_DEPOSIT_IN' && bookingDeliveryFee > 0 ? bookingDeliveryFee : 0;
+
+    const combinedBookingNotes = [
+      reason.trim(),
+      reservedItemsSummary ? `الأصناف: ${reservedItemsSummary}` : '',
+      safeBookingDeliveryFee > 0 ? `دليفري: +${safeBookingDeliveryFee.toFixed(2)}` : '',
+    ]
       .filter(Boolean)
       .join(' | ');
 
@@ -552,6 +567,7 @@ export default function CashDropModal({
         deliveryDate: deliveryDate || undefined,
         bookingNotes: combinedBookingNotes || undefined,
         reservedItems: payoutType === 'ADVANCE_DEPOSIT_IN' && reservedItems.length > 0 ? reservedItems : undefined,
+        deliveryFee: safeBookingDeliveryFee > 0 ? safeBookingDeliveryFee : undefined,
       } : undefined,
       {
         relatedBookingId: payoutType === 'REFUND_DEPOSIT_OUT' && selectedRefundBookingId ? selectedRefundBookingId : undefined,
@@ -569,7 +585,8 @@ export default function CashDropModal({
         customerPhone,
         deliveryDate,
         reason,
-        payoutType === 'ADVANCE_DEPOSIT_IN' ? reservedItems : []
+        payoutType === 'ADVANCE_DEPOSIT_IN' ? reservedItems : [],
+        safeBookingDeliveryFee
       );
     }
 
@@ -582,6 +599,8 @@ export default function CashDropModal({
     setCustomerPhone('');
     setDeliveryDate('');
     setReservedItems([]);
+    setBookingDeliveryFee(0);
+    setShowBookingDeliveryPicker(false);
     setItemSearchQuery('');
     setShowEmbeddedCatalog(false);
     setSelectedExpenseAccount('');
@@ -594,6 +613,8 @@ export default function CashDropModal({
 
   const handleCancelAndClose = () => {
     setShowEmbeddedCatalog(false);
+    setShowBookingDeliveryPicker(false);
+    setBookingDeliveryFee(0);
     setReservedItems([]);
     setItemSearchQuery('');
     onClose();
@@ -836,9 +857,11 @@ export default function CashDropModal({
                   <PackagePlus size={15} className="text-teal-600" />
                   <span>الأصناف المحجوزة (يمكن إضافة أكثر من صنف)</span>
                 </label>
-                {reservedItems.length > 0 && (
+                {(reservedItems.length > 0 || bookingDeliveryFee > 0) && (
                   <span className="text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-lg">
-                    {reservedItems.length} صنف • الإجمالي التقديري: {reservedItemsEstimatedTotal.toFixed(2)} {currencySymbol}
+                    {reservedItems.length} صنف
+                    {bookingDeliveryFee > 0 ? ` + دليفري ${bookingDeliveryFee.toFixed(0)}` : ''}
+                    {' '}• الإجمالي التقديري: {(reservedItemsEstimatedTotal + bookingDeliveryFee).toFixed(2)} {currencySymbol}
                   </span>
                 )}
               </div>
@@ -999,6 +1022,46 @@ export default function CashDropModal({
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ── رسوم الدليفري للحجز (اختياري) ── */}
+          {payoutType === 'ADVANCE_DEPOSIT_IN' && (
+            <div className="p-3 bg-sky-50/70 border border-sky-200 rounded-2xl space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-sky-900 flex items-center gap-1.5">
+                  <Truck size={15} className="text-sky-600" />
+                  <span>رسوم التوصيل (دليفري الحجز)</span>
+                </span>
+                {bookingDeliveryFee > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setBookingDeliveryFee(0)}
+                    className="text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-lg"
+                  >
+                    إلغاء الدليفري
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBookingDeliveryPicker(true)}
+                className={`w-full py-2 px-3 rounded-xl border text-xs font-black flex items-center justify-between transition-all cursor-pointer ${
+                  bookingDeliveryFee > 0
+                    ? 'bg-sky-600 text-white border-sky-700 shadow-xs'
+                    : 'bg-white text-sky-800 border-sky-300 hover:bg-sky-100/70'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Truck size={14} />
+                  <span>
+                    {bookingDeliveryFee > 0
+                      ? `رسوم دليفري الحجز: +${bookingDeliveryFee.toFixed(2)} ${currencySymbol}`
+                      : 'إضافة رسوم دليفري للحجز (اختياري)'}
+                  </span>
+                </span>
+                <span className="text-[11px] opacity-90">{bookingDeliveryFee > 0 ? 'تغيير' : 'اختيار'}</span>
+              </button>
             </div>
           )}
 
@@ -1261,6 +1324,75 @@ export default function CashDropModal({
           setTouchKeyboardTarget(null);
         }}
       />
+
+      {showBookingDeliveryPicker && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="قائمة رسوم دليفري الحجز"
+          onClick={() => setShowBookingDeliveryPicker(false)}
+          className="fixed inset-0 z-[120] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          dir="rtl"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden flex flex-col max-h-[85vh]"
+          >
+            <div className="bg-gradient-to-r from-sky-600 to-cyan-600 text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2 font-black text-sm">
+                <Truck size={18} />
+                <span>اختر رسوم دليفري الحجز</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBookingDeliveryPicker(false)}
+                aria-label="إغلاق قائمة دليفري الحجز"
+                className="p-1 rounded-lg hover:bg-white/15"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto grid grid-cols-2 gap-2">
+              {DELIVERY_FEE_OPTIONS.map((fee) => (
+                <button
+                  key={fee}
+                  type="button"
+                  onClick={() => {
+                    setBookingDeliveryFee(fee);
+                    setShowBookingDeliveryPicker(false);
+                  }}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-black transition-all cursor-pointer ${
+                    bookingDeliveryFee === fee
+                      ? 'bg-sky-600 text-white border-sky-700 shadow-sm'
+                      : 'bg-slate-50 hover:bg-sky-50 text-slate-800 border-slate-200'
+                  }`}
+                >
+                  دليفري {fee} {currencySymbol}
+                </button>
+              ))}
+              {bookingDeliveryFee > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBookingDeliveryFee(0);
+                    setShowBookingDeliveryPicker(false);
+                  }}
+                  className="col-span-2 py-2.5 px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-black"
+                >
+                  بدون دليفري (0 {currencySymbol})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowBookingDeliveryPicker(false)}
+                className="col-span-2 py-2 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showEmbeddedCatalog && !onStartPosPicking && (
         <div

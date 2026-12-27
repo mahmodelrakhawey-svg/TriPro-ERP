@@ -271,6 +271,30 @@ async function markApplied(targetVersion) {
   }
 }
 
+// أمر توليد ملف تعليم كافة الترحيلات الحالية كمطبقة (mark_all_existing_migrations_applied.sql)
+function generateMarkAllScript() {
+  const allFiles = getAllMigrationFiles();
+  const targetPath = path.resolve(process.cwd(), 'sql_updates', 'mark_all_existing_migrations_applied.sql');
+  const lines = [
+    '-- ==============================================================================',
+    `-- 🛡️ TriPro ERP — Baseline: Mark All Existing ${allFiles.length} Migrations As Applied`,
+    '-- لا يحتوي هذا السكريبت على أي أوامر DDL أو تعديل بيانات على الإطلاق',
+    `-- مجرد تسجيل أسماء الملفات الـ ${allFiles.length} الحالية في جدول _schema_migrations`,
+    '-- ==============================================================================',
+    '',
+  ];
+  for (const f of allFiles) {
+    lines.push(
+      `INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)`,
+      `VALUES ('${f.version}', '${f.filename}', '${f.checksum}', now())`,
+      `ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;`,
+      ''
+    );
+  }
+  fs.writeFileSync(targetPath, lines.join('\n'), 'utf8');
+  console.log(`✔ تم تحديث ${targetPath} ليشمل ${allFiles.length} ملف ترحيل ببصماتها الدقيقة.`);
+}
+
 // معالجة الأوامر من سطر الأوامر
 const args = process.argv.slice(2);
 const command = args[0] || '--status';
@@ -282,6 +306,9 @@ switch (command) {
   case '--bundle':
   case '--generate':
     await createBundle();
+    break;
+  case '--generate-mark-all':
+    generateMarkAllScript();
     break;
   case '--init-table':
     console.log(getInitTableSQL());

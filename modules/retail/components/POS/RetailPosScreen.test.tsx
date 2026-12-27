@@ -512,5 +512,54 @@ describe('🛒 RetailPosScreen Integration Tests', () => {
       delete (window as unknown as { electronAPI?: unknown }).electronAPI;
     }
   });
+
+  it('يسمح للكاشير بحذف الصنف من السلة مباشرة بدون طلب تصريح المشرف', async () => {
+    render(<RetailPosScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('امسح باركود المنتج هنا مباشرة...')).toBeDefined();
+    });
+
+    const barcodeInput = screen.getByPlaceholderText('امسح باركود المنتج هنا مباشرة...');
+    fireEvent.change(barcodeInput, { target: { value: '12345' } });
+    fireEvent.submit(barcodeInput);
+
+    await waitFor(() => {
+      expect(screen.getByText('جنية جبنة كيري')).toBeDefined();
+    });
+
+    const deleteButtons = screen.getAllByTitle('حذف الصنف من السلة');
+    fireEvent.click(deleteButtons[0]);
+
+    await waitFor(() => {
+      expect(screen.queryByText('جنية جبنة كيري')).toBeNull();
+      expect(screen.queryByText('تصريح المشرف (Supervisor PIN)')).toBeNull();
+    });
+  });
+
+  it('لا يفعل الضريبة تلقائياً إذا كانت الإعدادات فارغة ولم تُحمّل بعد', async () => {
+    (useAccounting as any).mockReturnValue({
+      currentUser: { id: 'user-1', name: 'صلاح الكاشير', organization_id: 'org-123' },
+      organization: { id: 'org-123', name: 'حلواني لينزا' },
+      settings: {},
+      refreshData: mockRefreshData,
+    });
+
+    render(<RetailPosScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('امسح باركود المنتج هنا مباشرة...')).toBeDefined();
+    });
+
+    const barcodeInput = screen.getByPlaceholderText('امسح باركود المنتج هنا مباشرة...');
+    fireEvent.change(barcodeInput, { target: { value: '12345' } });
+    fireEvent.submit(barcodeInput);
+
+    await waitFor(() => {
+      expect(screen.getByText('جنية جبنة كيري')).toBeDefined();
+      expect(screen.getByText('الضريبة (معطلة)')).toBeDefined();
+      expect(screen.getAllByText('100.00 ج.م').length).toBeGreaterThanOrEqual(2);
+    });
+  });
 });
 

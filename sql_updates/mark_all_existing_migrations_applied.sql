@@ -1,7 +1,7 @@
 -- ==============================================================================
--- 🛡️ TriPro ERP — Baseline: Mark All Existing 136 Migrations As Applied
+-- 🛡️ TriPro ERP — Baseline: Mark All Existing 175 Migrations As Applied
 -- لا يحتوي هذا السكريبت على أي أوامر DDL أو تعديل بيانات على الإطلاق
--- مجرد تسجيل أسماء الملفات الـ 136 الحالية في جدول _schema_migrations
+-- مجرد تسجيل أسماء الملفات الـ 175 الحالية في جدول _schema_migrations
 -- ==============================================================================
 
 INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
@@ -517,7 +517,7 @@ VALUES ('2026-11-18_rpc_reverse_inventory_count', '2026-11-18_rpc_reverse_invent
 ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
 
 INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
-VALUES ('2026-11-20_prevent_duplicate_journal_entries_and_harden_vouchers', '2026-11-20_prevent_duplicate_journal_entries_and_harden_vouchers.sql', '7388d2c73594aceb3d50dc331b501d9645cd07108e507c6eb6dfc40b8027ee31', now())
+VALUES ('2026-11-20_prevent_duplicate_journal_entries_and_harden_vouchers', '2026-11-20_prevent_duplicate_journal_entries_and_harden_vouchers.sql', 'ca2aa19c05d840125d7bd0480dba69e1149af3f2ed4575b04a87f5b48d6455c2', now())
 ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
 
 INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
@@ -537,7 +537,163 @@ VALUES ('2026-11-22_security_fix_company_settings_and_secrets', '2026-11-22_secu
 ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
 
 INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-23_annual_data_archiving_and_historical_ledger', '2026-11-23_annual_data_archiving_and_historical_ledger.sql', 'e320aa6f7304ab600f415d6a1a5ea626020c21475064874859cdebdee3050230', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
 VALUES ('2026-11-23_fix_trial_balance_rpc_and_tenant_validation_robust', '2026-11-23_fix_trial_balance_rpc_and_tenant_validation_robust.sql', '3f302feb6fcb27d9235a531d4ee747e8d00eb99b936e3cd26ca03bca82992466', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-23_system_telemetry_incidents', '2026-11-23_system_telemetry_incidents.sql', '2dc57676589d7e0531d72b6ceb546dac179ff85be8cc1ceaa3b2e5f886bf75f6', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-24_fix_fiscal_years_schema_and_permissions', '2026-11-24_fix_fiscal_years_schema_and_permissions.sql', '90a032612db0f10a88b5ee8524ead5dd514f55d55853c3c118d2590f88c9a52b', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-24_fix_general_db_schema_gaps_and_settings', '2026-11-24_fix_general_db_schema_gaps_and_settings.sql', '9f4c4d9bcbde0c607dbeb39653036e1528163b10e080dbfedea13e31e32f83f3', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-24_fix_treasury_transfer_duplicate_lines', '2026-11-24_fix_treasury_transfer_duplicate_lines.sql', '645bba4a696d83abe9624b47aa74d59eeef5763f8d04225443faa53897cb4c9b', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-24_fix_unpost_purchase_invoice_and_clean_orphan_journals', '2026-11-24_fix_unpost_purchase_invoice_and_clean_orphan_journals.sql', '2081bfe3d59980beb1c2d537b50c3c95d67fbe496536e70a190271c3477a2eb6', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-24_security_fix_rls_lockdown_all_public_tables', '2026-11-24_security_fix_rls_lockdown_all_public_tables.sql', '7fe2589f59fb86711835aa8f95c3bf4369c8e0e30fe0d039aae9e35779be5963', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-24_security_fix_rls_references_user_metadata', '2026-11-24_security_fix_rls_references_user_metadata.sql', 'c7aa1bf993dd1824672f2ba95b6f1dbfc99426c9574b24a23871c70ea68b00d0', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-24_security_hardening_critical_rls_and_rpcs', '2026-11-24_security_hardening_critical_rls_and_rpcs.sql', 'a3b96aa71e385423f498a5619ac2b2b94c669f315af0cf51c68391f0b5a1a8c5', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-24_security_hardening_financial_immutability_and_pos', '2026-11-24_security_hardening_financial_immutability_and_pos.sql', 'a3241266eaccc7cbd7e939a2a01b69ca96a43e4164407df502de3fcd3a956e14', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-25_fix_journal_guards_for_security_definer_rpcs', '2026-11-25_fix_journal_guards_for_security_definer_rpcs.sql', '5e2ba93a31b8dae94fe82ff05338c9f826bb13aa0d9a3d92519a01b27c5d4b9d', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-25_grant_service_role_public_tables', '2026-11-25_grant_service_role_public_tables.sql', 'c6c390a2f7b6e1a4efc40769fb069452e9765abe0d498cca63354a171d495787', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-11-28_optimize_mfg_cost_views_and_indexes', '2026-11-28_optimize_mfg_cost_views_and_indexes.sql', '77e6d3baf906a46540249f69e045655354b06fc741430cf62a4bec778c83ff4d', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-01_atomic_update_journal_entry_rpc', '2026-12-01_atomic_update_journal_entry_rpc.sql', '5533ab859b8b138ae58692412dfb68555a19d32fe08e46bbd8de8a5c389b556d', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-01_guard_vouchers_and_transfers_immutability', '2026-12-01_guard_vouchers_and_transfers_immutability.sql', 'debf2e835860ed17219809addcfbc0b5f5de2b17ece91d524a8ca54ca8541e39', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-01_security_hotfix_definer_current_user_bypass', '2026-12-01_security_hotfix_definer_current_user_bypass.sql', '04af962f34b50e9439e0a64ae00c9b6ae8f38c4138ab29645274541399bfada0', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-05_add_cogs_to_shift_closing', '2026-12-05_add_cogs_to_shift_closing.sql', '76181b53a9f8c681958e4f51505dad5e9eb2103dd79a0d90a59a0673c41d0e70', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-07_fix_pos_cogs_and_product_cost_sync', '2026-12-07_fix_pos_cogs_and_product_cost_sync.sql', 'bfe08b7835fb86c293d1d20824b58a3cbf566bd92de51bf51a1989d629abfb24', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-09_hierarchical_item_categories', '2026-12-09_hierarchical_item_categories.sql', '5b014e2d1174fea6e4f9a423fa62f3bd2d960f91c3bbe23456f7014577b0153c', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-11_hardening_bakery_pos_and_offline_fixes', '2026-12-11_hardening_bakery_pos_and_offline_fixes.sql', '903e97ff0fda91069e7b3e0c637820b4c84ad486e459f9291fd78beb41ccee44', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-13_cisa_security_concurrency_and_financial_hardening', '2026-12-13_cisa_security_concurrency_and_financial_hardening.sql', '1d520a4a3d4b7720384fa4b67e2812102f03b0c0bfe83b868b5d3d6306f1c564', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-13_fix_shift_closing_bookings_report_and_custody', '2026-12-13_fix_shift_closing_bookings_report_and_custody.sql', '58c91432e6ab49d3fc433140978e21bcc68e9bbc1f8d0a26f5d4ef0adf21011e', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-13_unify_supplier_balances_and_statement', '2026-12-13_unify_supplier_balances_and_statement.sql', '08fdfa279f93833ae65f481d2b9a11f230d4732bd5bab9b62fec882659d71af7', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-14_fix_treasury_transfer_and_recalc_timeout', '2026-12-14_fix_treasury_transfer_and_recalc_timeout.sql', '9e66abe69b9b6fece659cce8c94c1fd3920fce6f6b16b2b2a1456f24603df497', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-14_fix_unpost_purchase_invoice_500_and_reconcile_recursion', '2026-12-14_fix_unpost_purchase_invoice_500_and_reconcile_recursion.sql', '2e5afedcd669ba36dca7f0ccbabb3dace2268d8d63e9bae72d44e523dcbac326', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-14_optimize_supplier_balance_recalc_and_sync_migrations', '2026-12-14_optimize_supplier_balance_recalc_and_sync_migrations.sql', 'a59b7aaedac691e03cb4e46959201ee983595df5a7dddaf749c1819e725fb4e3', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-14_sync_november_migration_checksums', '2026-12-14_sync_november_migration_checksums.sql', 'bc805d667866fa9d24c9d7cc32bc6b48cd3de138ad9417491911d0f003dbd79c', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-15_fix_qc_rework_shopfloor_and_finalize_order', '2026-12-15_fix_qc_rework_shopfloor_and_finalize_order.sql', '932aea1b47b6feedced47e3311e704bde8585519fc88e67635501bf25e6c1093', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-15_fix_v_mfg_bom_variance_500', '2026-12-15_fix_v_mfg_bom_variance_500.sql', '4fdebbaf968b3d48b16a5e0960cb1c8207a735a3cafe7cedf3a116c11f9d6d1e', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-15_harden_mfg_finalize_and_step_journal_guards', '2026-12-15_harden_mfg_finalize_and_step_journal_guards.sql', 'cca61e21a44cf8437a44d3a9e912c8e55946d82490640b8cbda62c66249bb623', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-18_grn_to_purchase_invoice', '2026-12-18_grn_to_purchase_invoice.sql', 'e04de9ff829443fce07c0051c27106a19912aebcecbe815c6e8d522368d43f60', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-19_pos_discounts_delivery_and_booking_items', '2026-12-19_pos_discounts_delivery_and_booking_items.sql', '3d0d6681486b9d0dfee3a54d9570b9d4d0988a2ad6cb2ef7f0fe176fec059190', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-21_critical_fk_and_composite_indexes', '2026-12-21_critical_fk_and_composite_indexes.sql', 'd81d1d1409c22122d0f8b902c89bb3a53281d989c4b809ffddcaf4621a510060', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-21_fix_payroll_accrual_balance_and_excel_rounding', '2026-12-21_fix_payroll_accrual_balance_and_excel_rounding.sql', 'ea773c12db86aaa0043fd6b3a9282d92fce6ba7e790374b2c127d7d13ed7fc38', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-21_optimize_bom_variance_view', '2026-12-21_optimize_bom_variance_view.sql', '4e75515bab0c6aa8267075db6cf76ec67a83c82eb0242f1e5cf3a6e30e5669f3', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-25_delete_test_shifts_4eff_eb82', '2026-12-25_delete_test_shifts_4eff_eb82.sql', '2c680ee8603a419652e09ea8637fa046c7ffcbd809a5d14cb2ed27a257244611', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-27_add_delivery_fee_to_pos_bookings', '2026-12-27_add_delivery_fee_to_pos_bookings.sql', 'cbcfe858252b4e2bb13ffd6c9b4f9f26329f7e76aef27fd4f5dd5328101aaf4a', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-27_fix_pos_rounding_two_decimals', '2026-12-27_fix_pos_rounding_two_decimals.sql', '79a87ea970e17139ed33d47f13d5bbfd02fd486d08e70b158fd87608ef050a3d', now())
+ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
+
+INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
+VALUES ('2026-12-27_fix_purchase_invoice_acc_supp_uuid_cast', '2026-12-27_fix_purchase_invoice_acc_supp_uuid_cast.sql', 'e83856d2971f937e224f09555ebb49fd074ab3767fe0979fc35fd68d3c41fc53', now())
 ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
 
 INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
@@ -547,4 +703,3 @@ ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.chec
 INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
 VALUES ('route_finished_goods_to_10302', 'route_finished_goods_to_10302.sql', '5df2f1e9c1a3845dbc4723eaae863eae2eb54542f9f8e979be610d6c30aa2ab3', now())
 ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
-

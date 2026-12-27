@@ -36,6 +36,7 @@ vi.mock('../../services/posBookingsService', () => ({
         { productId: 'cake-1', productName: 'تورتة شوكولاتة', quantity: 1, unitPrice: 400 },
         { productId: 'sweet-1', productName: 'بتي فور مشكل', quantity: 2, unitPrice: 150 },
       ],
+      deliveryFee: 50,
       paymentMethod: 'CASH',
       amount: 200,
       status: 'PENDING',
@@ -391,8 +392,8 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
 
     await waitFor(() => {
       expect(screen.getByText('تعدد طرق وقنوات الدفع (Split Payment)')).toBeDefined();
-      // 400 + (2 * 150) = 700.00 total, with 200 deposit pre-applied
-      expect(screen.getAllByText(/700\.00/).length).toBeGreaterThanOrEqual(2);
+      // 400 + (2 * 150) + 50 delivery = 750.00 total, with 200 deposit pre-applied
+      expect(screen.getAllByText(/750\.00/).length).toBeGreaterThanOrEqual(2);
     });
   }, 15000);
 
@@ -495,5 +496,50 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
     fireEvent.click(within(catalogDialog).getByRole('button', { name: /تم — العودة للعربون/ }));
 
     expect(screen.getByText(/1 صنف • الإجمالي التقديري: 400\.00 ج\.م/)).toBeDefined();
+  });
+
+  it('allows selecting a delivery fee inside advance deposit booking modal and passes it on submit', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <CashDropModal
+        isOpen
+        onClose={vi.fn()}
+        onConfirm={onConfirm}
+        currentDrawerTotal={1000}
+        cashierName="كاشير 1"
+        organizationId="org-lenza"
+        initialPayoutType="ADVANCE_DEPOSIT_IN"
+        catalogProducts={[
+          { id: 'cake-1', name: 'تورتة شوكولاتة', barcode: '1001', sku: 'C1', category_id: 'cat-torte', sales_price: 400, stock: 5, cost: 200 },
+        ]}
+      />
+    );
+
+    const searchInput = screen.getByPlaceholderText('ابحث باسم الصنف أو الباركود لإضافته للحجز...');
+    fireEvent.change(searchInput, { target: { value: 'تورتة' } });
+    fireEvent.click(await screen.findByText('تورتة شوكولاتة'));
+
+    fireEvent.click(screen.getByRole('button', { name: /إضافة رسوم دليفري للحجز/ }));
+    const deliveryPicker = screen.getByRole('dialog', { name: 'قائمة رسوم دليفري الحجز' });
+    fireEvent.click(within(deliveryPicker).getByRole('button', { name: /دليفري 50/ }));
+
+    expect(screen.getByText(/1 صنف \+ دليفري 50 • الإجمالي التقديري: 450\.00 ج\.م/)).toBeDefined();
+
+    fireEvent.change(screen.getByPlaceholderText('الاسم ثلاثي'), { target: { value: 'هدى كمال' } });
+    fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '200' } });
+    fireEvent.click(screen.getByText('تأكيد وطباعة الإيصال'));
+
+    expect(onConfirm).toHaveBeenCalledWith(
+      200,
+      expect.stringContaining('دليفري: +50.00'),
+      'هدى كمال',
+      'ADVANCE_DEPOSIT_IN',
+      undefined,
+      undefined,
+      expect.objectContaining({
+        deliveryFee: 50,
+      }),
+      expect.anything()
+    );
   });
 });

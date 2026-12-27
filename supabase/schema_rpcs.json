@@ -1108,6 +1108,7 @@
     "p_custodian_name",
     "p_customer_phone",
     "p_delivery_date",
+    "p_delivery_fee",
     "p_org_id",
     "p_payment_method",
     "p_reason",

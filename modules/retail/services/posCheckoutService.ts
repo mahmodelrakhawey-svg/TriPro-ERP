@@ -79,8 +79,16 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     isItemOfferActive
   } = params;
 
+  const roundMoney = (val: number): number =>
+    Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
+
+  const roundedTotal = roundMoney(total);
+  const roundedSubtotal = roundMoney(subtotal);
+  const roundedTax = roundMoney(tax);
+  const roundedTotalDiscount = roundMoney(totalDiscount);
+
   const effectivePaid = splitData
-    ? (
+    ? roundMoney(
         Number(splitData.cashReceived || 0) +
         Number(splitData.card || 0) +
         Number(splitData.instapay || 0) +
@@ -90,11 +98,11 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
         Number(splitData.loyalty || 0) +
         Number(splitData.couponDiscount || 0)
       )
-    : amountPaid;
+    : roundMoney(amountPaid);
 
   const change = splitData
-    ? Math.max(0, splitData.cashReceived - splitData.cash)
-    : Math.max(0, amountPaid - total);
+    ? Math.max(0, roundMoney(splitData.cashReceived - splitData.cash))
+    : Math.max(0, roundMoney(amountPaid - roundedTotal));
 
   const activeSplitChannels: string[] = [];
   if (splitData) {
@@ -190,21 +198,21 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     orgId: effectiveOrgId,
     customerId: selectedCustomer?.id || null,
     paymentMethod: effectiveMethod,
-    paymentAmount: total
+    paymentAmount: roundedTotal
   };
 
   // Build multi-channel payments payload for atomic RPC & payments ledger
   const paymentsPayload: Array<{ amount: number; method: string; sub_method?: string; auth_reference?: string }> = [];
   if (splitData) {
-    if (splitData.cash > 0) paymentsPayload.push({ amount: splitData.cash, method: 'CASH', sub_method: 'CASH' });
-    if (splitData.card > 0) paymentsPayload.push({ amount: splitData.card, method: 'CARD', sub_method: 'CARD' });
-    if (splitData.instapay && splitData.instapay > 0) paymentsPayload.push({ amount: splitData.instapay, method: 'INSTAPAY', sub_method: 'INSTAPAY' });
-    if (splitData.wallet && splitData.wallet > 0) paymentsPayload.push({ amount: splitData.wallet, method: 'WALLET', sub_method: 'WALLET' });
-    if (splitData.deposit && splitData.deposit > 0) paymentsPayload.push({ amount: splitData.deposit, method: 'DEPOSIT_REDEEMED', sub_method: 'DEPOSIT_REDEEMED' });
-    if (splitData.credit > 0) paymentsPayload.push({ amount: splitData.credit, method: 'CREDIT', sub_method: 'CREDIT' });
-    if (splitData.loyalty > 0) paymentsPayload.push({ amount: splitData.loyalty, method: 'LOYALTY', sub_method: 'LOYALTY' });
+    if (splitData.cash > 0) paymentsPayload.push({ amount: roundMoney(splitData.cash), method: 'CASH', sub_method: 'CASH' });
+    if (splitData.card > 0) paymentsPayload.push({ amount: roundMoney(splitData.card), method: 'CARD', sub_method: 'CARD' });
+    if (splitData.instapay && splitData.instapay > 0) paymentsPayload.push({ amount: roundMoney(splitData.instapay), method: 'INSTAPAY', sub_method: 'INSTAPAY' });
+    if (splitData.wallet && splitData.wallet > 0) paymentsPayload.push({ amount: roundMoney(splitData.wallet), method: 'WALLET', sub_method: 'WALLET' });
+    if (splitData.deposit && splitData.deposit > 0) paymentsPayload.push({ amount: roundMoney(splitData.deposit), method: 'DEPOSIT_REDEEMED', sub_method: 'DEPOSIT_REDEEMED' });
+    if (splitData.credit > 0) paymentsPayload.push({ amount: roundMoney(splitData.credit), method: 'CREDIT', sub_method: 'CREDIT' });
+    if (splitData.loyalty > 0) paymentsPayload.push({ amount: roundMoney(splitData.loyalty), method: 'LOYALTY', sub_method: 'LOYALTY' });
   } else {
-    paymentsPayload.push({ amount: total, method: effectiveMethod, sub_method: effectiveMethod });
+    paymentsPayload.push({ amount: roundedTotal, method: effectiveMethod, sub_method: effectiveMethod });
   }
 
   let orderId: string | null = null;
@@ -225,13 +233,13 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
         p_warehouse_id: effectiveWarehouseId !== '00000000-0000-0000-0000-000000000000' ? effectiveWarehouseId : null,
         p_customer_id: selectedCustomer?.id || null,
         p_payment_method: effectiveMethod,
-        p_payment_amount: total,
+        p_payment_amount: roundedTotal,
         p_shift_id: validShiftId,
         p_terminal_id: validTerminalId,
-        p_total_discount: totalDiscount || 0,
+        p_total_discount: roundedTotalDiscount,
         p_notes: orderData.notes,
         p_cash_account_id: baseValidTreasuryId,
-        p_tax: tax || 0,
+        p_tax: roundedTax,
         p_payments: paymentsPayload
       };
 
@@ -458,7 +466,7 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     time: new Date().toLocaleTimeString('ar-EG'),
     customerName: selectedCustomer?.name,
     customerPhone: selectedCustomer?.phone,
-    isTaxEnabled: settings?.enable_tax !== false,
+    isTaxEnabled: Boolean(settings?.enable_tax ?? settings?.enableTax ?? false),
     items: cart.map(i => ({
       name: i.product.name,
       quantity: i.weight !== undefined ? i.weight : i.quantity,

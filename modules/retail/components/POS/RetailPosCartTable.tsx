@@ -286,7 +286,7 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
                   const price = getItemEffectivePrice(item.product, item.customPrice, pricingTier);
                   const isWeight = item.weight !== undefined;
                   const qty = isWeight ? item.weight! : item.quantity;
-                  const rowTotal = price * qty;
+                  const rowTotal = Math.round((price * qty + Number.EPSILON) * 100) / 100;
                   const unitLabel = item.uomName || getDisplayUnitLabel(item.product);
                   const rowKey = item.lineId || `${item.product.id}-${item.uomId || 'base'}-${idx}`;
                   return (
@@ -369,7 +369,7 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
                                 }
                               }}
                               className="p-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-all"
-                              title={item.quantity <= 1 ? 'حذف الصنف (بتصريح المشرف)' : 'إنقاص الكمية'}
+                              title={item.quantity <= 1 ? 'حذف الصنف من السلة' : 'إنقاص الكمية'}
                             >
                               <Minus size={12} />
                             </button>
@@ -424,7 +424,7 @@ export const RetailPosCartTable: React.FC<RetailPosCartTableProps> = ({
                         <button 
                           onClick={() => onVoidItem(item)}
                           className="text-red-500 hover:text-red-400 p-1 rounded-lg hover:bg-red-950/30 transition-all"
-                          title="حذف الصنف (يتطلب تصريح المشرف)"
+                          title="حذف الصنف من السلة"
                         >
                           <Trash2 size={15} />
                         </button>

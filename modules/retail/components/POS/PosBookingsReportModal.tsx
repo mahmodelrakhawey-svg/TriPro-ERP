@@ -233,6 +233,7 @@ export const PosBookingsReportContent: React.FC<PosBookingsReportContentProps> =
                     <td dir="ltr">${escapeHtml(b.customerPhone || '—')}</td>
                     <td class="text-right">
                       <div>${escapeHtml(b.bookingNotes)}</div>
+                      ${b.deliveryFee && b.deliveryFee > 0 ? `<div style="margin-top:2px; font-size:10px; color:#0369a1; font-weight:700;">دليفري: +${b.deliveryFee.toFixed(2)} ${escapeHtml(currencySymbol)}</div>` : ''}
                       ${b.reservedItems && b.reservedItems.length > 0
                         ? `<div style="margin-top:3px; font-size:10px; color:#0f766e;">${b.reservedItems
                             .map(
@@ -269,6 +270,7 @@ export const PosBookingsReportContent: React.FC<PosBookingsReportContentProps> =
       'اسم العميل': b.customerName,
       'رقم الهاتف': b.customerPhone || '',
       'تفاصيل الأوردر': b.bookingNotes,
+      'رسوم الدليفري': b.deliveryFee || 0,
       'الأصناف المحجوزة': (b.reservedItems || [])
         .map((it) => `${it.productName} × ${it.weight !== undefined ? `${Number(it.weight).toFixed(3)} كجم` : it.quantity}`)
         .join(' | '),
@@ -471,6 +473,11 @@ export const PosBookingsReportContent: React.FC<PosBookingsReportContentProps> =
                       </td>
                       <td className="p-2.5 text-slate-700 max-w-xs">
                         <div>{b.bookingNotes}</div>
+                        {(b.deliveryFee || 0) > 0 && (
+                          <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 text-[10px] font-bold mt-1">
+                            🛵 دليفري: +{Number(b.deliveryFee).toFixed(2)} {currencySymbol}
+                          </div>
+                        )}
                         {b.reservedItems && b.reservedItems.length > 0 && (
                           <div className="flex flex-wrap gap-1 mt-1">
                             {b.reservedItems.map((it, idx) => (

@@ -31,6 +31,7 @@ export interface PosBookingRecord {
   customerPhone: string;
   bookingNotes: string;
   reservedItems?: PosBookingReservedItem[];
+  deliveryFee?: number;
   paymentMethod: string;
   amount: number;
   status: PosBookingStatus;
@@ -95,6 +96,16 @@ function cleanBookingDescription(rawNotes?: string | null, rawReason?: string | 
   return reason;
 }
 
+function parseDeliveryFeeFromNotes(rawNotes?: string | null, rawReason?: string | null): number {
+  const text = `${rawNotes || ''} ${rawReason || ''}`;
+  const match = text.match(/دليفري:\s*\+?(\d+(?:\.\d+)?)/);
+  if (match && match[1]) {
+    const val = Number(match[1]);
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+  return 0;
+}
+
 export async function fetchPosBookings(params: {
   orgId: string;
 }): Promise<PosBookingRecord[]> {
@@ -107,7 +118,7 @@ export async function fetchPosBookings(params: {
   const fullRes = await supabase
     .from('pos_drawer_transactions')
     .select(
-      'id, organization_id, shift_id, cashier_id, transaction_type, amount, payment_method, reason, custodian_or_payer_name, customer_phone, delivery_date, booking_notes, reserved_items, reference_number, booking_status, fulfilled_order_id, fulfilled_at, created_at'
+      'id, organization_id, shift_id, cashier_id, transaction_type, amount, payment_method, reason, custodian_or_payer_name, customer_phone, delivery_date, booking_notes, reserved_items, delivery_fee, reference_number, booking_status, fulfilled_order_id, fulfilled_at, created_at'
     )
     .eq('organization_id', orgId)
     .in('transaction_type', BOOKING_TYPES)
@@ -117,21 +128,35 @@ export async function fetchPosBookings(params: {
   if (!fullRes.error) {
     rows = (fullRes.data || []) as Array<Record<string, any>>;
   } else {
-    hasBookingColumns = false;
-    logger.warn('Fallback querying pos_drawer_transactions without booking_status columns:', fullRes.error);
-    const fallbackRes = await supabase
+    const midRes = await supabase
       .from('pos_drawer_transactions')
       .select(
-        'id, organization_id, shift_id, cashier_id, transaction_type, amount, payment_method, reason, custodian_or_payer_name, customer_phone, delivery_date, booking_notes, reference_number, created_at'
+        'id, organization_id, shift_id, cashier_id, transaction_type, amount, payment_method, reason, custodian_or_payer_name, customer_phone, delivery_date, booking_notes, reserved_items, reference_number, booking_status, fulfilled_order_id, fulfilled_at, created_at'
       )
       .eq('organization_id', orgId)
       .in('transaction_type', BOOKING_TYPES)
       .order('created_at', { ascending: false })
       .limit(500);
-    if (fallbackRes.error) {
-      throw fallbackRes.error;
+
+    if (!midRes.error) {
+      rows = (midRes.data || []) as Array<Record<string, any>>;
+    } else {
+      hasBookingColumns = false;
+      logger.warn('Fallback querying pos_drawer_transactions without booking_status columns:', midRes.error);
+      const fallbackRes = await supabase
+        .from('pos_drawer_transactions')
+        .select(
+          'id, organization_id, shift_id, cashier_id, transaction_type, amount, payment_method, reason, custodian_or_payer_name, customer_phone, delivery_date, booking_notes, reference_number, created_at'
+        )
+        .eq('organization_id', orgId)
+        .in('transaction_type', BOOKING_TYPES)
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (fallbackRes.error) {
+        throw fallbackRes.error;
+      }
+      rows = (fallbackRes.data || []) as Array<Record<string, any>>;
     }
-    rows = (fallbackRes.data || []) as Array<Record<string, any>>;
   }
 
   const cashierIds = Array.from(
@@ -191,6 +216,10 @@ export async function fetchPosBookings(params: {
       customerPhone: String(r.customer_phone || ''),
       bookingNotes: cleanBookingDescription(r.booking_notes, r.reason),
       reservedItems: parseReservedItems(r.reserved_items),
+      deliveryFee:
+        r.delivery_fee !== undefined && r.delivery_fee !== null && Number(r.delivery_fee) > 0
+          ? Number(r.delivery_fee)
+          : parseDeliveryFeeFromNotes(r.booking_notes, r.reason),
       paymentMethod: String(r.payment_method || 'CASH').toUpperCase(),
       amount: Number(r.amount || 0),
       status,

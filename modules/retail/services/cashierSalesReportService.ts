@@ -172,6 +172,9 @@ export function normalizePaymentChannel(raw?: string | null): PaymentChannel {
   return 'OTHER';
 }
 
+const roundMoney = (val: unknown): number =>
+  Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
+
 export function createEmptyPaymentAmounts(): Record<PaymentChannel, number> {
   return {
     CASH: 0,
@@ -422,7 +425,7 @@ export async function fetchCashierSalesReportData(params: {
     const unitPrice = Number(row.unit_price || 0);
     const storedTotalPrice = Number(row.total_price || 0);
     const resolvedTotalPrice =
-      storedTotalPrice > 0 ? storedTotalPrice : Number((qty * unitPrice).toFixed(2));
+      storedTotalPrice > 0 ? roundMoney(storedTotalPrice) : roundMoney(qty * unitPrice);
     const itemObj: CashierReportOrderItem = {
       id: String(row.id || `${orderId}-${productId}`),
       orderId,
@@ -489,7 +492,7 @@ export async function fetchCashierSalesReportData(params: {
       (cashierId === 'unassigned' ? 'كاشير عام' : `كاشير (${cashierId.slice(0, 6)})`);
     const terminalId = (o.terminal_id as string | null) || shiftInfo?.terminal_id || null;
     const terminalName = (terminalId && terminalNameMap.get(terminalId)) || 'نقطة بيع';
-    const grandTotal = Number(o.grand_total ?? o.total_amount ?? 0);
+    const grandTotal = roundMoney(o.grand_total ?? o.total_amount ?? 0);
     const createdAt = String(o.created_at || '');
     const customerId = o.customer_id ? String(o.customer_id) : '';
     const customerName = (customerId && customerMap.get(customerId)) || 'عميل نقدي';
@@ -783,7 +786,16 @@ export function aggregateCashierSalesReport(
   const dailySummary = Array.from(dailyMap.values())
     .map(r => ({
       ...r,
-      netSales: r.grossSales - r.returnsAmount,
+      grossSales: roundMoney(r.grossSales),
+      cashAmount: roundMoney(r.cashAmount),
+      cardAmount: roundMoney(r.cardAmount),
+      instapayAmount: roundMoney(r.instapayAmount),
+      walletAmount: roundMoney(r.walletAmount),
+      creditAmount: roundMoney(r.creditAmount),
+      depositAmount: roundMoney(r.depositAmount),
+      otherAmount: roundMoney(r.otherAmount),
+      returnsAmount: roundMoney(r.returnsAmount),
+      netSales: roundMoney(r.grossSales - r.returnsAmount),
     }))
     .sort((a, b) => {
       const dateCmp = b.dateKey.localeCompare(a.dateKey);
@@ -794,8 +806,10 @@ export function aggregateCashierSalesReport(
   const soldItems = Array.from(itemMap.values())
     .map(it => ({
       ...it,
+      grossAmount: roundMoney(it.grossAmount),
+      returnsAmount: roundMoney(it.returnsAmount),
       netQuantity: it.quantity - it.returnedQuantity,
-      netAmount: it.grossAmount - it.returnsAmount,
+      netAmount: roundMoney(it.grossAmount - it.returnsAmount),
     }))
     .sort((a, b) => {
       if (!filters.groupItemsAcrossPeriod) {
@@ -809,16 +823,16 @@ export function aggregateCashierSalesReport(
     (acc, r) => {
       acc.ordersCount += r.ordersCount;
       acc.itemsQty += r.itemsQty;
-      acc.grossSales += r.grossSales;
-      acc.returnsAmount += r.returnsAmount;
-      acc.netSales += r.netSales;
-      acc.cashAmount += r.cashAmount;
-      acc.cardAmount += r.cardAmount;
-      acc.instapayAmount += r.instapayAmount;
-      acc.walletAmount += r.walletAmount;
-      acc.creditAmount += r.creditAmount;
-      acc.depositAmount += r.depositAmount;
-      acc.otherAmount += r.otherAmount;
+      acc.grossSales = roundMoney(acc.grossSales + r.grossSales);
+      acc.returnsAmount = roundMoney(acc.returnsAmount + r.returnsAmount);
+      acc.netSales = roundMoney(acc.netSales + r.netSales);
+      acc.cashAmount = roundMoney(acc.cashAmount + r.cashAmount);
+      acc.cardAmount = roundMoney(acc.cardAmount + r.cardAmount);
+      acc.instapayAmount = roundMoney(acc.instapayAmount + r.instapayAmount);
+      acc.walletAmount = roundMoney(acc.walletAmount + r.walletAmount);
+      acc.creditAmount = roundMoney(acc.creditAmount + r.creditAmount);
+      acc.depositAmount = roundMoney(acc.depositAmount + r.depositAmount);
+      acc.otherAmount = roundMoney(acc.otherAmount + r.otherAmount);
       return acc;
     },
     {

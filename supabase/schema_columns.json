@@ -2002,6 +2002,7 @@
     "custodian_or_payer_name",
     "customer_phone",
     "delivery_date",
+    "delivery_fee",
     "fulfilled_at",
     "fulfilled_order_id",
     "fulfilled_shift_id",

@@ -34,6 +34,7 @@ interface SplitPaymentModalProps {
   couponCode?: string;
   orgId?: string;
   prefillBooking?: PosBookingRecord | null;
+  onSelectBookingDeliveryFee?: (fee: number) => void;
 }
 
 export default function SplitPaymentModal({
@@ -46,7 +47,8 @@ export default function SplitPaymentModal({
   couponDiscount = 0,
   couponCode = '',
   orgId,
-  prefillBooking = null
+  prefillBooking = null,
+  onSelectBookingDeliveryFee
 }: SplitPaymentModalProps) {
   const { showToast } = useToast();
   const [cash, setCash] = useState<number>(0);
@@ -444,7 +446,12 @@ export default function SplitPaymentModal({
                   setSelectedBookingId(bid);
                   const found = pendingBookings.find((b) => b.id === bid);
                   if (found) {
-                    const netTotal = Math.max(0, totalAmount - couponDiscount);
+                    const bookingDelivery = Number(found.deliveryFee || 0);
+                    if (bookingDelivery > 0 && onSelectBookingDeliveryFee) {
+                      onSelectBookingDeliveryFee(bookingDelivery);
+                    }
+                    const effectiveTotal = totalAmount + (bookingDelivery > 0 && !prefillBooking ? bookingDelivery : 0);
+                    const netTotal = Math.max(0, effectiveTotal - couponDiscount);
                     const appliedDep = Math.min(netTotal, Number(found.amount || 0));
                     const restCash = Math.max(0, Number((netTotal - appliedDep - card - (instapay || 0) - (wallet || 0) - credit - loyalty).toFixed(2)));
                     setDeposit(appliedDep);
