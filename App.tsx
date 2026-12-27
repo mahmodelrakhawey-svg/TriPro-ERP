@@ -243,6 +243,7 @@ const ShelfRestockReport = lazy(() => import('./modules/inventory/ShelfRestockRe
 const HypermarketReplenishment = lazy(() => import('./modules/inventory/HypermarketReplenishment'));
 const BinLocationManager = lazy(() => import('./modules/inventory/BinLocationManager'));
 const InTransitTransfersManager = lazy(() => import('./modules/inventory/InTransitTransfersManager'));
+const BranchRequisitionsManager = lazy(() => import('./modules/inventory/BranchRequisitionsManager'));
 
 // 🍽️ مديول المطاعم والمطبخ (Restaurant & KDS - Lazy Loaded)
 const KdsScreen = lazy(() => import('./modules/restaurant/components/KDS/KdsScreen'));
@@ -753,6 +754,7 @@ const MainLayout = () => {
                 <Route path="/warehouses" element={<ModuleGuard module="inventory"><WarehouseManager /></ModuleGuard>} />
                 <Route path="/inventory/bins" element={<ModuleGuard module="inventory"><BinLocationManager /></ModuleGuard>} />
                 <Route path="/stock-transfer" element={<ModuleGuard module="inventory"><StockTransfer /></ModuleGuard>} />
+                <Route path="/inventory/branch-requisitions" element={<ModuleGuard module="inventory"><BranchRequisitionsManager /></ModuleGuard>} />
                 <Route path="/inventory/in-transit-transfers" element={<ModuleGuard module="inventory"><InTransitTransfersManager /></ModuleGuard>} />
                 <Route path="/stock-transfer-list" element={<ModuleGuard module="inventory"><StockTransferList /></ModuleGuard>} />
                 <Route path="/inventory-count" element={<ModuleGuard module="inventory"><InventoryCountForm /></ModuleGuard>} />

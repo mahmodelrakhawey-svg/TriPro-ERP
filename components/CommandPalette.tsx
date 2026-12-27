@@ -59,6 +59,7 @@ const COMMAND_LIST: PaletteCommand[] = [
   { id: 'products', title: 'بطاقات الأصناف والمنتجات', path: '/products', category: 'المستودعات والمخزون', keywords: ['صنف', 'أصناف', 'منتجات', 'باركود', 'سعر'], icon: Package },
   { id: 'warehouses', title: 'إدارة المستودعات والفروع', path: '/warehouses', category: 'المستودعات والمخزون', keywords: ['مخزن', 'مخازن', 'مستودع', 'فرع'], icon: Package },
   { id: 'stock-transfer', title: 'التحويل المخزني بين الفروع', path: '/stock-transfer', category: 'المستودعات والمخزون', keywords: ['تحويل مخزني', 'نقل بضاعة'], icon: Truck },
+  { id: 'branch-requisitions', title: 'طلبيات الفروع للمصنع', path: '/inventory/branch-requisitions', category: 'المستودعات والمخزون', keywords: ['طلبية فرع', 'طلبية مصنع', 'احتياجات المعرض', 'تصنيع'], icon: FileText },
   { id: 'inventory-count', title: 'الجرد المخزني الفعلي', path: '/inventory-count', category: 'المستودعات والمخزون', keywords: ['جرد', 'مطابقة جرد', 'تسوية جرد'], icon: CheckCircle2 },
   { id: 'stock-adjustment', title: 'التسويات المخزنية والهالك', path: '/stock-adjustment', category: 'المستودعات والمخزون', keywords: ['تسوية', 'هالك', 'تسوية بضاعة'], icon: Package },
 

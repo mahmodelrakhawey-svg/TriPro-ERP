@@ -233,6 +233,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { to: '/warehouses', label: 'إدارة المستودعات', icon: LayoutGrid, color: 'text-purple-400', module: 'inventory', permission: 'inventory.view' },
     { to: '/inventory/bins', label: 'المواقع والرفوف التخزينية (WMS)', icon: Layers, color: 'text-purple-400', module: 'inventory', permission: 'inventory.manage' },
     { to: '/stock-transfer', label: 'تحويل مخزني جديد', icon: ArrowLeftRight, color: 'text-purple-400', module: 'inventory', permission: 'inventory.transfer' },
+    { to: '/inventory/branch-requisitions', label: 'طلبيات الفروع للمصنع', icon: ClipboardList, color: 'text-amber-400', module: 'inventory', permission: 'inventory.view' },
     { to: '/inventory/in-transit-transfers', label: 'بضاعة بالطريق وتحويلات الفروع', icon: Truck, color: 'text-amber-400', module: 'inventory', permission: 'inventory.transfer' },
     { to: '/stock-transfer-list', label: 'سجل التحويلات', icon: FileText, color: 'text-purple-400', module: 'inventory', permission: 'inventory.view' },
     { to: '/inventory-count', label: 'جرد مخزني جديد', icon: ClipboardCheck, color: 'text-purple-400', module: 'inventory', permission: 'inventory.manage' },

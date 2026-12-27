@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useContext, useRef } from 'react';
+import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useAccounting } from '../../context/AccountingContext';
 import { 
   Truck, Plus, Search, CheckCircle, Clock, AlertTriangle, 
@@ -11,6 +12,9 @@ import StockTransferService from '../../services/stockTransferService';
 import WmsLocationService from '../../services/wmsLocationService';
 import { useToast } from '../../context/ToastContext';
 import ProductSearchSelect from '../../components/ProductSearchSelect';
+import BranchRequisitionService, {
+  type InTransitTransferRequisitionPrefill,
+} from './services/branchRequisitionService';
 
 export const InTransitTransfersManager: React.FC = () => {
   const { warehouses, products, currentUser } = useAccounting();
@@ -54,6 +58,12 @@ export const InTransitTransfersManager: React.FC = () => {
   });
 
   const [items, setItems] = useState<InTransitTransferItem[]>([]);
+  const locationCtx = useContext(UNSAFE_LocationContext);
+  const appliedReqPrefillRef = useRef<string | null>(null);
+  const [linkedRequisition, setLinkedRequisition] = useState<{
+    id: string;
+    number: string;
+  } | null>(null);
 
   const orgId = (currentUser as any)?.organization_id || '';
   const userId = currentUser?.id || '';
@@ -78,6 +88,41 @@ export const InTransitTransfersManager: React.FC = () => {
   useEffect(() => {
     fetchTransfers();
   }, [orgId, statusFilter, typeFilter]);
+
+  // تعبئة شحنة تلقائياً عند الانتقال من شاشة طلبيات الفروع للمصنع
+  useEffect(() => {
+    const stateObj = (locationCtx?.location?.state || null) as {
+      branchRequisitionTransferPrefill?: InTransitTransferRequisitionPrefill;
+    } | null;
+    const prefill = stateObj?.branchRequisitionTransferPrefill;
+    if (!prefill || !prefill.branchRequisitionId || !Array.isArray(prefill.items) || prefill.items.length === 0) {
+      return;
+    }
+    if (appliedReqPrefillRef.current === prefill.branchRequisitionId) return;
+    appliedReqPrefillRef.current = prefill.branchRequisitionId;
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    setFormData({
+      transfer_number: `TRN-${Date.now().toString().slice(-6)}`,
+      transfer_date: todayStr,
+      from_warehouse_id: prefill.fromWarehouseId || (warehouses[0]?.id ?? ''),
+      to_warehouse_id: prefill.toWarehouseId,
+      transfer_type: 'in_transit',
+      carrier_name: 'أسطول النقل الداخلي',
+      driver_name: '',
+      driver_phone: '',
+      vehicle_number: '',
+      tracking_number: `TRK-${Date.now().toString().slice(-5)}`,
+      estimated_arrival: todayStr,
+      notes: prefill.notes || '',
+    });
+    setItems(prefill.items);
+    setLinkedRequisition({
+      id: prefill.branchRequisitionId,
+      number: prefill.requisitionNumber,
+    });
+    setIsCreateModalOpen(true);
+  }, [locationCtx?.location?.state, warehouses]);
 
   // جلب رفوف المستودعات عند فتح النموذج
   useEffect(() => {
@@ -209,6 +254,15 @@ export const InTransitTransfersManager: React.FC = () => {
 
       const res = await StockTransferService.createTransfer(payload, items, orgId, userId);
       if (!res.success) throw new Error(res.error);
+
+      if (linkedRequisition?.id && res.data?.id) {
+        await BranchRequisitionService.linkRequisitionToTransfer(
+          linkedRequisition.id,
+          orgId,
+          res.data.id
+        );
+        setLinkedRequisition(null);
+      }
 
       showToast(`تم إنشاء شحنة التحويل #${res.data?.transfer_number} وبدء مرحلة النقل بنجاح 🚚`, 'success');
       setIsCreateModalOpen(false);

@@ -13,6 +13,7 @@ import { InTransitTransfer, InTransitTransferItem, TransferType, InTransitStatus
 import WmsLocationService from './wmsLocationService';
 import NotificationService from './notificationService';
 import { secureStorage } from '../utils/securityMiddleware';
+import BranchRequisitionService from '../modules/inventory/services/branchRequisitionService';
 
 const STORAGE_KEYS = {
   TRANSFERS: 'tripro_in_transit_transfers_v1',
@@ -366,6 +367,10 @@ export class StockTransferService {
         try {
           secureStorage.removeItem(`tripro_products_last_synced_${orgToRecalc}`);
         } catch {}
+      }
+
+      if (validTransferId) {
+        await BranchRequisitionService.markReceivedByTransferId(validTransferId);
       }
 
       return { success: true };

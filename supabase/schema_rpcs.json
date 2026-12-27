@@ -453,6 +453,7 @@
     "p_type"
   ],
   "fn_set_updated_at": [],
+  "fn_sync_branch_req_on_transfer_receive": [],
   "fn_sync_customer_opening_balance": [],
   "fn_sync_delete_item_category": [],
   "fn_sync_delete_menu_category": [],
@@ -472,6 +473,7 @@
     "p_custody_id",
     "p_source_account_id"
   ],
+  "fn_touch_branch_requisitions_updated_at": [],
   "fn_validate_journal_entry_balance": [],
   "force_grant_admin_access": [
     "p_org_id",

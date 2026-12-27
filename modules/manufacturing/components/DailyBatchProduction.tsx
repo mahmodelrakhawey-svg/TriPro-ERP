@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useContext } from 'react';
+import { UNSAFE_LocationContext, UNSAFE_NavigationContext } from 'react-router-dom';
 import {
   Factory,
   Plus,
@@ -49,6 +50,9 @@ import {
   saveShiftTemplate,
 } from '../utils/dailyBatchUtils';
 import { cleanupFailedProductionOrder, completeOrderLifecycle } from '../utils/productionExecution';
+import BranchRequisitionService, {
+  type DailyBatchRequisitionPrefill,
+} from '../../inventory/services/branchRequisitionService';
 
 interface BatchHistoryGroup {
   batchNumber: string;
@@ -104,6 +108,14 @@ const DailyBatchProduction: React.FC = () => {
 
   const isSubmittingRef = useRef(false);
   const quickSearchInputRef = useRef<HTMLInputElement>(null);
+  const appliedPrefillRef = useRef<string | null>(null);
+  const locationCtx = useContext(UNSAFE_LocationContext);
+  const navigationCtx = useContext(UNSAFE_NavigationContext);
+
+  const [linkedRequisitions, setLinkedRequisitions] = useState<{
+    ids: string[];
+    numbers: string[];
+  }>({ ids: [], numbers: [] });
 
   const [activeTab, setActiveTab] = useState<'create' | 'history'>('create');
   const [productionDate, setProductionDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
@@ -235,6 +247,51 @@ const DailyBatchProduction: React.FC = () => {
   useEffect(() => {
     setTemplates(loadShiftTemplates(activeOrgId));
   }, [activeOrgId]);
+
+  // استقبال طلبيات الفروع المحولة من شاشة طلبيات الفروع للمصنع
+  useEffect(() => {
+    const stateObj = (locationCtx?.location?.state || null) as {
+      branchRequisitionPrefill?: DailyBatchRequisitionPrefill;
+    } | null;
+    const prefill = stateObj?.branchRequisitionPrefill;
+    if (!prefill || !Array.isArray(prefill.items) || prefill.items.length === 0) return;
+
+    const prefillSignature = prefill.requisitionIds.join(',');
+    if (appliedPrefillRef.current === prefillSignature) return;
+    appliedPrefillRef.current = prefillSignature;
+
+    const targetWh =
+      prefill.factoryWarehouseId ||
+      defaultWarehouseId ||
+      (typedWarehouses[0]?.id ?? '');
+
+    if (targetWh && !defaultWarehouseId) {
+      setDefaultWarehouseId(targetWh);
+    }
+
+    setRows(
+      prefill.items.map((item) => ({
+        rowId: createEmptyRowId(),
+        productId: item.productId,
+        quantity: Number(item.quantity) || 1,
+        warehouseId: targetWh,
+        notes: item.notes || '',
+        status: 'idle',
+      }))
+    );
+    if (prefill.notes) {
+      setBatchNotes(prefill.notes);
+    }
+    setLinkedRequisitions({
+      ids: prefill.requisitionIds,
+      numbers: prefill.requisitionNumbers,
+    });
+    setActiveTab('create');
+    showToast(
+      `تم تحميل ${prefill.items.length} صنف من طلبيات الفروع (${prefill.requisitionNumbers.join('، ')})`,
+      'info'
+    );
+  }, [locationCtx?.location?.state, defaultWarehouseId, typedWarehouses, showToast]);
 
   // Fetch BOM, routings, routing steps, step materials, and UoMs
   const fetchManufacturingMetadata = useCallback(async () => {
@@ -729,6 +786,13 @@ const DailyBatchProduction: React.FC = () => {
         }
 
         invalidateProducts(resolvedOrgId);
+        if (linkedRequisitions.ids.length > 0) {
+          await BranchRequisitionService.markRequisitionsBatchProduced(
+            linkedRequisitions.ids,
+            resolvedOrgId,
+            activeBatchRef
+          );
+        }
         if (typeof refreshProducts === 'function') {
           await refreshProducts();
         } else if (typeof refreshData === 'function') {
@@ -850,6 +914,29 @@ const DailyBatchProduction: React.FC = () => {
   return (
     <div className="p-4 md:p-6 bg-slate-50 min-h-screen space-y-6" dir="rtl">
       {/* Header */}
+      {linkedRequisitions.ids.length > 0 && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="text-xs sm:text-sm text-indigo-900 font-bold">
+            🔗 هذه الدفعة مرتبطة بطلبيات الفروع:{' '}
+            <span className="font-mono font-black">{linkedRequisitions.numbers.join('، ')}</span>
+            {' '}— عند اعتماد التصنيع ستتحول حالتها تلقائياً إلى «جاهزة للشحن».
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (navigationCtx?.navigator) {
+                navigationCtx.navigator.push('/inventory/branch-requisitions');
+              } else {
+                window.location.hash = '#/inventory/branch-requisitions';
+              }
+            }}
+            className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shrink-0"
+          >
+            العودة لطلبيات الفروع للشحن
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2.5">

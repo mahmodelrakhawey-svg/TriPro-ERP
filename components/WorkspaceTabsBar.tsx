@@ -55,6 +55,8 @@ const ROUTE_INFO: Record<string, { title: string; icon: DynamicIcon }> = {
     '/products': { title: 'الأصناف والمخزون', icon: Package },
     '/warehouses': { title: 'المستودعات', icon: Package },
     '/stock-transfer': { title: 'تحويل مخزني', icon: Package },
+    '/inventory/branch-requisitions': { title: 'طلبيات الفروع للمصنع', icon: FileText },
+    '/inventory/in-transit-transfers': { title: 'بضاعة بالطريق', icon: Package },
     '/stock-adjustment': { title: 'تسوية مخزنية', icon: Package },
     '/inventory-count': { title: 'الجرد المخزني', icon: Package },
     '/item-movement': { title: 'حركة صنف', icon: BarChart3 },
