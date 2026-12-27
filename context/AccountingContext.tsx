@@ -10,7 +10,7 @@ import {
 } from '../types';
 import { secureStorage } from '../utils/securityMiddleware';
 import { logger } from '../utils/logger';
-import { validateEntryBalance, deriveAccountMappings } from '../utils/financialSafety';
+import { validateEntryBalance, deriveAccountMappings, OFFLINE_PLACEHOLDER_ACCOUNT_IDS } from '../utils/financialSafety';
 
 export interface UserProfile {
   id: string;
@@ -594,7 +594,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         Promise.resolve({ data: [] as Budget[], error: null }) // مُعالج بالكامل في سياق النطاق GeneralLedgerProvider
       ]);
 
-      const loadedAccounts = (accs.data && accs.data.length > 0) ? accs.data.map((acc: Record<string, any>) => ({
+      const onlineAccounts = !accs.error && Array.isArray(accs.data) && accs.data.length > 0 ? accs.data : null;
+      const loadedAccounts = onlineAccounts ? onlineAccounts.map((acc: Record<string, any>) => ({
         ...acc,
         isGroup: Boolean(acc.is_group ?? acc.isGroup),
         type: acc.type ? acc.type.toUpperCase() : acc.type
@@ -606,23 +607,27 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setAccounts(loadedAccounts);
 
       // 🛡️ فحص وتهيئة ربط الحسابات الافتراضية تلقائياً (Default Account Mappings Auto-Derivation & Verification)
-      const currentRawMappings = { ...((sett as any)?.account_mappings || (sett as any)?.accountMappings || {}) };
-      const { mappings: autoDerivedMappings, hasNewMappings } = deriveAccountMappings(loadedAccounts as any, currentRawMappings);
-      if (hasNewMappings) {
-        setSettings((prev: Record<string, any>) => ({
-          ...prev,
-          account_mappings: autoDerivedMappings,
-          accountMappings: autoDerivedMappings
-        }));
+      // لا نحفظ أو نشتق تعيينات قاعدة البيانات من حسابات الأوفلاين الوهمية (acc-supp / acc-cash ...)
+      const hasRealAccounts = Boolean(onlineAccounts) && loadedAccounts.some((acc: Record<string, any>) => !OFFLINE_PLACEHOLDER_ACCOUNT_IDS.has(String(acc.id)));
+      if (hasRealAccounts) {
+        const currentRawMappings = { ...((sett as any)?.account_mappings || (sett as any)?.accountMappings || {}) };
+        const { mappings: autoDerivedMappings, hasNewMappings } = deriveAccountMappings(loadedAccounts as any, currentRawMappings);
+        if (hasNewMappings) {
+          setSettings((prev: Record<string, any>) => ({
+            ...prev,
+            account_mappings: autoDerivedMappings,
+            accountMappings: autoDerivedMappings
+          }));
 
-        if (fetchOrgId && fetchOrgId !== 'org-default-offline') {
-          supabase
-            .from('company_settings')
-            .update({ account_mappings: autoDerivedMappings })
-            .eq('organization_id', fetchOrgId)
-            .then(({ error: mapErr }) => {
-              if (mapErr) logger.warn('[AccountingContext] Auto-persist account_mappings notice:', mapErr);
-            });
+          if (fetchOrgId && fetchOrgId !== 'org-default-offline') {
+            supabase
+              .from('company_settings')
+              .update({ account_mappings: autoDerivedMappings })
+              .eq('organization_id', fetchOrgId)
+              .then(({ error: mapErr }) => {
+                if (mapErr) logger.warn('[AccountingContext] Auto-persist account_mappings notice:', mapErr);
+              });
+          }
         }
       }
 

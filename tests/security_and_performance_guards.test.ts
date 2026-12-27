@@ -145,4 +145,19 @@ describe('🛡️ Security & Performance Regression Guards', () => {
     expect(novSql).toContain('2026-11-25_fix_journal_guards_for_security_definer_rpcs.sql');
     expect(novSql).toContain('2026-12-14_sync_november_migration_checksums');
   });
+
+  it('approve_purchase_invoice & approve_invoice use safe_cast_uuid and AccountingContext never persists offline acc-* IDs', () => {
+    const fixSql = read('sql_updates/2026-12-27_fix_purchase_invoice_acc_supp_uuid_cast.sql');
+    expect(fixSql).toContain("public.safe_cast_uuid(v_mappings->>'SUPPLIERS')");
+    expect(fixSql).toContain("public.safe_cast_uuid(v_mappings->>'INVENTORY_RAW_MATERIALS')");
+    expect(fixSql).toContain("public.safe_cast_uuid(v_mappings->>'VAT_INPUT')");
+    expect(fixSql).toContain("public.safe_cast_uuid(v_mappings->>'CUSTOMERS')");
+    expect(fixSql).toContain("'acc-supp'");
+    expect(fixSql).toContain('REVOKE ALL ON FUNCTION public.approve_purchase_invoice(uuid, uuid, uuid) FROM PUBLIC, anon;');
+    expect(fixSql).toContain('REVOKE ALL ON FUNCTION public.approve_invoice(uuid, uuid, uuid) FROM PUBLIC, anon;');
+
+    const accCtx = read('context/AccountingContext.tsx');
+    expect(accCtx).toContain('hasRealAccounts');
+    expect(accCtx).toContain('OFFLINE_PLACEHOLDER_ACCOUNT_IDS');
+  });
 });

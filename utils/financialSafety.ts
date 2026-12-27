@@ -11,7 +11,31 @@
  */
 
 import { roundToTwoDecimals } from './invoiceCalculations';
-import { SYSTEM_ACCOUNTS } from '../context/accountingConstants';
+import { DEFAULT_OFFLINE_ACCOUNTS, SYSTEM_ACCOUNTS } from '../context/accountingConstants';
+
+export const OFFLINE_PLACEHOLDER_ACCOUNT_IDS = new Set(
+  DEFAULT_OFFLINE_ACCOUNTS.map(acc => String(acc.id))
+);
+
+export function sanitizeAccountMappingsAgainstAccounts(
+  mappings: Record<string, string> | null | undefined,
+  accounts: AccountMappingCandidate[]
+): { mappings: Record<string, string>; removedOfflineIds: boolean } {
+  const result: Record<string, string> = { ...(mappings || {}) };
+  const availableIds = new Set((accounts || []).map(a => String(a.id)));
+  let removedOfflineIds = false;
+
+  for (const [key, val] of Object.entries(result)) {
+    if (typeof val !== 'string') continue;
+    const trimmed = val.trim();
+    if (OFFLINE_PLACEHOLDER_ACCOUNT_IDS.has(trimmed) && !availableIds.has(trimmed)) {
+      delete result[key];
+      removedOfflineIds = true;
+    }
+  }
+
+  return { mappings: result, removedOfflineIds };
+}
 
 export interface AccountMappingCandidate {
   id: string;
@@ -42,8 +66,8 @@ export function deriveAccountMappings(
   accounts: AccountMappingCandidate[],
   existingMappings?: Record<string, string> | null
 ): AccountMappingResult {
-  const result: Record<string, string> = { ...(existingMappings || {}) };
-  let hasNewMappings = false;
+  const { mappings: result, removedOfflineIds } = sanitizeAccountMappingsAgainstAccounts(existingMappings, accounts);
+  let hasNewMappings = removedOfflineIds;
 
   const validLeafAccounts = (accounts || []).filter(a => !(a.isGroup ?? a.is_group));
 

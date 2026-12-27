@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { deriveAccountMappings } from '../utils/financialSafety';
+import { deriveAccountMappings, sanitizeAccountMappingsAgainstAccounts } from '../utils/financialSafety';
 
 describe('🛡️ Multi-Step Transaction Atomicity & Default Account Mappings Tests', () => {
   describe('Default Account Mappings Derivation (Item 3)', () => {
@@ -81,6 +81,36 @@ describe('🛡️ Multi-Step Transaction Atomicity & Default Account Mappings Te
       const res = deriveAccountMappings(customizedAccounts, {});
       expect(res.mappings.CASH).toBe('uuid-custom-cash');
       expect(res.mappings.SUPPLIERS).toBe('uuid-custom-supp');
+    });
+
+    it('should purge leaked offline placeholder IDs (acc-supp, acc-cash...) and re-derive real account IDs', () => {
+      const corruptedMappings = {
+        SUPPLIERS: 'acc-supp',
+        CASH: 'acc-cash',
+        INVENTORY: 'acc-inv',
+        POS_SUPERVISOR_PIN: '1234',
+      };
+
+      const res = deriveAccountMappings(mockAccounts, corruptedMappings);
+      expect(res.hasNewMappings).toBe(true);
+      expect(res.mappings.SUPPLIERS).toBe('uuid-supp-1');
+      expect(res.mappings.CASH).toBe('uuid-cash-1');
+      expect(res.mappings.INVENTORY).toBe('uuid-inv-fg');
+      expect(res.mappings.POS_SUPERVISOR_PIN).toBe('1234');
+    });
+
+    it('should preserve offline placeholder IDs when operating strictly on offline accounts', () => {
+      const offlineAccounts = [
+        { id: 'acc-supp', code: '201', name: 'الموردين وحسابات الدفع', isGroup: false },
+        { id: 'acc-cash', code: '1231', name: 'الصندوق الرئيسي', isGroup: false },
+      ];
+      const res = sanitizeAccountMappingsAgainstAccounts(
+        { SUPPLIERS: 'acc-supp', CASH: 'acc-cash' },
+        offlineAccounts
+      );
+      expect(res.removedOfflineIds).toBe(false);
+      expect(res.mappings.SUPPLIERS).toBe('acc-supp');
+      expect(res.mappings.CASH).toBe('acc-cash');
     });
   });
 

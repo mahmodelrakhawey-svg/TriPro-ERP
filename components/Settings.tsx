@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { runRestaurantModuleTest } from '../modules/restaurant/utils/runRestaurantFlowTest';
 import { etaService } from '../services/etaService';
 import { isValidUUID } from '../services/offlineService';
-import { deriveAccountMappings } from '../utils/financialSafety';
+import { deriveAccountMappings, sanitizeAccountMappingsAgainstAccounts } from '../utils/financialSafety';
 import { validateFileUpload } from '../utils/fileValidation';
 import {
   SettingsFormData,
@@ -356,8 +356,13 @@ const Settings = () => {
             ? formData.defaultBankId 
             : (isValidUUID((formData.accountMappings as any)?.BANK) ? (formData.accountMappings as any)?.BANK : null);
 
+        const { mappings: sanitizedAccountMappings } = sanitizeAccountMappingsAgainstAccounts(
+            formData.accountMappings,
+            accounts as any
+        );
+
         const accountMappingsWithService = {
-            ...(formData.accountMappings || {}),
+            ...sanitizedAccountMappings,
             BANK: validBankId,
             POS_SUPERVISOR_PIN: formData.posSupervisorPin ? formData.posSupervisorPin.trim() : null,
             enable_service_charge: formData.enableServiceCharge,

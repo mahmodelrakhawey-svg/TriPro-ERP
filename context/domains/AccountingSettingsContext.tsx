@@ -15,7 +15,7 @@ import type { UserProfile } from '../AccountingContext';
 import { useAccounting } from '../AccountingContext';
 import { supabase } from '../../supabaseClient';
 import { logger } from '../../utils/logger';
-import { deriveAccountMappings } from '../../utils/financialSafety';
+import { deriveAccountMappings, OFFLINE_PLACEHOLDER_ACCOUNT_IDS } from '../../utils/financialSafety';
 import { normalizeCompanySettings, syncLenzaNegativeStockIfNeeded } from './domainUtils';
 
 export interface SettingsDomainState {
@@ -121,7 +121,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({
         let normalized = normalizeCompanySettings(rawSettings, activeOrg as Record<string, any> | null);
 
         const currentAccounts = accountsRef.current;
-        if (currentAccounts.length > 0) {
+        if (currentAccounts.length > 0 && currentAccounts.some(a => !OFFLINE_PLACEHOLDER_ACCOUNT_IDS.has(String(a.id)))) {
           const currentRawMappings = { ...(rawSettings.account_mappings || rawSettings.accountMappings || {}) };
           const { mappings: autoDerivedMappings, hasNewMappings } = deriveAccountMappings(currentAccounts as any, currentRawMappings);
           if (hasNewMappings) {
