@@ -76,7 +76,8 @@ import RetailPosCartTable from './RetailPosCartTable';
 import RetailPosShiftOpenView from './RetailPosShiftOpenView';
 import RetailPosPaymentPanel from './RetailPosPaymentPanel';
 import RetailPosShiftCloseModal, { ShiftReconciliationPayload } from './RetailPosShiftCloseModal';
-import RetailPosPrintReceipt from './RetailPosPrintReceipt';
+import RetailPosPrintReceipt, { buildRetailPosReceiptHtml } from './RetailPosPrintReceipt';
+import { printHtmlDocument } from '../../../../utils/printHtml';
 import RetailPosShortcutsFooter from './RetailPosShortcutsFooter';
 import PastryTouchCatalog from './PastryTouchCatalog';
 import DiscountApproverModal from './DiscountApproverModal';
@@ -1583,20 +1584,39 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     runSearch();
   }, [searchQuery, menuCategories, catalogProducts]);
 
-  // 🖨️ طباعة الفاتورة مباشرة (طباعة صامتة في تطبيق سطح المكتب Electron أو طباعة المتصفح كبديل)
-  const triggerReceiptPrint = useCallback(async () => {
+  // 🖨️ طباعة الفاتورة مباشرة عبر مستند حراري معزول (طباعة صامتة في Electron أو iframe نظيف بالمتصفح لمنع الصفحة البيضاء)
+  const triggerReceiptPrint = useCallback(async (orderOverride?: Record<string, unknown> | null) => {
+    const targetOrder = orderOverride || receiptOrder;
+    if (!targetOrder) {
+      window.print();
+      return;
+    }
+
+    const receiptHtml = buildRetailPosReceiptHtml({
+      receiptOrder: targetOrder,
+      organization,
+      currentUser,
+      selectedTerminal,
+      currencySymbol,
+      vatRate,
+    });
+
     const electronAPI = (window as any).electronAPI;
     if (electronAPI?.isDesktop && typeof electronAPI.silentPrint === 'function') {
       try {
-        const result = await electronAPI.silentPrint();
+        const result = await electronAPI.silentPrint({ html: receiptHtml });
         if (result?.success) return;
         logger.warn('Silent print failed, falling back to print dialog:', result?.error);
       } catch (err) {
         logger.warn('Silent print error, falling back to print dialog:', err);
       }
     }
+
+    if (printHtmlDocument(receiptHtml, { windowFeatures: 'width=420,height=700', delayMs: 250 })) {
+      return;
+    }
     window.print();
-  }, []);
+  }, [receiptOrder, organization, currentUser, selectedTerminal, currencySymbol, vatRate]);
 
   // Process Checkout
   const handlePayment = async (splitData?: SplitPaymentDetails) => {
@@ -1682,10 +1702,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       setSplitPaymentData(null);
       setActivePrefillBooking(null);
 
-      // Auto trigger print after render
+      // Auto trigger print immediately with the newly created receiptOrder
       setTimeout(() => {
-        void triggerReceiptPrint();
-      }, 500);
+        void triggerReceiptPrint(checkoutResult.receiptOrder);
+      }, 150);
 
     } catch (err) {
       showToast(err.message || 'فشل إتمام عملية الدفع', 'error');

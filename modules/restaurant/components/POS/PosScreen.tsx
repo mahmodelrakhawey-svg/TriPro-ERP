@@ -146,10 +146,39 @@ const PosScreen = () => {
     setIsProformaPrint(false);
   }, []);
 
+  const thermalPrintPageStyle = `
+    @page { size: 80mm auto; margin: 0; }
+    @media print {
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        direction: ltr !important;
+      }
+    }
+  `;
+
+  const printViaElectronIfDesktop = useCallback(async (iframe: HTMLIFrameElement) => {
+    const electronAPI = (window as any).electronAPI;
+    if (electronAPI?.isDesktop && typeof electronAPI.silentPrint === 'function') {
+      const docHtml = iframe.contentDocument?.documentElement?.outerHTML;
+      if (docHtml) {
+        const res = await electronAPI.silentPrint({ html: `<!DOCTYPE html>${docHtml}` });
+        if (res?.success) return;
+      }
+    }
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+  }, []);
+
   const handlePrint = useReactToPrint({
     content: () => printRef.current,
     contentRef: printRef, // Added to satisfy internal check in some versions
-    documentTitle: 'فاتورة', 
+    documentTitle: 'فاتورة',
+    pageStyle: thermalPrintPageStyle,
+    print: (window as any).electronAPI?.isDesktop ? printViaElectronIfDesktop : undefined,
     onAfterPrint: handleAfterPrint,
     suppressErrors: true, // Suppress "nothing to print" errors
   } as any);
@@ -163,6 +192,8 @@ const PosScreen = () => {
     content: () => kitchenPrintRef.current,
     contentRef: kitchenPrintRef, // Added to satisfy internal check in some versions
     documentTitle: 'طلب مطبخ',
+    pageStyle: thermalPrintPageStyle,
+    print: (window as any).electronAPI?.isDesktop ? printViaElectronIfDesktop : undefined,
     onAfterPrint: handleKitchenAfterPrint,
     suppressErrors: true, // Suppress "nothing to print" errors
   } as any);

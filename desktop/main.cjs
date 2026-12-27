@@ -341,6 +341,7 @@ app.whenReady().then(() => {
 
   // 🖨️ الطباعة الصامتة المباشرة بدون نافذة اختيار الطابعة (للكاشير POS)
   ipcMain.handle('silent-print', async (event, options = {}) => {
+    let printWin = null;
     try {
       const sender = event.sender;
       if (!sender || sender.isDestroyed()) {
@@ -352,17 +353,39 @@ app.whenReady().then(() => {
         return { success: false, error: 'No printers installed' };
       }
 
-      const hasCustomPageSize = Boolean(options && typeof options === 'object' && options.pageSize);
+      const rawOpts = options && typeof options === 'object' ? { ...options } : {};
+      const receiptHtml = typeof rawOpts.html === 'string' && rawOpts.html.trim().length > 0 ? rawOpts.html : null;
+      delete rawOpts.html;
+
+      const hasCustomPageSize = Boolean(rawOpts.pageSize);
       const printOptions = {
         silent: true,
-        printBackground: false,
+        printBackground: true,
         ...(hasCustomPageSize ? {} : { usePrinterDefaultPageSize: true }),
         margins: { marginType: 'none' },
-        ...(options && typeof options === 'object' ? options : {})
+        ...rawOpts
       };
 
+      let targetContents = sender;
+      if (receiptHtml) {
+        printWin = new BrowserWindow({
+          show: false,
+          width: 420,
+          height: 900,
+          backgroundColor: '#ffffff',
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true
+          }
+        });
+        await printWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(receiptHtml));
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        targetContents = printWin.webContents;
+      }
+
       return await new Promise((resolve) => {
-        sender.print(printOptions, (success, failureReason) => {
+        targetContents.print(printOptions, (success, failureReason) => {
           if (success) {
             resolve({ success: true });
           } else {
@@ -372,6 +395,10 @@ app.whenReady().then(() => {
       });
     } catch (err) {
       return { success: false, error: err?.message || 'Silent print exception' };
+    } finally {
+      if (printWin && !printWin.isDestroyed()) {
+        try { printWin.destroy(); } catch (_) {}
+      }
     }
   });
 

@@ -53,7 +53,11 @@ export function printHtmlDocument(
 
         setTimeout(() => {
           try {
-            frameWin.focus();
+            if (typeof frameWin.print !== 'function') {
+              cleanup();
+              return;
+            }
+            frameWin.focus?.();
             frameWin.print();
           } catch {
             cleanup();

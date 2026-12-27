@@ -41,7 +41,7 @@ export const PrintableInvoice = React.forwardRef<HTMLDivElement, PrintableInvoic
   });
 
   return (
-    <div ref={ref} className="p-4 bg-white text-black font-sans text-xs w-[80mm] mx-auto select-none print:w-[80mm] print:p-2" dir="rtl">
+    <div ref={ref} className="p-2 bg-white text-black font-sans text-xs w-[72mm] max-w-[72mm] ml-0 mr-auto select-none print:m-0 print:w-[72mm] print:p-2" dir="rtl">
       {/* Header */}
       <div className="text-center border-b border-black pb-2 mb-2">
         <h1 className="font-bold text-base">{(settings as any).company_name || (settings as any).companyName || 'اسم المطعم'}</h1>

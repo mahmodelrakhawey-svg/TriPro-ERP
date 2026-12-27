@@ -1,6 +1,14 @@
 import React from 'react';
 import { generateCode128Svg } from '../../utils/barcodeSvg';
 
+const escapeReceiptHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 export interface RetailPosPrintReceiptProps {
   receiptOrder: any;
   printAreaRef: React.RefObject<HTMLDivElement>;
@@ -9,6 +17,196 @@ export interface RetailPosPrintReceiptProps {
   selectedTerminal: any;
   currencySymbol: string;
   vatRate: number;
+}
+
+export function buildRetailPosReceiptHtml({
+  receiptOrder,
+  organization,
+  currentUser,
+  selectedTerminal,
+  currencySymbol,
+  vatRate,
+}: Omit<RetailPosPrintReceiptProps, 'printAreaRef'>): string {
+  if (!receiptOrder) return '';
+
+  const cashierDisplayName =
+    currentUser?.full_name || currentUser?.name || currentUser?.username || 'الكاشير';
+  const branchLabel = selectedTerminal?.name || organization?.address || 'نقطة البيع';
+  const cur = escapeReceiptHtml(currencySymbol || '');
+  const barcodeSvg = generateCode128Svg(String(receiptOrder.orderNumber || ''), {
+    height: 32,
+    barWidth: 1.2,
+    showText: false,
+  });
+
+  const itemsRowsHtml = (Array.isArray(receiptOrder.items) ? receiptOrder.items : [])
+    .map((item: Record<string, any>) => {
+      const qty = Number(item.quantity || 0);
+      const price = Number(item.price || 0);
+      const qtyText =
+        item.unit === 'كجم'
+          ? `${qty.toFixed(3)} كجم`
+          : `${qty}${item.unit ? ` ${escapeReceiptHtml(item.unit)}` : ''}`;
+      return `
+        <tr style="border-bottom:1px dashed #ccc;vertical-align:top;">
+          <td style="padding:3px 0 3px 4px;word-break:break-word;overflow-wrap:anywhere;white-space:normal;">
+            <div style="font-weight:700;">${escapeReceiptHtml(item.name)}</div>
+            ${item.note ? `<div style="font-size:9.5px;color:#333;">* ${escapeReceiptHtml(item.note)}</div>` : ''}
+          </td>
+          <td style="padding:3px 0;text-align:center;word-break:break-word;">${qtyText}</td>
+          <td style="padding:3px 0;text-align:left;white-space:nowrap;">${price.toFixed(2)}</td>
+          <td style="padding:3px 0;text-align:left;white-space:nowrap;font-weight:700;">${(qty * price).toFixed(2)}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const appliedPromosHtml =
+    Array.isArray(receiptOrder.appliedPromotions) && receiptOrder.appliedPromotions.length > 0
+      ? `<div style="padding-right:8px;margin:2px 0;">
+          ${receiptOrder.appliedPromotions
+            .map(
+              (p: Record<string, any>) => `
+              <div class="row" style="font-size:10px;color:#333;font-weight:400;">
+                <span>• ${escapeReceiptHtml(p.promoName || 'عرض خاص')}:</span>
+                <span class="nowrap">-${Number(p.discountAmount || 0).toFixed(2)} ${cur}</span>
+              </div>`
+            )
+            .join('')}
+        </div>`
+      : '';
+
+  const splitHtml = receiptOrder.splitDetails
+    ? `<div style="font-size:10.5px;">
+        <div style="font-weight:700;margin-bottom:2px;">تفاصيل الدفع المجزأ:</div>
+        ${Number(receiptOrder.splitDetails.cash || 0) > 0 ? `<div class="row"><span>- كاش:</span><span class="nowrap">${Number(receiptOrder.splitDetails.cash).toFixed(2)} ${cur}</span></div>` : ''}
+        ${Number(receiptOrder.splitDetails.card || 0) > 0 ? `<div class="row"><span>- بطاقة فيزا:</span><span class="nowrap">${Number(receiptOrder.splitDetails.card).toFixed(2)} ${cur}</span></div>` : ''}
+        ${Number(receiptOrder.splitDetails.instapay || 0) > 0 ? `<div class="row"><span>- إنستاباي (InstaPay):</span><span class="nowrap">${Number(receiptOrder.splitDetails.instapay).toFixed(2)} ${cur}</span></div>` : ''}
+        ${Number(receiptOrder.splitDetails.wallet || 0) > 0 ? `<div class="row"><span>- محفظة إلكترونية:</span><span class="nowrap">${Number(receiptOrder.splitDetails.wallet).toFixed(2)} ${cur}</span></div>` : ''}
+        ${Number(receiptOrder.splitDetails.deposit || 0) > 0 ? `<div class="row"><span>- عربون محجوز:</span><span class="nowrap">${Number(receiptOrder.splitDetails.deposit).toFixed(2)} ${cur}</span></div>` : ''}
+        ${Number(receiptOrder.splitDetails.credit || 0) > 0 ? `<div class="row"><span>- آجل / ذمة:</span><span class="nowrap">${Number(receiptOrder.splitDetails.credit).toFixed(2)} ${cur}</span></div>` : ''}
+        ${Number(receiptOrder.splitDetails.loyalty || 0) > 0 ? `<div class="row"><span>- نقاط ولاء:</span><span class="nowrap">${Number(receiptOrder.splitDetails.loyalty).toFixed(2)} ${cur}</span></div>` : ''}
+      </div>`
+    : `<div class="row" style="font-size:10.5px;"><span>المدفوع:</span><span class="nowrap">${Number(receiptOrder.amountPaid || 0).toFixed(2)} ${cur}</span></div>`;
+
+  const totalSavings = Number(receiptOrder.totalSavings || 0);
+  const taxVal = Number(receiptOrder.tax || 0);
+  const subtotalVal = Number(receiptOrder.subtotal || 0);
+  const promoDiscount = Number(receiptOrder.promoDiscount || 0);
+  const couponDiscount = Number(receiptOrder.couponDiscount || 0);
+  const cashierDiscountAmount = Number(receiptOrder.cashierDiscountAmount || 0);
+  const deliveryFee = Number(receiptOrder.deliveryFee || 0);
+  const totalVal = Number(receiptOrder.total || 0);
+  const changeVal = Number(receiptOrder.change || 0);
+
+  return `<!DOCTYPE html>
+<html lang="ar" dir="ltr">
+<head>
+  <meta charset="utf-8" />
+  <title>فاتورة ${escapeReceiptHtml(receiptOrder.orderNumber || '')}</title>
+  <style>
+    @page { size: 80mm auto; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: auto;
+      background: #ffffff;
+      color: #000000;
+      font-family: 'Tajawal', 'Segoe UI', Tahoma, Arial, sans-serif;
+      direction: ltr;
+    }
+    .receipt-host {
+      width: 72mm;
+      max-width: 72mm;
+      margin: 0;
+      padding: 1.5mm 2mm;
+      direction: rtl;
+      background: #ffffff;
+      color: #000000;
+      font-size: 11px;
+      line-height: 1.35;
+    }
+    .center { text-align: center; }
+    .hr-dashed { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
+    .row { display: flex; justify-content: space-between; gap: 6px; margin: 2px 0; }
+    .nowrap { white-space: nowrap; }
+    .bold { font-weight: 700; }
+    .black-font { font-weight: 900; }
+    svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+  </style>
+</head>
+<body>
+  <div class="receipt-host" dir="rtl">
+    <div class="center">
+      <div class="black-font" style="font-size:15px;line-height:1.2;">${escapeReceiptHtml(organization?.name || 'TriPro POS')}</div>
+      <div class="bold" style="font-size:11px;margin-top:2px;">${escapeReceiptHtml(branchLabel)}</div>
+      ${organization?.phone ? `<div style="font-size:10px;">تلفون: ${escapeReceiptHtml(organization.phone)}</div>` : ''}
+    </div>
+    <hr class="hr-dashed" />
+    <div style="font-size:10.5px;word-break:break-word;overflow-wrap:anywhere;">
+      <div class="bold" style="font-size:12px;">رقم الفاتورة: ${escapeReceiptHtml(receiptOrder.orderNumber)}</div>
+      <div>التاريخ: ${escapeReceiptHtml(receiptOrder.date)} | الوقت: ${escapeReceiptHtml(receiptOrder.time)}</div>
+      <div>الكاشير: ${escapeReceiptHtml(cashierDisplayName)}</div>
+      ${selectedTerminal?.name ? `<div>الجهاز: ${escapeReceiptHtml(selectedTerminal.name)}</div>` : ''}
+      ${receiptOrder.customerName ? `<div>العميل: ${escapeReceiptHtml(receiptOrder.customerName)}${receiptOrder.customerPhone ? ` (${escapeReceiptHtml(receiptOrder.customerPhone)})` : ''}</div>` : ''}
+    </div>
+    <div style="margin:4px 0;overflow:hidden;text-align:center;">${barcodeSvg}</div>
+    <hr class="hr-dashed" />
+    <table style="width:100%;text-align:right;font-size:10.5px;table-layout:fixed;border-collapse:collapse;">
+      <colgroup>
+        <col style="width:44%;" />
+        <col style="width:18%;" />
+        <col style="width:18%;" />
+        <col style="width:20%;" />
+      </colgroup>
+      <thead>
+        <tr style="border-bottom:1px solid #000;">
+          <th style="padding-bottom:3px;font-weight:700;">الصنف</th>
+          <th style="padding-bottom:3px;text-align:center;font-weight:700;">الكمية</th>
+          <th style="padding-bottom:3px;text-align:left;font-weight:700;">السعر</th>
+          <th style="padding-bottom:3px;text-align:left;font-weight:700;">الإجمالي</th>
+        </tr>
+      </thead>
+      <tbody>${itemsRowsHtml}</tbody>
+    </table>
+    <hr class="hr-dashed" />
+    <div style="font-size:11px;font-weight:700;">
+      <div class="row"><span>المجموع الفرعي:</span><span class="nowrap">${subtotalVal.toFixed(2)} ${cur}</span></div>
+      ${promoDiscount > 0 ? `<div class="row" style="font-size:10.5px;"><span>خصم العروض الترويجية:</span><span class="nowrap">-${promoDiscount.toFixed(2)} ${cur}</span></div>` : ''}
+      ${appliedPromosHtml}
+      ${couponDiscount > 0 ? `<div class="row" style="font-size:10.5px;"><span>خصم الكوبون (${escapeReceiptHtml(receiptOrder.appliedCoupon || 'كوبون')}):</span><span class="nowrap">-${couponDiscount.toFixed(2)} ${cur}</span></div>` : ''}
+      ${cashierDiscountAmount > 0 ? `
+        <div style="font-size:10.5px;">
+          <div class="row"><span>خصم الكاشير (${Number(receiptOrder.cashierDiscountPercent || 0)}%):</span><span class="nowrap">-${cashierDiscountAmount.toFixed(2)} ${cur}</span></div>
+          ${receiptOrder.discountApprovedBy ? `<div style="font-size:9.5px;color:#333;font-weight:400;">المسؤول عن الخصم: ${escapeReceiptHtml(receiptOrder.discountApprovedBy)}</div>` : ''}
+        </div>` : ''}
+      ${totalSavings > 0 ? `<div class="row black-font" style="font-size:10.5px;padding:3px 0;border-top:1px dashed #000;border-bottom:1px dashed #000;margin:3px 0;"><span>🎉 إجمالي ما وفرته:</span><span class="nowrap">${totalSavings.toFixed(2)} ${cur}</span></div>` : ''}
+      ${taxVal > 0 ? `<div class="row"><span>الضريبة (${(Number(vatRate || 0) * 100).toFixed(0)}%):</span><span class="nowrap">${taxVal.toFixed(2)} ${cur}</span></div>` : ''}
+      ${deliveryFee > 0 ? `<div class="row" style="font-size:10.5px;"><span>رسوم التوصيل (دليفري):</span><span class="nowrap">+${deliveryFee.toFixed(2)} ${cur}</span></div>` : ''}
+      <div class="row" style="font-size:12.5px;border-top:1px solid #000;padding-top:4px;margin-top:4px;">
+        <span>الإجمالي الكلي:</span>
+        <span class="nowrap">${totalVal.toFixed(2)} ${cur}</span>
+      </div>
+      <hr class="hr-dashed" />
+      ${splitHtml}
+      <div class="row" style="font-size:10.5px;"><span>الفكة (المتبقي):</span><span class="nowrap">${changeVal.toFixed(2)} ${cur}</span></div>
+    </div>
+    ${totalSavings > 0 ? `
+      <div class="center" style="margin:6px 0;padding:4px;border:1px dashed #000;border-radius:4px;font-size:10.5px;">
+        <div class="black-font" style="font-size:11px;">🎉 لقد وفرت في هذه الفاتورة: ${totalSavings.toFixed(2)} ${cur} 🎉</div>
+        <div style="font-size:10px;">شكراً لتسوقكم معنا واستفادتكم من عروضنا!</div>
+      </div>` : ''}
+    <hr class="hr-dashed" />
+    <div class="center" style="font-size:10.5px;padding-top:4px;">
+      <div>شكراً لزيارتكم</div>
+      <div>${taxVal > 0 ? 'الفاتورة خاضعة لضريبة القيمة المضافة' : 'فاتورة مبيعات مبسطة'}</div>
+    </div>
+  </div>
+</body>
+</html>`;
 }
 
 export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({

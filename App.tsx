@@ -486,7 +486,7 @@ const MainLayout = () => {
         return (
             <Suspense fallback={<LazyLoadingFallback />}>
                 <ModuleGuard module="retail">
-                    <div className="min-h-screen print:min-h-0 bg-slate-950 print:bg-white text-slate-100 font-sans" dir="rtl">
+                    <div className="min-h-screen print:min-h-0 print:h-auto bg-slate-950 print:bg-white text-slate-100 print:text-black font-sans" dir="rtl">
                         <OfflineSyncProvider />
                         <RetailPosScreen defaultLayoutMode={isBakeryRoute ? 'pastry_touch' : undefined} />
                     </div>

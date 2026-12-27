@@ -2,6 +2,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import RetailPosScreen from './RetailPosScreen';
+import { buildRetailPosReceiptHtml } from './RetailPosPrintReceipt';
 import { supabase } from '../../../../supabaseClient';
 import { useAccounting } from '../../../../context/AccountingContext';
 import { useToast } from '../../../../context/ToastContext';
@@ -441,6 +442,74 @@ describe('🛒 RetailPosScreen Integration Tests', () => {
         Object.defineProperty(Navigator.prototype, 'onLine', originalOnLineDescriptor);
       }
       delete (navigator as unknown as { onLine?: boolean }).onLine;
+    }
+  });
+
+  it('يبني مستند HTML معزول للفاتورة الحرارية ويمرره لـ silentPrint في نسخة سطح المكتب لمنع الطباعة البيضاء', async () => {
+    const html = buildRetailPosReceiptHtml({
+      receiptOrder: {
+        orderNumber: 'ORD-9991',
+        date: '2026-12-27',
+        time: '14:30',
+        customerName: 'عميل <اختبار>',
+        items: [{ name: 'تورتة شوكولاتة', quantity: 1, price: 250, unit: 'قطعة' }],
+        subtotal: 250,
+        tax: 0,
+        total: 250,
+        amountPaid: 300,
+        change: 50,
+      },
+      organization: { name: 'حلواني لينزا' },
+      currentUser: { full_name: 'كاشير 1' },
+      selectedTerminal: { name: 'كاشير 1' },
+      currencySymbol: 'ج.م',
+      vatRate: 0.14,
+    });
+
+    expect(html).toContain('<!DOCTYPE html>');
+    expect(html).toContain('width: 72mm;');
+    expect(html).toContain('direction: ltr;');
+    expect(html).toContain('direction: rtl;');
+    expect(html).toContain('ORD-9991');
+    expect(html).toContain('تورتة شوكولاتة');
+    expect(html).toContain('عميل &lt;اختبار&gt;');
+    expect(html).toContain('<svg');
+
+    const silentPrintMock = vi.fn().mockResolvedValue({ success: true });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      isDesktop: true,
+      silentPrint: silentPrintMock,
+    };
+
+    try {
+      render(<RetailPosScreen />);
+
+      await waitFor(() => {
+        expect(screen.getByPlaceholderText('امسح باركود المنتج هنا مباشرة...')).toBeDefined();
+      });
+
+      const barcodeInput = screen.getByPlaceholderText('امسح باركود المنتج هنا مباشرة...');
+      fireEvent.change(barcodeInput, { target: { value: '12345' } });
+      fireEvent.submit(barcodeInput);
+
+      await waitFor(() => {
+        expect(screen.getByText('جنية جبنة كيري')).toBeDefined();
+      });
+
+      const paidInput = screen.getByPlaceholderText('0.00 ج.م');
+      fireEvent.change(paidInput, { target: { value: '120' } });
+
+      fireEvent.click(screen.getByText('دفع وطباعة الفاتورة (F8)'));
+
+      await waitFor(() => {
+        expect(silentPrintMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            html: expect.stringContaining('جنية جبنة كيري'),
+          })
+        );
+      });
+    } finally {
+      delete (window as unknown as { electronAPI?: unknown }).electronAPI;
     }
   });
 });
