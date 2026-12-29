@@ -211,7 +211,7 @@ export const RetailPosHeader: React.FC<RetailPosHeaderProps> = ({
             <button 
               onClick={onOpenReturnModal}
               className="pos-header-btn bg-blue-950/80 border border-blue-900/50 hover:bg-blue-900 text-blue-300 rounded-lg flex items-center gap-1 font-bold transition-all"
-              title="مرتجع مبيعات (يتطلب تمرير كارت باركود المشرف أو إدخال الرمز)"
+              title="مرتجع مبيعات (F3)"
             >
               <RotateCcw size={12} />
               <span>مرتجع (F3)</span>

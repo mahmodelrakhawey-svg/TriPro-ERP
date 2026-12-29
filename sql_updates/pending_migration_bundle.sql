@@ -1,6 +1,6 @@
 -- ==============================================================================
 -- 🛡️ TriPro ERP — Consolidated Pending Migrations Bundle
--- تاريخ التوليد: 2026-12-27T19:29:58.504Z
+-- تاريخ التوليد: 2026-12-29T16:53:04.765Z
 -- عدد الملفات المعلقة المجمعة: 1
 -- ==============================================================================
 
@@ -36,146 +36,242 @@ CREATE POLICY "schema_migrations_write_policy" ON public._schema_migrations
 
 
 -- ------------------------------------------------------------------------------
--- [1/1] الملف: 2026-12-27_branch_factory_requisitions.sql
+-- [1/1] الملف: 2026-12-29_security_lockdown_anon_and_public_rls.sql
 -- ------------------------------------------------------------------------------
 -- ==============================================================================
--- 🚀 TriPro ERP — Migration: Branch-to-Factory Internal Requisitions Workflow
--- Date: 2026-12-27
--- Purpose:
---   1. Create branch_requisitions & branch_requisition_items tables (isolated, no stock impact)
---   2. Enable strict tenant-isolated RLS (organization_id = public.get_my_org())
---   3. Auto-mark linked branch requisitions as 'received' when in-transit transfer is received
+-- 🛡️ TriPro ERP — Comprehensive Lockdown of Anon & Public Permissive Policies
+-- File: sql_updates/2026-12-29_security_lockdown_anon_and_public_rls.sql
+-- Date: 2026-12-29
+-- ==============================================================================
+-- يعالج هذا الترحيل كافة الثغرات المكتشفة في فحص pg_policies وفحص anon:
+--   1. إغلاق سياسة opening_inventories_anon_policy المفتوحة بالكامل لـ anon.
+--   2. إغلاق قراءة anon المباشرة عن orders, order_items, uoms
+--      (حيث إن طلب الزوار عبر QR يستخدم دالة create_public_order بنمط SECURITY DEFINER).
+--   3. سحب صلاحيات anon و public وحذف سياسات USING (true) / auth.role()='authenticated'
+--      من جداول الورديات والتوصيل والمطبخ والمجزرة والعروض والملاعب.
+--   4. إنشاء سياسات عزل منشأة صارمة (TO authenticated) لكل جدول متأثر.
+--   5. تقييد menu_categories لـ anon على المنظمات التي لديها طاولات QR نشطة فقط.
 -- ==============================================================================
 
 BEGIN;
 
--- 1. جدول طلبيات الفروع للمصنع (رأس الطلبية)
-CREATE TABLE IF NOT EXISTS public.branch_requisitions (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
-    requisition_number text NOT NULL,
-    requisition_date date NOT NULL DEFAULT CURRENT_DATE,
-    needed_by_date date,
-    branch_warehouse_id uuid NOT NULL REFERENCES public.warehouses(id),
-    factory_warehouse_id uuid REFERENCES public.warehouses(id),
-    status text NOT NULL DEFAULT 'draft'
-        CHECK (status IN ('draft', 'submitted', 'in_production', 'ready_to_ship', 'dispatched', 'received', 'cancelled')),
-    priority text NOT NULL DEFAULT 'normal'
-        CHECK (priority IN ('normal', 'urgent')),
-    requested_by uuid,
-    requested_by_name text,
-    production_batch_ref text,
-    stock_transfer_id uuid REFERENCES public.stock_transfers(id) ON DELETE SET NULL,
-    notes text,
-    submitted_at timestamptz,
-    production_started_at timestamptz,
-    ready_at timestamptz,
-    dispatched_at timestamptz,
-    received_at timestamptz,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (organization_id, requisition_number)
-);
-
--- 2. جدول بنود طلبية الفرع للمصنع
-CREATE TABLE IF NOT EXISTS public.branch_requisition_items (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
-    requisition_id uuid NOT NULL REFERENCES public.branch_requisitions(id) ON DELETE CASCADE,
-    product_id uuid NOT NULL REFERENCES public.products(id),
-    uom_id uuid REFERENCES public.uoms(id),
-    requested_qty numeric NOT NULL CHECK (requested_qty > 0),
-    produced_qty numeric NOT NULL DEFAULT 0,
-    dispatched_qty numeric NOT NULL DEFAULT 0,
-    notes text,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-
--- 3. فهارس الأداء
-CREATE INDEX IF NOT EXISTS idx_branch_requisitions_org_status_date
-    ON public.branch_requisitions(organization_id, status, requisition_date DESC);
-
-CREATE INDEX IF NOT EXISTS idx_branch_requisitions_branch_wh
-    ON public.branch_requisitions(branch_warehouse_id);
-
-CREATE INDEX IF NOT EXISTS idx_branch_requisitions_transfer
-    ON public.branch_requisitions(stock_transfer_id)
-    WHERE stock_transfer_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_branch_requisition_items_req_id
-    ON public.branch_requisition_items(requisition_id);
-
-CREATE INDEX IF NOT EXISTS idx_branch_requisition_items_org_prod
-    ON public.branch_requisition_items(organization_id, product_id);
-
--- 4. تريجر تحديث updated_at تلقائياً
-CREATE OR REPLACE FUNCTION public.fn_touch_branch_requisitions_updated_at()
-RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = public
-AS $$
+-- ------------------------------------------------------------------------------
+-- 1. تنظيف وإغلاق الجداول الحساسة ذات العمود organization_id
+-- ------------------------------------------------------------------------------
+DO $$
+DECLARE
+    v_item RECORD;
+    v_pol TEXT;
+    v_has_auth_policy BOOLEAN;
 BEGIN
-    NEW.updated_at := now();
-    RETURN NEW;
-END;
-$$;
+    FOR v_item IN
+        SELECT *
+        FROM (VALUES
+            ('opening_inventories',         ARRAY['opening_inventories_anon_policy', 'opening_inventories_all_authenticated']),
+            ('cashier_shifts',              ARRAY['allow_shifts_all']),
+            ('orders',                      ARRAY['Public_Orders_Read', 'allow_all_orders']),
+            ('order_items',                 ARRAY['Public_Order_Items_Read', 'allow_all_order_items']),
+            ('delivery_drivers',            ARRAY['delivery_drivers_org_policy']),
+            ('driver_deliveries',           ARRAY['allow_all_driver_deliv']),
+            ('driver_settlements',          ARRAY['allow_all_driver_settle', 'allow_all_settlements']),
+            ('butchering_orders',           ARRAY['allow_all_orders']),
+            ('butchering_templates',        ARRAY['allow_all_templates']),
+            ('kitchen_stations',            ARRAY['allow_all_stations']),
+            ('kitchen_ticket_items',        ARRAY['allow_all_ticket_items']),
+            ('happy_hour_schedules',        ARRAY['allow_all_happy_hours']),
+            ('product_channel_prices',      ARRAY['allow_channel_prices_all']),
+            ('tips_distribution_records',   ARRAY['allow_tips_all']),
+            ('waiter_call_requests',        ARRAY['allow_waiter_calls_all']),
+            ('uoms',                        ARRAY['Public_UoM_Read_Policy']),
+            ('stadium_bookings',            ARRAY['stadium_bookings_org_isolation', 'strict_org_isolation_stadium_bookings']),
+            ('stadium_budgets',             ARRAY['stadium_budgets_policy']),
+            ('stadium_coach_payments',      ARRAY['stadium_coach_payments_org_isolation']),
+            ('stadium_coaches',             ARRAY['stadium_coaches_org_isolation', 'strict_org_isolation_stadium_coaches']),
+            ('stadium_custodies',           ARRAY['stadium_custodies_org_isolation']),
+            ('stadium_disbursements',       ARRAY['stadium_disbursements_org_isolation']),
+            ('stadium_facilities',          ARRAY['stadium_facilities_org_isolation', 'strict_org_isolation_stadium_facilities']),
+            ('stadium_gate_logs',           ARRAY['stadium_gate_logs_policy']),
+            ('stadium_maintenance_tickets', ARRAY['stadium_maintenance_tickets_policy']),
+            ('stadium_members',             ARRAY['stadium_members_org_isolation', 'strict_org_isolation_stadium_members']),
+            ('stadium_program_enrollments', ARRAY['stadium_program_enrollments_org_isolation']),
+            ('stadium_rental_contracts',    ARRAY['stadium_rental_contracts_org_isolation']),
+            ('stadium_rental_payments',     ARRAY['stadium_rental_payments_org_isolation']),
+            ('stadium_subscriptions',       ARRAY['stadium_subscriptions_org_isolation', 'strict_org_isolation_stadium_subscriptions']),
+            ('stadium_tournament_teams',    ARRAY['stadium_tournament_teams_policy']),
+            ('stadium_tournaments',         ARRAY['stadium_tournaments_policy', 'strict_org_isolation_stadium_tournaments']),
+            ('stadium_training_programs',   ARRAY['stadium_training_programs_org_isolation'])
+        ) AS t(tbl_name, drop_policies)
+    LOOP
+        IF EXISTS (
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_name = v_item.tbl_name
+        ) THEN
+            EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', v_item.tbl_name);
+            EXECUTE format('REVOKE ALL ON TABLE public.%I FROM anon;', v_item.tbl_name);
+            EXECUTE format('REVOKE ALL ON TABLE public.%I FROM public;', v_item.tbl_name);
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO authenticated;', v_item.tbl_name);
+            EXECUTE format('GRANT ALL ON TABLE public.%I TO service_role;', v_item.tbl_name);
 
-DROP TRIGGER IF EXISTS trg_touch_branch_requisitions_updated_at ON public.branch_requisitions;
-CREATE TRIGGER trg_touch_branch_requisitions_updated_at
-    BEFORE UPDATE ON public.branch_requisitions
-    FOR EACH ROW EXECUTE FUNCTION public.fn_touch_branch_requisitions_updated_at();
+            FOREACH v_pol IN ARRAY v_item.drop_policies LOOP
+                EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I;', v_pol, v_item.tbl_name);
+            END LOOP;
 
--- 5. تريجر إغلاق طلبية الفرع تلقائياً عند تأكيد استلام شحنة التحويل المرتبطة
-CREATE OR REPLACE FUNCTION public.fn_sync_branch_req_on_transfer_receive()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
+            -- إذا لم تعد هناك سياسة خاصة بـ authenticated بعد حذف السياسات المفتوحة، ننشئ سياسة عزل منشأة صارمة
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_policies
+                WHERE schemaname = 'public'
+                  AND tablename = v_item.tbl_name
+                  AND roles @> ARRAY['authenticated']::name[]
+            ) INTO v_has_auth_policy;
+
+            IF NOT v_has_auth_policy THEN
+                EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I;', v_item.tbl_name || '_strict_authenticated_isolation', v_item.tbl_name);
+                EXECUTE format(
+                    'CREATE POLICY %I ON public.%I FOR ALL TO authenticated ' ||
+                    'USING ((organization_id = public.get_my_org()) OR (public.get_my_role() = ''super_admin'')) ' ||
+                    'WITH CHECK ((organization_id = public.get_my_org()) OR (public.get_my_role() = ''super_admin''));',
+                    v_item.tbl_name || '_strict_authenticated_isolation',
+                    v_item.tbl_name
+                );
+            END IF;
+        END IF;
+    END LOOP;
+END $$;
+
+
+-- ------------------------------------------------------------------------------
+-- 2. تحصين الجداول الفرعية بدون عمود organization_id عبر الجدول الأب
+-- ------------------------------------------------------------------------------
+DO $$
 BEGIN
-    IF NEW.in_transit_status IN ('received_full', 'partially_received')
-       AND (OLD.in_transit_status IS DISTINCT FROM NEW.in_transit_status) THEN
-        UPDATE public.branch_requisitions
-        SET status = 'received',
-            received_at = COALESCE(NEW.received_at, now()),
-            updated_at = now()
-        WHERE stock_transfer_id = NEW.id
-          AND status IN ('ready_to_ship', 'dispatched');
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'butchering_order_items'
+    ) THEN
+        ALTER TABLE public.butchering_order_items ENABLE ROW LEVEL SECURITY;
+        REVOKE ALL ON TABLE public.butchering_order_items FROM anon;
+        REVOKE ALL ON TABLE public.butchering_order_items FROM public;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.butchering_order_items TO authenticated;
+        GRANT ALL ON TABLE public.butchering_order_items TO service_role;
+
+        DROP POLICY IF EXISTS "allow_all_order_items" ON public.butchering_order_items;
+        DROP POLICY IF EXISTS "butchering_order_items_strict_authenticated_isolation" ON public.butchering_order_items;
+        CREATE POLICY "butchering_order_items_strict_authenticated_isolation"
+            ON public.butchering_order_items
+            FOR ALL TO authenticated
+            USING (
+                EXISTS (
+                    SELECT 1 FROM public.butchering_orders bo
+                    WHERE bo.id = order_id
+                      AND (bo.organization_id = public.get_my_org() OR public.get_my_role() = 'super_admin')
+                )
+            )
+            WITH CHECK (
+                EXISTS (
+                    SELECT 1 FROM public.butchering_orders bo
+                    WHERE bo.id = order_id
+                      AND (bo.organization_id = public.get_my_org() OR public.get_my_role() = 'super_admin')
+                )
+            );
     END IF;
-    RETURN NEW;
-END;
-$$;
 
-DROP TRIGGER IF EXISTS trg_sync_branch_req_on_transfer_receive ON public.stock_transfers;
-CREATE TRIGGER trg_sync_branch_req_on_transfer_receive
-    AFTER UPDATE OF in_transit_status ON public.stock_transfers
-    FOR EACH ROW EXECUTE FUNCTION public.fn_sync_branch_req_on_transfer_receive();
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'butchering_template_items'
+    ) THEN
+        ALTER TABLE public.butchering_template_items ENABLE ROW LEVEL SECURITY;
+        REVOKE ALL ON TABLE public.butchering_template_items FROM anon;
+        REVOKE ALL ON TABLE public.butchering_template_items FROM public;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.butchering_template_items TO authenticated;
+        GRANT ALL ON TABLE public.butchering_template_items TO service_role;
 
--- 6. تفعيل درع أمان RLS وحصر الصلاحيات على authenticated و service_role فقط
-ALTER TABLE public.branch_requisitions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.branch_requisition_items ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS "allow_all_template_items" ON public.butchering_template_items;
+        DROP POLICY IF EXISTS "butchering_template_items_strict_authenticated_isolation" ON public.butchering_template_items;
+        CREATE POLICY "butchering_template_items_strict_authenticated_isolation"
+            ON public.butchering_template_items
+            FOR ALL TO authenticated
+            USING (
+                EXISTS (
+                    SELECT 1 FROM public.butchering_templates bt
+                    WHERE bt.id = template_id
+                      AND (bt.organization_id = public.get_my_org() OR public.get_my_role() = 'super_admin')
+                )
+            )
+            WITH CHECK (
+                EXISTS (
+                    SELECT 1 FROM public.butchering_templates bt
+                    WHERE bt.id = template_id
+                      AND (bt.organization_id = public.get_my_org() OR public.get_my_role() = 'super_admin')
+                )
+            );
+    END IF;
+END $$;
 
-REVOKE ALL ON public.branch_requisitions, public.branch_requisition_items FROM PUBLIC, anon;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.branch_requisitions, public.branch_requisition_items TO authenticated;
-GRANT ALL ON public.branch_requisitions, public.branch_requisition_items TO service_role;
 
-DROP POLICY IF EXISTS "branch_requisitions_tenant_policy" ON public.branch_requisitions;
-CREATE POLICY "branch_requisitions_tenant_policy" ON public.branch_requisitions
-    FOR ALL TO authenticated
-    USING (organization_id = public.get_my_org())
-    WITH CHECK (organization_id = public.get_my_org());
+-- ------------------------------------------------------------------------------
+-- 3. تقييد قراءة المنيو العام (menu_categories & restaurant_tables) بمنظمات QR النشطة فقط
+-- ------------------------------------------------------------------------------
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'menu_categories'
+    ) THEN
+        ALTER TABLE public.menu_categories ENABLE ROW LEVEL SECURITY;
+        REVOKE ALL ON TABLE public.menu_categories FROM anon;
+        REVOKE ALL ON TABLE public.menu_categories FROM public;
+        GRANT SELECT ON TABLE public.menu_categories TO anon;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.menu_categories TO authenticated;
+        GRANT ALL ON TABLE public.menu_categories TO service_role;
 
-DROP POLICY IF EXISTS "branch_requisition_items_tenant_policy" ON public.branch_requisition_items;
-CREATE POLICY "branch_requisition_items_tenant_policy" ON public.branch_requisition_items
-    FOR ALL TO authenticated
-    USING (organization_id = public.get_my_org())
-    WITH CHECK (organization_id = public.get_my_org());
+        DROP POLICY IF EXISTS "Public_Menu_Category_Read_Policy" ON public.menu_categories;
+        DROP POLICY IF EXISTS "Public_Menu_Category_QR_Read" ON public.menu_categories;
+        DROP POLICY IF EXISTS "Allow authenticated menu_categories" ON public.menu_categories;
+        DROP POLICY IF EXISTS "menu_categories_strict_authenticated_isolation" ON public.menu_categories;
+
+        CREATE POLICY "Public_Menu_Category_QR_Read"
+            ON public.menu_categories
+            FOR SELECT TO anon
+            USING (
+                organization_id IN (
+                    SELECT DISTINCT organization_id
+                    FROM public.restaurant_tables
+                    WHERE qr_access_key IS NOT NULL
+                      AND qr_access_key::text <> ''
+                )
+            );
+
+        CREATE POLICY "menu_categories_strict_authenticated_isolation"
+            ON public.menu_categories
+            FOR ALL TO authenticated
+            USING ((organization_id = public.get_my_org()) OR (public.get_my_role() = 'super_admin'))
+            WITH CHECK ((organization_id = public.get_my_org()) OR (public.get_my_role() = 'super_admin'));
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'restaurant_tables'
+    ) THEN
+        ALTER TABLE public.restaurant_tables ENABLE ROW LEVEL SECURITY;
+        REVOKE INSERT, UPDATE, DELETE ON TABLE public.restaurant_tables FROM anon;
+        GRANT SELECT ON TABLE public.restaurant_tables TO anon;
+
+        DROP POLICY IF EXISTS "Public_Table_Lookup_QR" ON public.restaurant_tables;
+        CREATE POLICY "Public_Table_Lookup_QR"
+            ON public.restaurant_tables
+            FOR SELECT TO anon
+            USING (qr_access_key IS NOT NULL AND qr_access_key::text <> '');
+    END IF;
+END $$;
 
 COMMIT;
 
 NOTIFY pgrst, 'reload schema';
 
 INSERT INTO public._schema_migrations (version, filename, checksum, applied_at)
-VALUES ('2026-12-27_branch_factory_requisitions', '2026-12-27_branch_factory_requisitions.sql', '37ccafb7a8969b14d97e059cc012d33f35c75dca5eb089bc48390d5ca155bbf0', now())
+VALUES ('2026-12-29_security_lockdown_anon_and_public_rls', '2026-12-29_security_lockdown_anon_and_public_rls.sql', 'a8d2f3c800f45f0154f2858ff33239c457c96343fab303912d0dfcf10f02dc3e', now())
 ON CONFLICT (version) DO UPDATE SET applied_at = now(), checksum = EXCLUDED.checksum;
 

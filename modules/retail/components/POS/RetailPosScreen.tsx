@@ -350,9 +350,16 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     ''
   ).trim() || undefined;
   const canPrintSupervisorBadge = ['admin', 'manager', 'owner', 'super_admin', 'pos_supervisor', 'retail_supervisor', 'bakery_branch_supervisor'].includes(currentUser?.role || '');
+  // وضع الفترة التجريبية: السماح للكاشير بإدراج الخصم (مع تحديد المسؤول بدون كارت) وفتح المرتجع دون كارت المشرف (لتفعيل كارت المشرف لاحقاً غيّر القيمة إلى true)
+  const REQUIRE_SUPERVISOR_FOR_DISCOUNT = false;
+  const REQUIRE_SUPERVISOR_FOR_RETURN = false;
 
-  // فتح شاشة المرتجعات بتصريح كارت المشرف
+  // فتح شاشة المرتجعات (مباشرة في الوضع التجريبي أو بتصريح كارت المشرف عند التفعيل)
   const handleOpenReturnModalWithSupervisorCheck = () => {
+    if (!REQUIRE_SUPERVISOR_FOR_RETURN) {
+      setIsReturnModalOpen(true);
+      return;
+    }
     setSupervisorModalState({
       isOpen: true,
       actionTitle: 'تصريح مرتجع مبيعات (Return Approval)',
@@ -2135,6 +2142,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                   setDiscountApprovedBy(null);
                   return;
                 }
+                // فتح نافذة تحديد المسؤول عن الخصم (مع أو بدون طلب كارت/رمز المشرف حسب REQUIRE_SUPERVISOR_FOR_DISCOUNT)
                 setPendingDiscountPercent(pct);
               }}
               onClearCashierDiscount={() => {
@@ -2781,6 +2789,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         currentUserName={cashierDisplayName}
         initialApprover={discountApprovedBy}
         configuredSupervisorPin={configuredSupervisorPin}
+        requirePin={REQUIRE_SUPERVISOR_FOR_DISCOUNT}
         onClose={() => setPendingDiscountPercent(null)}
         onConfirm={(approvedBy) => {
           if (pendingDiscountPercent !== null) {

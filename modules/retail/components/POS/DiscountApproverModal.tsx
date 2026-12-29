@@ -18,6 +18,7 @@ export interface DiscountApproverModalProps {
   currentUserName: string;
   initialApprover?: string | null;
   configuredSupervisorPin?: string;
+  requirePin?: boolean;
   onClose: () => void;
   onConfirm: (approvedBy: string) => void;
 }
@@ -31,6 +32,7 @@ export default function DiscountApproverModal({
   currentUserName,
   initialApprover,
   configuredSupervisorPin,
+  requirePin = true,
   onClose,
   onConfirm,
 }: DiscountApproverModalProps) {
@@ -102,6 +104,10 @@ export default function DiscountApproverModal({
       setErrorMsg('يرجى تحديد أو كتابة اسم المسؤول عن الخصم');
       return;
     }
+    if (!requirePin) {
+      onConfirm(cleanName);
+      return;
+    }
     if (!hasConfiguredPin) {
       setErrorMsg('رمز تصريح المشرف (PIN) غير مضبوط في الإعدادات المالية. يرجى تعيينه أولاً.');
       return;
@@ -154,7 +160,13 @@ export default function DiscountApproverModal({
           {staffList.length > 0 && (
             <div>
               <label className="block font-bold text-slate-300 mb-1.5">اختر المسؤول عن الخصم:</label>
-              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+              <div
+                className={
+                  requirePin
+                    ? 'flex flex-wrap gap-1.5 max-h-24 overflow-y-auto'
+                    : 'grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto p-2 rounded-xl bg-slate-950/70 border border-slate-800'
+                }
+              >
                 {staffList.map((st) => {
                   const isSelected = approverName.trim() === st.full_name.trim();
                   return (
@@ -165,7 +177,7 @@ export default function DiscountApproverModal({
                         setApproverName(st.full_name);
                         setErrorMsg('');
                       }}
-                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-all ${
+                      className={`px-2.5 py-2 rounded-lg border text-[11px] font-bold transition-all text-center ${
                         isSelected
                           ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm'
                           : 'bg-slate-950 text-slate-200 border-slate-700 hover:border-amber-500/60'
@@ -207,101 +219,102 @@ export default function DiscountApproverModal({
             </div>
           </div>
 
-          {hasConfiguredPin ? (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <label className="font-bold text-slate-300 flex items-center gap-1.5">
-                  <Lock size={14} className="text-rose-400" />
-                  <span>رمز تصريح المشرف ({expectedPinLength} أرقام / باركود المشرف) *</span>
-                </label>
-                <span className="font-mono text-[11px] font-bold text-amber-300">
-                  {Math.min(pinInput.length, expectedPinLength)}/{expectedPinLength}
-                </span>
-              </div>
+          {requirePin &&
+            (hasConfiguredPin ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="font-bold text-slate-300 flex items-center gap-1.5">
+                    <Lock size={14} className="text-rose-400" />
+                    <span>رمز تصريح المشرف ({expectedPinLength} أرقام / باركود المشرف) *</span>
+                  </label>
+                  <span className="font-mono text-[11px] font-bold text-amber-300">
+                    {Math.min(pinInput.length, expectedPinLength)}/{expectedPinLength}
+                  </span>
+                </div>
 
-              {/* مؤشر النقاط المرئي لرمز المشرف */}
-              <div
-                aria-label="حالة إدخال رمز المشرف"
-                className={`flex items-center justify-center gap-3.5 h-11 rounded-xl border-2 transition-all ${
-                  errorMsg ? 'border-rose-500 bg-rose-950/30' : 'border-slate-700 bg-slate-950'
-                }`}
-              >
-                {Array.from({ length: expectedPinLength }).map((_, i) => (
-                  <div
-                    key={i}
-                    className={`w-3.5 h-3.5 rounded-full transition-all ${
-                      i < pinInput.length
-                        ? errorMsg
-                          ? 'bg-rose-400 scale-110'
-                          : 'bg-amber-400 scale-110'
-                        : 'bg-slate-700'
-                    }`}
-                  />
-                ))}
-              </div>
+                {/* مؤشر النقاط المرئي لرمز المشرف */}
+                <div
+                  aria-label="حالة إدخال رمز المشرف"
+                  className={`flex items-center justify-center gap-3.5 h-11 rounded-xl border-2 transition-all ${
+                    errorMsg ? 'border-rose-500 bg-rose-950/30' : 'border-slate-700 bg-slate-950'
+                  }`}
+                >
+                  {Array.from({ length: expectedPinLength }).map((_, i) => (
+                    <div
+                      key={i}
+                      className={`w-3.5 h-3.5 rounded-full transition-all ${
+                        i < pinInput.length
+                          ? errorMsg
+                            ? 'bg-rose-400 scale-110'
+                            : 'bg-amber-400 scale-110'
+                          : 'bg-slate-700'
+                      }`}
+                    />
+                  ))}
+                </div>
 
-              {/* حقل متوافق مع قارئ الباركود الليزري ولوحة المفاتيح دون إظهار كيبورد النظام على التاتش */}
-              <input
-                type="password"
-                inputMode="none"
-                autoFocus
-                value={pinInput}
-                onChange={(e) => {
-                  setPinInput(e.target.value);
-                  setErrorMsg('');
-                }}
-                placeholder="أدخل رمز المشرف المعتمد..."
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono font-bold text-center tracking-widest focus:border-rose-500 outline-none"
-              />
+                {/* حقل متوافق مع قارئ الباركود الليزري ولوحة المفاتيح دون إظهار كيبورد النظام على التاتش */}
+                <input
+                  type="password"
+                  inputMode="none"
+                  autoFocus
+                  value={pinInput}
+                  onChange={(e) => {
+                    setPinInput(e.target.value);
+                    setErrorMsg('');
+                  }}
+                  placeholder="أدخل رمز المشرف المعتمد..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono font-bold text-center tracking-widest focus:border-rose-500 outline-none"
+                />
 
-              {/* لوحة أرقام التاتش لإدخال الرمز السري بسهولة بدون كيبورد */}
-              <div
-                role="group"
-                aria-label="لوحة أرقام رمز المشرف"
-                className="grid grid-cols-3 gap-1.5 pt-0.5 select-none"
-                dir="ltr"
-              >
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                {/* لوحة أرقام التاتش لإدخال الرمز السري بسهولة بدون كيبورد */}
+                <div
+                  role="group"
+                  aria-label="لوحة أرقام رمز المشرف"
+                  className="grid grid-cols-3 gap-1.5 pt-0.5 select-none"
+                  dir="ltr"
+                >
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                    <button
+                      key={digit}
+                      type="button"
+                      onClick={() => handleDigit(digit)}
+                      className="h-11 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white text-lg font-black font-mono border border-slate-700 transition-all shadow-sm"
+                    >
+                      {digit}
+                    </button>
+                  ))}
                   <button
-                    key={digit}
                     type="button"
-                    onClick={() => handleDigit(digit)}
+                    onClick={handleClearPin}
+                    className="h-11 rounded-xl bg-amber-950/60 hover:bg-amber-900/70 active:scale-95 text-amber-300 text-xs font-black border border-amber-800/60 transition-all"
+                  >
+                    مسح
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDigit('0')}
                     className="h-11 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white text-lg font-black font-mono border border-slate-700 transition-all shadow-sm"
                   >
-                    {digit}
+                    0
                   </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={handleClearPin}
-                  className="h-11 rounded-xl bg-amber-950/60 hover:bg-amber-900/70 active:scale-95 text-amber-300 text-xs font-black border border-amber-800/60 transition-all"
-                >
-                  مسح
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDigit('0')}
-                  className="h-11 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white text-lg font-black font-mono border border-slate-700 transition-all shadow-sm"
-                >
-                  0
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBackspace}
-                  aria-label="حذف رقم"
-                  className="h-11 rounded-xl bg-rose-950/70 hover:bg-rose-900/80 active:scale-95 text-rose-300 text-xs font-black border border-rose-800/60 flex items-center justify-center gap-1 transition-all"
-                >
-                  <Delete size={16} />
-                  <span>حذف</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleBackspace}
+                    aria-label="حذف رقم"
+                    className="h-11 rounded-xl bg-rose-950/70 hover:bg-rose-900/80 active:scale-95 text-rose-300 text-xs font-black border border-rose-800/60 flex items-center justify-center gap-1 transition-all"
+                  >
+                    <Delete size={16} />
+                    <span>حذف</span>
+                  </button>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-700 text-rose-200 font-bold flex items-center gap-2">
-              <AlertTriangle size={16} className="shrink-0 text-rose-400" />
-              <span>رمز تصريح المشرف (PIN) غير مضبوط في الإعدادات المالية؛ يجب تعيينه (4 أرقام على الأقل) لاعتماد خصومات الكاشير.</span>
-            </div>
-          )}
+            ) : (
+              <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-700 text-rose-200 font-bold flex items-center gap-2">
+                <AlertTriangle size={16} className="shrink-0 text-rose-400" />
+                <span>رمز تصريح المشرف (PIN) غير مضبوط في الإعدادات المالية؛ يجب تعيينه (4 أرقام على الأقل) لاعتماد خصومات الكاشير.</span>
+              </div>
+            ))}
 
           {errorMsg && (
             <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-700 text-rose-300 font-bold flex items-center gap-1.5">
@@ -320,7 +333,7 @@ export default function DiscountApproverModal({
             </button>
             <button
               type="submit"
-              disabled={!hasConfiguredPin}
+              disabled={requirePin && !hasConfiguredPin}
               className="w-1/2 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black shadow-lg"
             >
               اعتماد الخصم ({percent}%)

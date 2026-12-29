@@ -168,6 +168,7 @@ vi.mock('../../../../supabaseClient', () => {
 
 import RetailPosScreen from './RetailPosScreen';
 import CashDropModal from './CashDropModal';
+import DiscountApproverModal from './DiscountApproverModal';
 
 describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Item Bookings', () => {
   const mockShowToast = vi.fn();
@@ -242,12 +243,15 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
     const reopenedDialog = screen.getByRole('dialog', { name: 'قائمة نسب الخصم' });
     fireEvent.click(within(reopenedDialog).getByRole('button', { name: /خصم 15%$/ }));
 
-    // Discount Approver Modal opens -> choose أحمد المشرف, enter Supervisor PIN, and approve
+    // Trial mode: opens approver selection table WITHOUT requiring Supervisor PIN / card
     await waitFor(() => {
       expect(screen.getByText('تسجيل المسؤول عن الخصم (15%)')).toBeDefined();
     });
-    fireEvent.click(screen.getByRole('button', { name: 'أحمد المشرف' }));
-    fireEvent.change(screen.getByPlaceholderText('أدخل رمز المشرف المعتمد...'), { target: { value: '4829' } });
+    expect(screen.queryByRole('group', { name: 'لوحة أرقام رمز المشرف' })).toBeNull();
+    expect(screen.queryByPlaceholderText('أدخل رمز المشرف المعتمد...')).toBeNull();
+
+    // Pick responsible person from the staff selection list and confirm without PIN
+    fireEvent.click(await screen.findByRole('button', { name: 'أحمد المشرف' }));
     fireEvent.click(screen.getByRole('button', { name: 'اعتماد الخصم (15%)' }));
 
     // 400 - 15% (60) + 25 delivery = 365.00 EGP (discount did NOT include delivery!)
@@ -273,27 +277,28 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
     });
   }, 15000);
 
-  it('allows entering the 4-digit supervisor PIN via touch keypad when selecting a discount', async () => {
-    render(<RetailPosScreen />);
-
-    await waitFor(() => {
-      expect(screen.getByText('تورتة شوكولاتة')).toBeDefined();
-    });
-
-    // Add item worth 400 EGP
-    fireEvent.click(screen.getByText('تورتة شوكولاتة'));
-
-    // Pick 10% discount
-    fireEvent.click(screen.getByRole('button', { name: /خصم نسبة/ }));
-    const discountDialog = screen.getByRole('dialog', { name: 'قائمة نسب الخصم' });
-    fireEvent.click(within(discountDialog).getByRole('button', { name: /خصم 10%$/ }));
+  it('allows entering the 4-digit supervisor PIN via touch keypad inside DiscountApproverModal', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <DiscountApproverModal
+        isOpen
+        percent={10}
+        discountAmount={40}
+        currencySymbol="ج.م"
+        orgId="org-lenza"
+        currentUserName="كاشير 1"
+        configuredSupervisorPin="4829"
+        onClose={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    );
 
     await waitFor(() => {
       expect(screen.getByText('تسجيل المسؤول عن الخصم (10%)')).toBeDefined();
     });
 
     // Pick approver via touch button
-    fireEvent.click(screen.getByRole('button', { name: 'أحمد المشرف' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'أحمد المشرف' }));
 
     const keypad = screen.getByRole('group', { name: 'لوحة أرقام رمز المشرف' });
     // Tap wrong digit, backspace, tap full wrong PIN, check error & reset, then tap 4-8-2-9
@@ -321,10 +326,7 @@ describe('POS Discounts (5-35% + Approver), Delivery (20-100 EGP), and Multi-Ite
     expect(screen.getByText('4/4')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'اعتماد الخصم (10%)' }));
 
-    // 400 - 10% (40) = 360.00 EGP
-    await waitFor(() => {
-      expect(screen.getByText('360.00 ج.م')).toBeDefined();
-    });
+    expect(onConfirm).toHaveBeenCalledWith('أحمد المشرف');
   }, 15000);
 
   it('allows selecting multiple reserved items inside advance deposit booking modal', async () => {

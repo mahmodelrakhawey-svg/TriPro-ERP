@@ -118,6 +118,8 @@ const PosScreen = () => {
     onSuccess: () => {}
   });
   const [isBadgePrintOpen, setIsBadgePrintOpen] = useState(false);
+  // وضع الفترة التجريبية: السماح للكاشير بإدراج الخصم مباشرة دون كارت المشرف (لتفعيل كارت المشرف لاحقاً غيّر القيمة إلى true)
+  const REQUIRE_SUPERVISOR_FOR_DISCOUNT = false;
 
   // دالة الفحص الأمني: إذا كان المستخدم بالفعل مديراً أو مشرفاً يتم التجاوز فوراً، وإلا يُطلب كارت المشرف
   const requireSupervisorAuth = useCallback((actionTitle: string, actionDescription: string, onAuthorized: () => void) => {
@@ -1118,19 +1120,26 @@ const PosScreen = () => {
 
   const handleAddDiscount = () => {
     if (!activeOrder) return;
+    const applyDiscountPrompt = () => {
+      const discountValue = prompt('أدخل قيمة الخصم (نسبة % أو مبلغ ثابت):');
+      if (discountValue) {
+        const value = parseFloat(discountValue);
+        const type = discountValue.includes('%') ? 'percentage' : 'fixed';
+        const finalValue = type === 'percentage' ? parseFloat(discountValue.replace('%', '')) : value;
+        setActiveOrder({ ...activeOrder, discount: { type, value: finalValue } });
+        showToast(`تم تطبيق الخصم (${finalValue}${type === 'percentage' ? '%' : ' ج.م'}) بنجاح ✓`, 'success');
+      }
+    };
+
+    if (!REQUIRE_SUPERVISOR_FOR_DISCOUNT) {
+      applyDiscountPrompt();
+      return;
+    }
+
     requireSupervisorAuth(
       'تصريح منح خصم استثنائي (Discount Approval)',
       'قم بتمرير كارت باركود المشرف أو إدخال الرمز السري لتطبيق الخصم على الفاتورة',
-      () => {
-        const discountValue = prompt('أدخل قيمة الخصم (نسبة % أو مبلغ ثابت):');
-        if (discountValue) {
-          const value = parseFloat(discountValue);
-          const type = discountValue.includes('%') ? 'percentage' : 'fixed';
-          const finalValue = type === 'percentage' ? parseFloat(discountValue.replace('%', '')) : value;
-          setActiveOrder({ ...activeOrder, discount: { type, value: finalValue } });
-          showToast(`تم تطبيق الخصم (${finalValue}${type === 'percentage' ? '%' : ' ج.م'}) بنجاح ✓`, 'success');
-        }
-      }
+      applyDiscountPrompt
     );
   };
 

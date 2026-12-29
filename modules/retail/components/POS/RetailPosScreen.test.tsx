@@ -537,6 +537,21 @@ describe('🛒 RetailPosScreen Integration Tests', () => {
     });
   });
 
+  it('يسمح للكاشير بفتح شاشة المرتجع مباشرة بدون طلب كارت أو رمز المشرف', async () => {
+    render(<RetailPosScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('مرتجع (F3)')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByText('مرتجع (F3)'));
+
+    await waitFor(() => {
+      expect(screen.queryByText('تصريح المشرف (Supervisor PIN)')).toBeNull();
+      expect(screen.getByText('مرتجع مبيعات الكاشير (POS Returns)')).toBeDefined();
+    });
+  });
+
   it('لا يفعل الضريبة تلقائياً إذا كانت الإعدادات فارغة ولم تُحمّل بعد', async () => {
     (useAccounting as any).mockReturnValue({
       currentUser: { id: 'user-1', name: 'صلاح الكاشير', organization_id: 'org-123' },
