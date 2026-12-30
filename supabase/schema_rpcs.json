@@ -530,6 +530,15 @@
     "p_offset",
     "p_table_name"
   ],
+  "get_cash_flow_report_page_rpc": [
+    "p_account_ids",
+    "p_end_date",
+    "p_org_id",
+    "p_page",
+    "p_page_size",
+    "p_search",
+    "p_start_date"
+  ],
   "get_current_company_settings": [
     "p_org_id"
   ],

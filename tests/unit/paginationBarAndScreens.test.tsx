@@ -122,6 +122,11 @@ describe('Pagination across MaterialRequestsList, CashFlowReport, and GeneralLed
 
     render(<CashFlowReport />);
 
+    // Does not query until filters are confirmed via عرض التقرير
+    expect(supabase.from).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /عرض التقرير/i }));
+
     await waitFor(() => {
       expect(screen.getByText('REF-001')).toBeTruthy();
     });
