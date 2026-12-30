@@ -92,7 +92,7 @@ export const SupplierBalanceReconciliation: React.FC = () => {
       const glLines = await fetchCompleteDataset<any>(async (from, to) => {
         let glQuery = supabase
           .from('journal_lines')
-          .select('id, debit, credit, description, account_id, journal_entries!inner(id, reference, transaction_date, description, status, related_document_id, related_document_type)')
+          .select('id, debit, credit, description, account_id, party_type, party_id, journal_entries!inner(id, reference, transaction_date, description, status, related_document_id, related_document_type)')
           .in('account_id', accountIds)
           .eq('journal_entries.status', 'posted');
 
@@ -138,7 +138,9 @@ export const SupplierBalanceReconciliation: React.FC = () => {
             description: desc,
             date: line.journal_entries?.transaction_date,
             ref,
-            isOpening
+            isOpening,
+            party_type: line.party_type || null,
+            party_id: line.party_id || null
           });
         } else {
           const ex = glEntriesMap.get(entryKey);
@@ -522,8 +524,11 @@ export const SupplierBalanceReconciliation: React.FC = () => {
           return;
         }
 
-        // استنتاج المورد من: ID القيد -> مستند الأصل -> المرجع -> الاسم في البيان
-        let suppId = entryIdToSupplierId.get(jeId);
+        // استنتاج المورد من: party_id المباشر -> ID القيد -> مستند الأصل -> المرجع -> الاسم في البيان
+        if (line.party_type && line.party_type !== 'supplier') return;
+        let suppId = line.party_type === 'supplier' && line.party_id
+          ? line.party_id
+          : entryIdToSupplierId.get(jeId);
         if (!suppId && docId) {
           suppId = docIdToSupplierId.get(docId) || entryIdToSupplierId.get(docId) || (supplierBreakdown.has(docId) ? docId : undefined);
         }

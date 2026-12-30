@@ -20,7 +20,8 @@ import { closeFinancialYearEngine, reopenFinancialYearEngine } from '../../servi
 import { validateEntryBalance } from '../../utils/financialSafety';
 import { fetchJournalEntriesWithLines } from '../../utils/journalPagination';
 import { getLocalDateString } from '../../utils/formatters';
-import { queryClient, QUERY_KEYS, invalidateGeneralLedger, STALE_TIMES } from '../../services/queryClient';
+import { queryClient, QUERY_KEYS, invalidateGeneralLedger, invalidateSuppliers, invalidateCustomers, STALE_TIMES } from '../../services/queryClient';
+import { invalidateBalanceCache } from '../../services/balanceService';
 import { resolveSystemAccount } from './domainUtils';
 
 export interface FiscalYearRange {
@@ -237,7 +238,10 @@ export const GeneralLedgerProvider: React.FC<GeneralLedgerProviderProps> = ({
         account_id: l.accountId || l.account_id,
         debit: Number(l.debit || 0),
         credit: Number(l.credit || 0),
-        description: l.description || entry.description || ''
+        description: l.description || entry.description || '',
+        cost_center_id: l.cost_center_id || l.costCenterId || null,
+        party_type: l.party_type || l.partyType || null,
+        party_id: l.party_id || l.partyId || null
       }));
 
     if (sanitizedLines.length === 0) {
@@ -276,6 +280,9 @@ export const GeneralLedgerProvider: React.FC<GeneralLedgerProviderProps> = ({
     showToast?.('تم تسجيل وترحيل القيد المحاسبي بنجاح ✅', 'success');
     logActivity?.('إنشاء قيد يومية', `قيد مرجعي: ${(payload.reference as string) || 'عام'}`);
     invalidateGeneralLedger(effectiveOrg);
+    invalidateBalanceCache(effectiveOrg);
+    invalidateSuppliers(effectiveOrg);
+    invalidateCustomers(effectiveOrg);
     await fetchLedgerData(true);
   }, [targetOrgId, logActivity, showToast, fetchLedgerData]);
 

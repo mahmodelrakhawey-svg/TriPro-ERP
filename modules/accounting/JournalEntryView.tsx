@@ -4,6 +4,8 @@ import { useParams, useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
 import { JournalEntry } from '../../types';
 import { useToast } from '../../context/ToastContext';
+import { useAccounting } from '../../context/AccountingContext';
+import { getPartyTypeBadgeLabel } from '../../utils/journalLineParty';
 import { Loader2, ArrowLeft, ArrowRight, Printer, Edit, Calendar, AlertTriangle, CheckSquare, Paperclip, Download, Copy } from 'lucide-react';
 
 // دالة مساعدة لتحديد مصدر القيد بناءً على المرجع ونص البيان
@@ -94,6 +96,7 @@ const JournalEntryView = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { suppliers, customers, employees, assets } = useAccounting();
 
   const [entry, setEntry] = useState<JournalEntry | null>(null);
   const [loading, setLoading] = useState(true);
@@ -130,14 +133,29 @@ const JournalEntryView = () => {
             status: data.status,
             created_at: data.created_at,
             is_posted: data.status === 'posted',
-            lines: data.journal_lines.map((line: Record<string, any>) => ({
-                accountId: line.account_id,
-                accountCode: line.accounts?.code,
-                accountName: line.accounts?.name,
-                debit: line.debit,
-                credit: line.credit,
-                description: line.description
-            })),
+            lines: data.journal_lines.map((line: Record<string, any>) => {
+                let partyName: string | null = null;
+                if (line.party_id && line.party_type) {
+                  if (line.party_type === 'supplier') partyName = suppliers.find(s => s.id === line.party_id)?.name || null;
+                  else if (line.party_type === 'customer') partyName = customers.find(c => c.id === line.party_id)?.name || null;
+                  else if (line.party_type === 'employee') {
+                    const emp = employees.find(e => e.id === line.party_id);
+                    partyName = (emp as any)?.full_name || emp?.name || null;
+                  } else if (line.party_type === 'asset') partyName = assets.find(a => a.id === line.party_id)?.name || null;
+                }
+                return {
+                  accountId: line.account_id,
+                  accountCode: line.accounts?.code,
+                  accountName: line.accounts?.name,
+                  debit: line.debit,
+                  credit: line.credit,
+                  description: line.description,
+                  costCenterId: line.cost_center_id,
+                  partyType: line.party_type || null,
+                  partyId: line.party_id || null,
+                  partyName
+                };
+            }),
             journal_attachments: data.journal_attachments
         };
         setEntry(formattedEntry);
@@ -266,25 +284,37 @@ const JournalEntryView = () => {
             <tr>
               <th className="p-3 font-medium">كود الحساب</th>
               <th className="p-3 font-medium">اسم الحساب</th>
+              <th className="p-3 font-medium">البيان</th>
               <th className="p-3 font-medium text-center">مدين</th>
               <th className="p-3 font-medium text-center">دائن</th>
             </tr>
           </thead>
           <tbody>
-            {(entry.lines || []).map((line, index) => (
+            {(entry.lines || []).map((line, index) => {
+              const partyLabel = getPartyTypeBadgeLabel(line.partyType || line.party_type);
+              return (
               <tr key={index} className="border-t border-slate-100">
                 <td className="p-3 font-mono text-slate-500">{line.accountCode || '---'}</td>
                 <td className="p-3 font-medium text-slate-800">
-                    {line.accountName || <span className="text-red-600 font-bold bg-red-50 px-2 py-1 rounded border border-red-100 italic">⚠️ حساب غير معرّف (يرجى مراجعة ربط الحسابات)</span>}
+                    <div>
+                      {line.accountName || <span className="text-red-600 font-bold bg-red-50 px-2 py-1 rounded border border-red-100 italic">⚠️ حساب غير معرّف (يرجى مراجعة ربط الحسابات)</span>}
+                    </div>
+                    {(line.partyName || partyLabel) && (
+                      <span className="inline-block mt-1 text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded">
+                        {partyLabel ? `${partyLabel}: ` : ''}{line.partyName || line.partyId || line.party_id}
+                      </span>
+                    )}
                 </td>
+                <td className="p-3 text-xs text-slate-600">{line.description || '-'}</td>
                 <td className="p-3 text-center font-mono text-emerald-600">{line.debit > 0 ? line.debit.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '-'}</td>
                 <td className="p-3 text-center font-mono text-red-600">{line.credit > 0 ? line.credit.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '-'}</td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
           <tfoot className="bg-slate-100 font-bold text-slate-800">
             <tr className="border-t-2 border-slate-200">
-                <td colSpan={2} className="p-3 text-left">الإجمالي</td>
+                <td colSpan={3} className="p-3 text-left">الإجمالي</td>
                 <td className="p-3 text-center font-mono">{totalDebit.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
                 <td className="p-3 text-center font-mono">{totalCredit.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
             </tr>

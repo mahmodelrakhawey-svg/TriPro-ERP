@@ -46,6 +46,8 @@ export const JournalEntryLineSchema = z.object({
   account_id: z.string()
     .min(1, 'رمز الحساب مطلوب'),
   description: z.string().max(500).optional(),
+  party_type: z.enum(['supplier', 'customer', 'employee', 'asset']).nullable().optional(),
+  party_id: z.string().nullable().optional(),
   debit: z.number()
     .min(0, 'المدين لا يمكن أن يكون سالباً')
     .max(999999999, 'المبلغ كبير جداً'),

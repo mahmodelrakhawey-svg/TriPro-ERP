@@ -19,7 +19,7 @@ import * as XLSX from 'xlsx';
 import { safeJsonToSheet } from '../../../utils/excelSanitizer';
 import { PaymentVoucherPrint } from './PaymentVoucherPrint';
 import { usePagination } from '../../../components/usePagination';
-import { fetchCompleteDataset } from '../../../services/balanceService';
+import { fetchCompleteDataset, fetchSingleSupplierBalance } from '../../../services/balanceService';
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../../services/tenantContext';
 import { SupplierFilterCombobox, SupplierFilterMeta } from '../../../components/SupplierFilterCombobox';
 
@@ -386,6 +386,34 @@ const PaymentVoucherList = () => {
     if (!selectedSupplierFilter) return null;
     return (suppliers || []).find(s => String(s.id) === String(selectedSupplierFilter)) || null;
   }, [suppliers, selectedSupplierFilter]);
+
+  const [selectedSupplierLiveBalance, setSelectedSupplierLiveBalance] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedSupplierObj) {
+      setSelectedSupplierLiveBalance(null);
+      return;
+    }
+    const orgId = getActiveOrgIdSync(organization?.id || (currentUser as any)?.organization_id) || organization?.id;
+    if (!orgId) return;
+
+    const loadBalance = async (force = false) => {
+      try {
+        const bal = await fetchSingleSupplierBalance(selectedSupplierObj.id, orgId, selectedSupplierObj.name, force);
+        if (!cancelled) setSelectedSupplierLiveBalance(bal);
+      } catch {
+        // fallback to supplier object balance
+      }
+    };
+    loadBalance(false);
+    const onInvalidated = () => loadBalance(true);
+    window.addEventListener('tripro:balance-invalidated', onInvalidated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('tripro:balance-invalidated', onInvalidated);
+    };
+  }, [selectedSupplierObj, organization?.id, currentUser]);
 
   const handleSupplierFilterChange = (supplierId: string) => {
     setSelectedSupplierFilter(supplierId);
@@ -1368,9 +1396,9 @@ const PaymentVoucherList = () => {
                 <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px]">
                   {stats.countPaidSuppliers} سند • {stats.totalPaidSuppliers.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م
                 </span>
-                {selectedSupplierObj.balance !== undefined && selectedSupplierObj.balance !== null && (
+                {(selectedSupplierLiveBalance !== null || (selectedSupplierObj.balance !== undefined && selectedSupplierObj.balance !== null)) && (
                   <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[11px]">
-                    الرصيد: {Number(selectedSupplierObj.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م
+                    الرصيد: {Number(selectedSupplierLiveBalance ?? selectedSupplierObj.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ج.م
                   </span>
                 )}
               </div>

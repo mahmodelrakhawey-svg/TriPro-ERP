@@ -8,6 +8,7 @@ import { JournalEntry } from '../../types';
 import { useToastNotification } from '../../utils/toastUtils';
 import { usePagination } from '../../components/usePagination';
 import { journalAuditService } from '../../services/journalAuditService';
+import { invalidateBalanceCache } from '../../services/balanceService';
 import { ApprovalWorkflowService } from '../../services/approvalWorkflowService';
 import { getActiveOrgIdSync } from '../../services/tenantContext';
 
@@ -30,6 +31,10 @@ const GeneralJournal: React.FC = () => {
     users, 
     currentUser, 
     accounts, 
+    suppliers,
+    customers,
+    employees,
+    assets,
     selectedFiscalYear, 
     fiscalYearRange, 
     settings, 
@@ -520,6 +525,19 @@ const GeneralJournal: React.FC = () => {
         }
 
         const safeAccId = typeof line.account_id === 'string' && line.account_id !== 'undefined' ? line.account_id : null;
+        let partyName: string | null = null;
+        if (line.party_id && line.party_type) {
+          if (line.party_type === 'supplier') {
+            partyName = suppliers.find(s => s.id === line.party_id)?.name || null;
+          } else if (line.party_type === 'customer') {
+            partyName = customers.find(c => c.id === line.party_id)?.name || null;
+          } else if (line.party_type === 'employee') {
+            const emp = employees.find(e => e.id === line.party_id);
+            partyName = (emp as any)?.full_name || emp?.name || null;
+          } else if (line.party_type === 'asset') {
+            partyName = assets.find(a => a.id === line.party_id)?.name || null;
+          }
+        }
 
         return {
           id: line.id,
@@ -529,11 +547,14 @@ const GeneralJournal: React.FC = () => {
           debit: line.debit,
           credit: line.credit,
           description: line.description,
-          costCenterId: line.cost_center_id
+          costCenterId: line.cost_center_id,
+          partyType: line.party_type || null,
+          partyId: line.party_id || null,
+          partyName
         };
       })
     }));
-  }, [serverEntries, currentUser, accounts]);
+  }, [serverEntries, currentUser, accounts, suppliers, customers, employees, assets]);
 
   const loading = currentUser?.role === 'demo' ? false : serverLoading;
 
@@ -627,6 +648,7 @@ const GeneralJournal: React.FC = () => {
       if (error) throw error;
 
       toast.success(isHighValue ? 'تم اعتماد وترحيل القيد ذو القيمة الكبرى بنجاح.' : 'تم ترحيل القيد بنجاح.');
+      invalidateBalanceCache(userOrgId);
       refreshData();
       refresh();
     } catch (err) {
@@ -676,14 +698,16 @@ const GeneralJournal: React.FC = () => {
         .single();
       if (insertErr) throw insertErr;
 
-      // 3. إدراج الأسطر المعكوسة (المدين يصبح دائناً، والدائن يصبح مديناً)
+      // 3. إدراج الأسطر المعكوسة (المدين يصبح دائناً، والدائن يصبح مديناً، مع الحفاظ على الطرف المرتبط)
       const reversedLines = lines.map((l: Record<string, unknown>) => ({
         journal_entry_id: newEntry.id,
         account_id: l.account_id,
         debit: Number(l.credit) || 0,
         credit: Number(l.debit) || 0,
         description: `عكس: ${l.description || revDesc}`,
-        cost_center_id: l.cost_center_id
+        cost_center_id: l.cost_center_id,
+        party_type: l.party_type || null,
+        party_id: l.party_id || null
       }));
 
       const { error: linesErr } = await supabase
@@ -708,6 +732,7 @@ const GeneralJournal: React.FC = () => {
       } catch (_) {}
 
       toast.success('تم إنشاء القيد العكسي وإلغاء الأثر المالي بنجاح ✅');
+      invalidateBalanceCache(targetOrg);
       await clearCache();
       await refreshData();
       refresh();
@@ -757,6 +782,7 @@ const GeneralJournal: React.FC = () => {
           }
         } catch (_) {}
         toast.success('تم حذف القيد وتحديث الأرصدة بنجاح.');
+        invalidateBalanceCache(orgId);
         await clearCache();
         await refreshData();
         refresh();

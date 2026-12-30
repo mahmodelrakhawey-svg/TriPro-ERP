@@ -8,10 +8,11 @@ import {
 import { TEST_ORG_ID, TEST_USER_ID } from '../helpers/factories';
 import { createSupabaseChain } from '../helpers/mockSupabase';
 
-const { mockRpc, mockFrom, mockInvalidateGeneralLedger } = vi.hoisted(() => ({
+const { mockRpc, mockFrom, mockInvalidateGeneralLedger, mockInvalidateBalanceCache } = vi.hoisted(() => ({
   mockRpc: vi.fn(),
   mockFrom: vi.fn(),
   mockInvalidateGeneralLedger: vi.fn(),
+  mockInvalidateBalanceCache: vi.fn(),
 }));
 
 vi.mock('../../supabaseClient', () => ({
@@ -32,10 +33,13 @@ vi.mock('../../services/queryClient', () => ({
   },
   STALE_TIMES: { TRANSACTIONS: 60000 },
   invalidateGeneralLedger: (...args: any[]) => mockInvalidateGeneralLedger(...args),
+  invalidateSuppliers: vi.fn(),
+  invalidateCustomers: vi.fn(),
 }));
 
 vi.mock('../../services/balanceService', () => ({
   fetchCompleteDataset: vi.fn().mockResolvedValue([]),
+  invalidateBalanceCache: (...args: any[]) => mockInvalidateBalanceCache(...args),
 }));
 
 describe('📒 GeneralLedgerContext — Balance Guard & GL Posting', () => {
@@ -114,6 +118,7 @@ describe('📒 GeneralLedgerContext — Balance Guard & GL Posting', () => {
       })
     );
     expect(mockInvalidateGeneralLedger).toHaveBeenCalledWith(TEST_ORG_ID);
+    expect(mockInvalidateBalanceCache).toHaveBeenCalledWith(TEST_ORG_ID);
     expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining('بنجاح'), 'success');
   });
 });

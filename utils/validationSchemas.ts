@@ -133,6 +133,9 @@ export const journalLineSchema = z.object({
   debit: amountSchema,
   credit: amountSchema,
   description: z.string().max(500).optional(),
+  costCenterId: z.string().nullable().optional(),
+  partyType: z.enum(['supplier', 'customer', 'employee', 'asset']).nullable().optional(),
+  partyId: z.string().nullable().optional(),
 }).refine(
   (data) => data.debit === 0 || data.credit === 0,
   {

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Calendar, CheckSquare, AlertTriangle, Eye, Printer, Copy, Edit, Trash2, Paperclip, Download, ShieldCheck, XCircle, Clock, RotateCcw } from 'lucide-react';
 import { getEntrySource } from './journalSourceClassifier';
+import { getPartyTypeBadgeLabel } from '../../../../utils/journalLineParty';
 import { JournalEntry } from '../../../../types';
 
 export interface JournalEntryCardProps {
@@ -209,15 +210,28 @@ export const JournalEntryCard: React.FC<JournalEntryCardProps> = ({
           <thead className="bg-slate-100 text-slate-500">
             <tr>
               <th className="p-2">الحساب</th>
+              <th className="p-2">البيان</th>
               <th className="p-2 text-center">مدين</th>
               <th className="p-2 text-center">دائن</th>
             </tr>
           </thead>
           <tbody>
-            {(entry.lines || []).map((line: Record<string, any>, index: number) => (
+            {(entry.lines || []).map((line: Record<string, any>, index: number) => {
+              const partyLabel = getPartyTypeBadgeLabel(line.partyType || line.party_type);
+              return (
               <tr key={index} className="border-t border-slate-100">
                 <td className="p-2 font-medium text-slate-800">
-                  {line.accountName || 'حساب غير معروف'} <span className="text-xs text-slate-400">({line.accountCode})</span>
+                  <div>
+                    {line.accountName || 'حساب غير معروف'} <span className="text-xs text-slate-400">({line.accountCode})</span>
+                  </div>
+                  {(line.partyName || partyLabel) && (
+                    <span className="inline-block mt-0.5 text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded">
+                      {partyLabel ? `${partyLabel}: ` : ''}{line.partyName || line.partyId || line.party_id}
+                    </span>
+                  )}
+                </td>
+                <td className="p-2 text-xs text-slate-600">
+                  {line.description || '-'}
                 </td>
                 <td className="p-2 text-center font-mono text-emerald-600">
                   {line.debit > 0 ? line.debit.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '-'}
@@ -226,7 +240,8 @@ export const JournalEntryCard: React.FC<JournalEntryCardProps> = ({
                   {line.credit > 0 ? line.credit.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '-'}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       )}

@@ -91,7 +91,7 @@ export const CustomerBalanceReconciliation: React.FC = () => {
       const glLines = await fetchCompleteDataset(async (from, to) => {
         let glQuery = supabase
           .from('journal_lines')
-          .select('id, debit, credit, description, account_id, journal_entries!inner(id, reference, transaction_date, description, status, related_document_id, related_document_type)')
+          .select('id, debit, credit, description, account_id, party_type, party_id, journal_entries!inner(id, reference, transaction_date, description, status, related_document_id, related_document_type)')
           .in('account_id', accountIds)
           .eq('journal_entries.status', 'posted');
 
@@ -397,8 +397,11 @@ export const CustomerBalanceReconciliation: React.FC = () => {
           return;
         }
 
-        // استنتاج العميل من: ID القيد -> مستند الأصل -> المرجع -> الاسم في البيان
-        let custId = entryIdToCustomerId.get(jeId);
+        // استنتاج العميل من: party_id المباشر -> ID القيد -> مستند الأصل -> المرجع -> الاسم في البيان
+        if (line.party_type && line.party_type !== 'customer') return;
+        let custId = line.party_type === 'customer' && line.party_id
+          ? line.party_id
+          : entryIdToCustomerId.get(jeId);
         if (!custId && docId) {
           custId = docIdToCustomerId.get(docId);
         }

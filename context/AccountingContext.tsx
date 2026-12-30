@@ -30,7 +30,7 @@ export interface UserProfile {
 import { offlineService, isValidUUID } from '../services/offlineService';
 import { setActiveOrgId, getActiveOrgIdSync } from '../services/tenantContext';
 import { deleteOrganizationSafe } from '../services/organizationService';
-import { fetchCompleteDataset } from '../services/balanceService';
+import { fetchCompleteDataset, invalidateBalanceCache } from '../services/balanceService';
 import { fetchJournalEntriesWithLines } from '../utils/journalPagination';
 import { getLocalDateString } from '../utils/formatters';
 import { invalidateGeneralLedger, purgeRuntimeApiCache } from '../services/queryClient';
@@ -855,7 +855,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         account_id: l.accountId || l.account_id,
         debit: Number(l.debit || 0),
         credit: Number(l.credit || 0),
-        description: l.description || entry.description || ''
+        description: l.description || entry.description || '',
+        cost_center_id: l.cost_center_id || l.costCenterId || null,
+        party_type: l.party_type || l.partyType || null,
+        party_id: l.party_id || l.partyId || null
       }));
 
     if (sanitizedLines.length === 0) {
@@ -889,6 +892,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (error) throw error;
     logActivity('إنشاء قيد يومية', `قيد مرجعي: ${payload.reference || 'عام'}`);
     invalidateGeneralLedger(targetOrgId);
+    invalidateBalanceCache(targetOrgId);
     await refreshAccountsAndLedger();
   };
   const getSystemAccount = useCallback(

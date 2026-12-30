@@ -99,6 +99,8 @@ export interface Account {
   parentId?: string | null;
 }
 
+export type JournalLinePartyType = 'supplier' | 'customer' | 'employee' | 'asset';
+
 // سطر القيد المحاسبي في الواجهة
 export interface JournalEntryLine {
   account_id?: string;
@@ -106,11 +108,16 @@ export interface JournalEntryLine {
   debit: number;
   credit: number;
   cost_center_id?: string | null;
+  party_type?: JournalLinePartyType | null;
+  party_id?: string | null;
   // خصائص إضافية
   accountId?: string;
   accountName?: string;
   costCenterId?: string | null;
   accountCode?: string;
+  partyType?: JournalLinePartyType | null;
+  partyId?: string | null;
+  partyName?: string | null;
 }
 
 // سطر قيد اليومية المخزن في قاعدة البيانات مع العلاقات المرتبطة
@@ -122,6 +129,8 @@ export interface JournalEntryLineItem {
   debit: number;
   credit: number;
   cost_center_id?: string | null;
+  party_type?: JournalLinePartyType | null;
+  party_id?: string | null;
   created_at?: string;
   organization_id?: string;
   accounts?: {

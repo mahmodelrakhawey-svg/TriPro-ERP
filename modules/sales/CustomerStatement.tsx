@@ -423,6 +423,7 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
 
         const [
           invData, recData, retData, cnData, chqData, ordData, manualEntriesData,
+          directCustomerPartyLines,
           modularEntryIds,
           rawReceiptsData,
           rawInvoicesData,
@@ -440,9 +441,20 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
              fetchCompleteDataset<any>((from, to) => supabase.from('orders').select('id, related_journal_entry_id').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).not('related_journal_entry_id', 'is', null).range(from, to)),
              custName
                ? (() => {
-                   const custOrFilter = buildArabicSearchVariants(custName)
-                     .map((v) => v.replace(/[,()]/g, ' ').trim())
-                     .filter(Boolean)
+                   const custOrFilter = Array.from(
+                     new Set(
+                       buildArabicSearchVariants(custName)
+                         .map((v) =>
+                           v
+                             .replace(/[,()"'%]+/g, '%')
+                             .replace(/\s+/g, '%')
+                             .replace(/%+/g, '%')
+                             .replace(/^%|%$/g, '')
+                             .trim()
+                         )
+                         .filter((v) => v.length >= 2)
+                     )
+                   )
                      .map((v) => `description.ilike.%${v}%`)
                      .join(',');
                    return custOrFilter
@@ -450,6 +462,16 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
                      : Promise.resolve([]);
                  })()
                : Promise.resolve([]),
+             fetchCompleteDataset<any>((from, to) =>
+               supabase
+                 .from('journal_lines')
+                 .select('journal_entry_id, journal_entries!inner(status, organization_id)')
+                 .eq('party_type', 'customer')
+                 .eq('party_id', selectedCustomerId)
+                 .eq('journal_entries.status', 'posted')
+                 .eq('journal_entries.organization_id', userOrgId)
+                 .range(from, to)
+             ),
              SubledgerRegistry.fetchStatementCustomerEntryIds(userOrgId, selectedCustomerId, custName, allowedModules),
              // جلب مستندات وسندات العميل المباشرة لضمان عدم سقوط أي حركة في كشف الحساب (> 1000 صف)
              fetchCompleteDataset<any>((from, to) => supabase.from('receipt_vouchers').select('id, voucher_number, receipt_date, amount, notes, payment_method, treasury_account_id, related_journal_entry_id, status, deleted_at').eq('customer_id', selectedCustomerId).eq('organization_id', userOrgId).is('deleted_at', null).range(from, to)),
@@ -517,6 +539,9 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
           }
         });
         manualEntriesRes.data?.forEach(je => { customerEntryIds.add(je.id); });
+        (directCustomerPartyLines || []).forEach((l: Record<string, any>) => {
+          if (l.journal_entry_id) customerEntryIds.add(l.journal_entry_id);
+        });
         modularEntryIds.forEach(id => { if (id) customerEntryIds.add(id); });
 
         // فحص تلقائي لأي سندات قبض غير مربوطة لمعرفة إذا كان لها قيد مسجل مسبقاً برقم السند (مع استبعاد المرفوض والمعلق)
@@ -562,7 +587,7 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
             ledgerLines = await fetchInChunks(entryIdList, 70, async (chunk) => {
                 let linesQuery = supabase
                     .from('journal_lines')
-                    .select('id, journal_entry_id, debit, credit, account_id, organization_id')
+                    .select('id, journal_entry_id, debit, credit, account_id, description, party_type, party_id, organization_id')
                     .eq('organization_id', userOrgId)
                     .in('journal_entry_id', chunk);
 
@@ -599,11 +624,19 @@ const CustomerStatement: React.FC<CustomerStatementProps> = ({ initialCustomerId
             const je = journalEntryById.get(line.journal_entry_id);
             if (!je) return;
 
+            // في القيود المركبة: استبعاد أي سطر مخصص صراحةً لطرف آخر
+            if (line.party_type && line.party_type !== 'customer') return;
+            if (line.party_type === 'customer' && line.party_id && String(line.party_id) !== String(selectedCustomerId)) return;
+
             // تحديد نوع المستند من الوصف أو المرجع
             let type: Transaction['type'] = 'invoice';
             const jeAny: Record<string, any> = je;
             let ref = jeAny.reference || jeAny.id;
-            let desc = jeAny.description || 'قيد يومية';
+            const jeDesc = (jeAny.description || '').trim();
+            const lineDesc = (line.description || '').trim();
+            let desc = lineDesc && jeDesc && lineDesc !== jeDesc
+              ? `${jeDesc} — ${lineDesc}`
+              : (lineDesc || jeDesc || 'قيد يومية');
             let isPosted = jeAny.status === 'posted';
 
             if (ref.startsWith('INV-') || ref.startsWith('HIMS-') || jeAny.related_document_type === 'invoice') type = 'invoice';

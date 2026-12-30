@@ -49,6 +49,8 @@ export function normalizeArabicName(text: string | null | undefined): string {
     .replace(/[أإآٱ]/g, 'ا')
     .replace(/ة/g, 'ه')
     .replace(/[ىي]/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
@@ -172,7 +174,12 @@ export function matchesJournalEntryToSupplier(
   },
   supplier: { id: string; name?: string | null },
   docRefs?: Set<string>,
-  allSuppliers?: Array<{ id: string; name?: string | null }>
+  allSuppliers?: Array<{ id: string; name?: string | null }>,
+  line?: {
+    party_type?: string | null;
+    party_id?: string | null;
+    description?: string | null;
+  }
 ): boolean {
   if (!entry || !supplier?.id) return false;
 
@@ -184,6 +191,17 @@ export function matchesJournalEntryToSupplier(
   const ref = (entry.reference || '').trim();
   const cleanJeRef = cleanDocumentReference(ref);
   if (docRefs && cleanJeRef && docRefs.has(cleanJeRef)) {
+    return false;
+  }
+
+  // 1.5. Direct per-line subledger attribution (party_type / party_id on journal_lines)
+  if (line?.party_id) {
+    if (line.party_type && line.party_type !== 'supplier') {
+      return false;
+    }
+    return String(line.party_id) === String(supplier.id);
+  }
+  if (line?.party_type && line.party_type !== 'supplier') {
     return false;
   }
 
@@ -201,8 +219,9 @@ export function matchesJournalEntryToSupplier(
   if (targetNorm.length < 2) return false;
 
   const normDesc = normalizeArabicName(entry.description);
+  const normLineDesc = normalizeArabicName(line?.description);
   const normRef = normalizeArabicName(ref);
-  const haystack = `${normDesc} ${normRef}`.trim();
+  const haystack = `${normDesc} ${normLineDesc} ${normRef}`.trim();
 
   if (!haystack.includes(targetNorm)) {
     return false;

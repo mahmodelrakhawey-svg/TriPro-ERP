@@ -10,7 +10,7 @@ import * as XLSX from 'xlsx';
 type Transaction = {
   id: string;
   date: string;
-  type: 'salary' | 'advance' | 'deduction' | 'payment';
+  type: 'salary' | 'advance' | 'deduction' | 'payment' | 'manual';
   reference: string;
   description: string;
   debit: number;  // مدين (سلف/خصم/صرف)
@@ -68,8 +68,47 @@ const EmployeeStatement = () => {
             .range(from, to)
         );
 
+        // 3. جلب قيود اليومية اليدوية المرتبطة بالموظف مباشرة عبر party_type='employee' & party_id
+        const employeeJournalLines = await fetchCompleteDataset<any>(async (from, to) =>
+          supabase.from('journal_lines')
+            .select('id, debit, credit, description, journal_entries!inner(id, transaction_date, reference, description, status, related_document_type)')
+            .eq('party_type', 'employee')
+            .eq('party_id', selectedEmployeeId)
+            .eq('journal_entries.status', 'posted')
+            .range(from, to)
+        );
+
         // تجميع كل الحركات
         let allTrans: any[] = [];
+
+        // قيود اليومية اليدوية والتسويات المباشرة للموظف (مع استبعاد السلف والرواتب المجلوبة من الجداول الأساسية)
+        employeeJournalLines?.forEach((line: Record<string, any>) => {
+          const je = Array.isArray(line.journal_entries) ? line.journal_entries[0] : line.journal_entries;
+          if (!je) return;
+          const docType = String(je.related_document_type || '').toLowerCase();
+          const refUpper = String(je.reference || '').trim().toUpperCase();
+          if (
+            docType === 'employee_advance' ||
+            docType === 'payroll' ||
+            /^(ADV-|PAY-|SAL-)/.test(refUpper)
+          ) {
+            return;
+          }
+          const jeDesc = String(je.description || '').trim();
+          const lineDesc = String(line.description || '').trim();
+          const displayDesc = lineDesc && jeDesc && lineDesc !== jeDesc
+            ? `${jeDesc} — ${lineDesc}`
+            : (lineDesc || jeDesc || 'قيد تسوية موظف');
+
+          allTrans.push({
+            date: String(je.transaction_date || '').slice(0, 10),
+            type: 'manual',
+            ref: je.reference || 'JV',
+            desc: displayDesc,
+            debit: Number(line.debit || 0),
+            credit: Number(line.credit || 0),
+          });
+        });
 
         // السلف
         advances?.forEach(adv => allTrans.push({

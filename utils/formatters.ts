@@ -32,11 +32,13 @@ export const getLocalDateString = (d: Date = new Date()): string => {
  * يبني صيغ الاسم العربي المحتملة (تطبيع ى/ي، أ/إ/آ/ا، ة/ه) لضمان مطابقة الأسماء في البحث وكشوف الحساب.
  */
 export const buildArabicSearchVariants = (text: string): string[] => {
-  const trimmed = text.trim();
+  const trimmed = text.trim().replace(/\s+/g, ' ');
   if (!trimmed) return [];
-  const normA = trimmed.replace(/ى/g, 'ي').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+  const normA = trimmed.replace(/ى/g, 'ي').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه');
   const normB = trimmed.replace(/ي/g, 'ى').replace(/ه/g, 'ة');
   const normC = trimmed.replace(/ي/g, 'ى').replace(/ة/g, 'ه');
   const normD = normA.replace(/ي/g, 'ى');
-  return Array.from(new Set([trimmed, normA, normB, normC, normD])).filter(Boolean);
+  const normHamza = normA.replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
+  const normHamzaAlt = trimmed.replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
+  return Array.from(new Set([text.trim(), trimmed, normA, normB, normC, normD, normHamza, normHamzaAlt])).filter(Boolean);
 };

@@ -4,6 +4,8 @@ import { Plus, Trash2, Save, Wand2, Loader2, BookPlus, Building, Info, Upload, X
 import { useAccounting } from '../../context/AccountingContext';
 import { analyzeTransactionText } from '../../services/geminiService';
 import SearchableSelect from '../../components/SearchableSelect';
+import SupplierSearchSelect from '../../components/SupplierSearchSelect';
+import EmployeeSearchSelect from '../../components/EmployeeSearchSelect';
 import AddAccountModal from './AddAccountModal';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
@@ -14,14 +16,16 @@ import { ApprovalWorkflowService } from '../../services/approvalWorkflowService'
 import { getActiveOrgIdSync, resolveActiveOrgId } from '../../services/tenantContext';
 import { getLocalDateString } from '../../utils/formatters';
 import { invalidateGeneralLedger } from '../../services/queryClient';
+import { invalidateBalanceCache } from '../../services/balanceService';
+import { detectAccountPartyRule } from '../../utils/journalLineParty';
 const JournalEntryForm = () => {
-  const { accounts, costCenters, addEntry, can, currentUser, refreshData } = useAccounting();
+  const { accounts, costCenters, suppliers, customers, employees, assets, getSystemAccount, addEntry, can, currentUser, refreshData } = useAccounting();
   const [date, setDate] = useState(getLocalDateString());
   const [description, setDescription] = useState('');
   const [reference, setReference] = useState('');
   const [lines, setLines] = useState<Partial<JournalEntryLine>[]>([
-    { account_id: '', debit: 0, credit: 0, cost_center_id: '' },
-    { account_id: '', debit: 0, credit: 0, cost_center_id: '' },
+    { account_id: '', description: '', debit: 0, credit: 0, cost_center_id: '', party_type: null, party_id: null },
+    { account_id: '', description: '', debit: 0, credit: 0, cost_center_id: '', party_type: null, party_id: null },
   ]);
   const [attachments, setAttachments] = useState<File[]>([]);
   const [aiPrompt, setAiPrompt] = useState('');
@@ -61,9 +65,12 @@ const JournalEntryForm = () => {
       const linesData = entryToEdit.lines || [];
       const formattedLines = linesData.map((line: Record<string, any>) => ({
         account_id: line.accountId || line.account_id || '',
+        description: line.description || '',
         debit: line.debit || 0,
         credit: line.credit || 0,
-        cost_center_id: line.costCenterId || line.cost_center_id || ''
+        cost_center_id: line.costCenterId || line.cost_center_id || '',
+        party_type: line.partyType || line.party_type || null,
+        party_id: line.partyId || line.party_id || null
       }));
       setLines(formattedLines);
     } else if (location.state?.entryToDuplicate) {
@@ -77,9 +84,12 @@ const JournalEntryForm = () => {
       const linesData = entryToDuplicate.lines || [];
       const formattedLines = linesData.map((line: Record<string, any>) => ({
         account_id: line.accountId || line.account_id || '',
+        description: line.description || '',
         debit: line.debit || 0,
         credit: line.credit || 0,
-        cost_center_id: line.costCenterId || line.cost_center_id || ''
+        cost_center_id: line.costCenterId || line.cost_center_id || '',
+        party_type: line.partyType || line.party_type || null,
+        party_id: line.partyId || line.party_id || null
       }));
       if (formattedLines.length > 0) {
         setLines(formattedLines);
@@ -104,9 +114,12 @@ const JournalEntryForm = () => {
           journal_lines (
             id,
             account_id,
+            description,
             debit,
             credit,
-            cost_center_id
+            cost_center_id,
+            party_type,
+            party_id
           )
         `)
         .order('transaction_date', { ascending: false })
@@ -146,9 +159,12 @@ const JournalEntryForm = () => {
     const linesData = ent.journal_lines || [];
     const formattedLines = linesData.map((line: Record<string, any>) => ({
       account_id: line.account_id || '',
+      description: line.description || '',
       debit: line.debit || 0,
       credit: line.credit || 0,
-      cost_center_id: line.cost_center_id || ''
+      cost_center_id: line.cost_center_id || '',
+      party_type: line.party_type || null,
+      party_id: line.party_id || null
     }));
 
     if (formattedLines.length > 0) {
@@ -171,6 +187,22 @@ const JournalEntryForm = () => {
         }
     }
 
+    if (field === 'account_id') {
+      const nextAccId = String(processedValue || '');
+      const nextAcc = accounts.find(a => a.id === nextAccId);
+      const nextRule = detectAccountPartyRule(nextAcc, getSystemAccount);
+      const prevType = newLines[index]?.party_type || null;
+      const nextType = nextRule ? nextRule.partyType : null;
+      newLines[index] = {
+        ...newLines[index],
+        account_id: nextAccId,
+        party_type: nextType,
+        party_id: prevType === nextType ? (newLines[index]?.party_id || null) : null,
+      };
+      setLines(newLines);
+      return;
+    }
+
     newLines[index] = { ...newLines[index], [field]: processedValue };
     setLines(newLines);
   };
@@ -182,7 +214,7 @@ const JournalEntryForm = () => {
   };
 
   const addLine = () => {
-    setLines([...lines, { account_id: '', debit: 0, credit: 0, cost_center_id: '' }]);
+    setLines([...lines, { account_id: '', description: '', debit: 0, credit: 0, cost_center_id: '', party_type: null, party_id: null }]);
   };
 
   const removeLine = (index: number) => {
@@ -216,7 +248,8 @@ const JournalEntryForm = () => {
       const otherDebit = Number(otherLine.debit || 0);
       const otherCredit = Number(otherLine.credit || 0);
 
-      // نفس الحساب وله قيمة في نفس الجانب (مدين مع مدين، أو دائن مع دائن)
+      // نفس الحساب وله قيمة في نفس الجانب (مدين مع مدين، أو دائن مع دائن) — مع استثناء اختلاف الطرف في القيود المركبة
+      if ((currentLine.party_id || otherLine.party_id) && currentLine.party_id !== otherLine.party_id) return false;
       if (curDebit > 0 && otherDebit > 0) return true;
       if (curCredit > 0 && otherCredit > 0) return true;
       return false;
@@ -256,7 +289,10 @@ const JournalEntryForm = () => {
           accountId: l.account_id,
           debit: Number(l.debit || 0),
           credit: Number(l.credit || 0),
-          description: description // تمرير الوصف للتحقق (اختياري في المخطط)
+          description: (l.description || '').trim() || description,
+          costCenterId: l.cost_center_id || null,
+          partyType: l.party_type || null,
+          partyId: l.party_id || null
         }))
       };
 
@@ -266,12 +302,28 @@ const JournalEntryForm = () => {
       if (!result.success) {
         const formattedErrors: Record<string, string> = {};
         result.error.issues.forEach(issue => {
-          // `issue.path` can be ['lines', 0, 'account_id'] or ['reference']
           const pathKey = issue.path.join('.');
           formattedErrors[pathKey] = issue.message;
         });
         setErrors(formattedErrors);
         toast.error('يرجى تصحيح الأخطاء في النموذج.');
+        submitLockRef.current = false;
+        setIsSubmitting(false);
+        return;
+      }
+
+      // 2.5 التحقق من إلزامية تحديد الطرف (مورد / عميل / موظف) في سطور حسابات الأستاذ المساعد
+      const partyErrors: Record<string, string> = {};
+      lines.forEach((l, idx) => {
+        const acc = accounts.find(a => a.id === l.account_id);
+        const rule = detectAccountPartyRule(acc, getSystemAccount);
+        if (rule?.required && !l.party_id) {
+          partyErrors[`lines.${idx}.party_id`] = `يرجى اختيار ${rule.label} لهذا الطرف`;
+        }
+      });
+      if (Object.keys(partyErrors).length > 0) {
+        setErrors(partyErrors);
+        toast.error('يرجى تحديد الطرف المرتبط (مورد / عميل / موظف) في السطور المطلوبة.');
         submitLockRef.current = false;
         setIsSubmitting(false);
         return;
@@ -321,13 +373,17 @@ const JournalEntryForm = () => {
           p_status: targetStatus,
           p_lines: lines.map(l => ({
             account_id: l.account_id,
+            description: (l.description || '').trim() || result.data.description,
             debit: Number(l.debit || 0),
             credit: Number(l.credit || 0),
             cost_center_id: l.cost_center_id || null,
+            party_type: l.party_id ? (l.party_type || null) : null,
+            party_id: l.party_id || null,
           })),
         });
         if (rpcError) throw rpcError;
         invalidateGeneralLedger(userOrgId);
+        invalidateBalanceCache(userOrgId);
         await refreshData?.();
 
         if (requiresApproval) {
@@ -345,9 +401,12 @@ const JournalEntryForm = () => {
           description: targetDescription,
           lines: lines.map(l => ({
             accountId: l.account_id,
+            description: (l.description || '').trim() || targetDescription,
             debit: Number(l.debit || 0),
             credit: Number(l.credit || 0),
-            costCenterId: l.cost_center_id
+            costCenterId: l.cost_center_id || null,
+            party_type: l.party_id ? (l.party_type || null) : null,
+            party_id: l.party_id || null
           })),
           status: 'draft',
           attachments
@@ -364,9 +423,12 @@ const JournalEntryForm = () => {
         description: result.data.description,
         lines: lines.map(l => ({
           accountId: l.account_id,
+          description: (l.description || '').trim() || result.data.description,
           debit: Number(l.debit || 0),
           credit: Number(l.credit || 0),
-          costCenterId: l.cost_center_id
+          costCenterId: l.cost_center_id || null,
+          party_type: l.party_id ? (l.party_type || null) : null,
+          party_id: l.party_id || null
         })),
         status: 'posted',
         attachments
@@ -382,8 +444,8 @@ const JournalEntryForm = () => {
         setDescription('');
         setReference('');
         setLines([
-            { account_id: '', debit: 0, credit: 0, cost_center_id: '' },
-            { account_id: '', debit: 0, credit: 0, cost_center_id: '' },
+            { account_id: '', description: '', debit: 0, credit: 0, cost_center_id: '', party_type: null, party_id: null },
+            { account_id: '', description: '', debit: 0, credit: 0, cost_center_id: '', party_type: null, party_id: null },
         ]);
         setAttachments([]);
     } catch (error) {
@@ -404,16 +466,20 @@ const JournalEntryForm = () => {
             
             const newLines: Partial<JournalEntryLine>[] = result.lines.map((l: Record<string, any>) => {
                 const acc = accounts.find(a => a.code === l.accountCode);
+                const rule = detectAccountPartyRule(acc, getSystemAccount);
                 return {
                     account_id: acc ? acc.id : '',
+                    description: l.description || '',
                     debit: l.debit || 0,
                     credit: l.credit || 0,
-                    cost_center_id: ''
+                    cost_center_id: '',
+                    party_type: rule ? rule.partyType : null,
+                    party_id: null
                 };
             });
             
             while(newLines.length < 2) {
-                newLines.push({ accountId: '', debit: 0, credit: 0, costCenterId: '' });
+                newLines.push({ account_id: '', description: '', debit: 0, credit: 0, cost_center_id: '', party_type: null, party_id: null });
             }
 
             setLines(newLines);
@@ -436,7 +502,7 @@ const JournalEntryForm = () => {
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-6xl mx-auto space-y-6">
       <div className="flex justify-between items-center mb-6">
         <div>
           <h2 className="text-2xl font-bold text-slate-800">
@@ -608,77 +674,208 @@ const JournalEntryForm = () => {
         </div>
 
         <div className="space-y-3 mb-6">
-          <div className="grid grid-cols-12 gap-2 text-sm font-medium text-slate-500 px-2">
-            <div className="col-span-4">اسم الحساب</div>
-            <div className="col-span-2 text-center">مركز التكلفة</div>
-            <div className="col-span-2 text-center">مدين</div>
-            <div className="col-span-2 text-center">دائن</div>
-            <div className="col-span-1"></div>
+          <div className="hidden lg:grid lg:grid-cols-[2.4fr_2.2fr_1.4fr_1.1fr_1.1fr_40px] gap-2 text-sm font-medium text-slate-500 px-3">
+            <div>اسم الحساب</div>
+            <div>بيان الطرف</div>
+            <div className="text-center">مركز التكلفة</div>
+            <div className="text-center">مدين</div>
+            <div className="text-center">دائن</div>
+            <div></div>
           </div>
           
-          {lines.map((line, index) => (
-            <div key={index} className="grid grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-lg border border-slate-100">
-              <div className="col-span-4">
-                <SearchableSelect
-                  options={sortedAccounts
-                    .filter(acc => !acc.is_group)
-                    .map(acc => ({ id: acc.id, name: acc.name, code: acc.code }))}
-                  value={line.account_id || ''}
-                  onChange={(val) => handleLineChange(index, 'account_id' as any, val)}
-                  placeholder="اختر الحساب..."
-                  className="w-full"
-                />
-                {isDuplicateOnSameSide(index) && (
-                  <p className="text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded text-[11px] font-medium mt-1 flex items-center gap-1 inline-flex animate-in fade-in" title="تنبيه إرشادي: هذا الحساب تم إدراجه في سطر آخر بنفس الاتجاه (مدين/دائن). يمكنك الاستمرار إذا كان لمركز تكلفة مختلف أو مبرر محاسبي.">
-                    <AlertTriangle size={12} className="text-amber-600 shrink-0" />
-                    <span>تنبيه: حساب مكرر بنفس الجانب</span>
-                  </p>
+          {lines.map((line, index) => {
+            const selectedAccount = accounts.find(a => a.id === line.account_id);
+            const partyRule = detectAccountPartyRule(selectedAccount, getSystemAccount);
+            const effectivePartyType = partyRule?.partyType || line.party_type || null;
+
+            return (
+              <div key={index} className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2.5">
+                <div className="grid grid-cols-1 lg:grid-cols-[2.4fr_2.2fr_1.4fr_1.1fr_1.1fr_40px] gap-2 items-center">
+                  <div>
+                    <SearchableSelect
+                      options={sortedAccounts
+                        .filter(acc => !acc.is_group)
+                        .map(acc => ({ id: acc.id, name: acc.name, code: acc.code }))}
+                      value={line.account_id || ''}
+                      onChange={(val) => handleLineChange(index, 'account_id' as any, val)}
+                      placeholder="اختر الحساب..."
+                      className="w-full"
+                    />
+                    {isDuplicateOnSameSide(index) && (
+                      <p className="text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded text-[11px] font-medium mt-1 flex items-center gap-1 inline-flex animate-in fade-in" title="تنبيه إرشادي: هذا الحساب تم إدراجه في سطر آخر بنفس الاتجاه (مدين/دائن). يمكنك الاستمرار إذا كان لمركز تكلفة مختلف أو لبيان/طرف مختلف.">
+                        <AlertTriangle size={12} className="text-amber-600 shrink-0" />
+                        <span>تنبيه: حساب مكرر بنفس الجانب</span>
+                      </p>
+                    )}
+                    {errors[`lines.${index}.account_id`] && <p className="text-red-500 text-xs mt-1">{errors[`lines.${index}.account_id`]}</p>}
+                  </div>
+                  <div>
+                    <input
+                      type="text"
+                      value={line.description || ''}
+                      onChange={(e) => handleLineChange(index, 'description' as any, e.target.value)}
+                      placeholder="بيان هذا الطرف (يرث من شرح القيد إذا تُرك فارغاً)"
+                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-none focus:border-blue-500 text-xs text-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <select
+                      value={line.cost_center_id || ''}
+                      onChange={(e) => handleLineChange(index, 'cost_center_id' as any, e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-lg px-2 py-2 focus:outline-none focus:border-blue-500 text-xs text-slate-600"
+                    >
+                      <option value="">-- بلا مركز --</option>
+                      {costCenters.map(cc => (
+                        <option key={cc.id} value={cc.id}>{cc.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={line.debit}
+                      onChange={(e) => handleLineChange(index, 'debit' as any, e.target.value)}
+                      onFocus={(e) => e.target.select()}
+                      className="w-full text-center bg-white border border-slate-200 rounded-lg px-2 py-2 focus:outline-none focus:border-blue-500 text-sm font-bold text-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={line.credit}
+                      onChange={(e) => handleLineChange(index, 'credit' as any, e.target.value)}
+                      onFocus={(e) => e.target.select()}
+                      className="w-full text-center bg-white border border-slate-200 rounded-lg px-2 py-2 focus:outline-none focus:border-blue-500 text-sm font-bold text-slate-700"
+                    />
+                  </div>
+                  <div className="text-center">
+                    {lines.length > 2 && (
+                      <button type="button" onClick={() => removeLine(index)} className="text-red-400 hover:text-red-600 p-1">
+                        <Trash2 size={16} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {partyRule && effectivePartyType && (
+                  <div className="bg-white border border-blue-200/80 rounded-xl p-2.5 animate-in fade-in">
+                    {effectivePartyType === 'supplier' && (
+                      <SupplierSearchSelect
+                        value={line.party_id || ''}
+                        onChange={(suppId) => {
+                          const updated = [...lines];
+                          updated[index] = { ...updated[index], party_type: 'supplier', party_id: suppId || null };
+                          setLines(updated);
+                          if (suppId && errors[`lines.${index}.party_id`]) {
+                            setErrors((prev: Record<string, string>) => {
+                              const next = { ...prev };
+                              delete next[`lines.${index}.party_id`];
+                              return next;
+                            });
+                          }
+                        }}
+                        suppliers={suppliers}
+                        label={partyRule.label}
+                        required={partyRule.required}
+                        placeholder="ابحث عن المورد بالاسم أو الكود أو الهاتف ليُرحل القيد لحسابه مباشرة..."
+                        theme="blue"
+                        showBalance={true}
+                        showQuickAdd={false}
+                        showQuickEdit={false}
+                        showStatementButton={true}
+                      />
+                    )}
+
+                    {effectivePartyType === 'customer' && (
+                      <div>
+                        <label className="block text-xs font-black text-slate-700 mb-1">
+                          {partyRule.label} {partyRule.required && <span className="text-red-500">*</span>}
+                        </label>
+                        <SearchableSelect
+                          options={customers.map(c => ({ id: c.id, name: c.name, code: (c as any).code || c.phone || undefined }))}
+                          value={line.party_id || ''}
+                          onChange={(custId) => {
+                            const updated = [...lines];
+                            updated[index] = { ...updated[index], party_type: 'customer', party_id: custId || null };
+                            setLines(updated);
+                            if (custId && errors[`lines.${index}.party_id`]) {
+                              setErrors((prev: Record<string, string>) => {
+                                const next = { ...prev };
+                                delete next[`lines.${index}.party_id`];
+                                return next;
+                              });
+                            }
+                          }}
+                          placeholder="ابحث واختر العميل لربط السطر بكشف حسابه..."
+                          className="w-full"
+                        />
+                      </div>
+                    )}
+
+                    {effectivePartyType === 'employee' && (
+                      <div>
+                        <EmployeeSearchSelect
+                          value={line.party_id || ''}
+                          onChange={(empId) => {
+                            const updated = [...lines];
+                            updated[index] = { ...updated[index], party_type: 'employee', party_id: empId || null };
+                            setLines(updated);
+                            if (empId && errors[`lines.${index}.party_id`]) {
+                              setErrors((prev: Record<string, string>) => {
+                                const next = { ...prev };
+                                delete next[`lines.${index}.party_id`];
+                                return next;
+                              });
+                            }
+                          }}
+                          employees={employees as any}
+                          label={partyRule.label}
+                          required={partyRule.required}
+                          showSalaryBadge={false}
+                          showAdvancesBadge={true}
+                          theme="indigo"
+                        />
+                        {partyRule.hint && (
+                          <p className="text-[11px] text-slate-500 mt-1">{partyRule.hint}</p>
+                        )}
+                      </div>
+                    )}
+
+                    {effectivePartyType === 'asset' && (
+                      <div>
+                        <label className="block text-xs font-black text-slate-700 mb-1">{partyRule.label}</label>
+                        <SearchableSelect
+                          options={assets.map(a => ({ id: a.id, name: a.name, code: (a as any).asset_tag || (a as any).serial_number || undefined }))}
+                          value={line.party_id || ''}
+                          onChange={(assetId) => {
+                            const updated = [...lines];
+                            updated[index] = { ...updated[index], party_type: 'asset', party_id: assetId || null };
+                            setLines(updated);
+                          }}
+                          placeholder="اختر الأصل الثابت (اختياري للتسويات الرأسمالية)..."
+                          className="w-full"
+                        />
+                        {partyRule.hint && (
+                          <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1 mt-1.5 flex items-center gap-1.5">
+                            <AlertTriangle size={13} className="shrink-0 text-amber-600" />
+                            <span>{partyRule.hint}</span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {errors[`lines.${index}.party_id`] && (
+                      <p className="text-red-600 text-xs font-bold mt-1">{errors[`lines.${index}.party_id`]}</p>
+                    )}
+                  </div>
                 )}
-                {errors[`lines.${index}.account_id`] && <p className="text-red-500 text-xs mt-1">{errors[`lines.${index}.account_id`]}</p>}
               </div>
-              <div className="col-span-2">
-                <select
-                  value={line.cost_center_id || ''}
-                  onChange={(e) => handleLineChange(index, 'cost_center_id' as any, e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded px-2 py-1.5 focus:outline-none focus:border-blue-500 text-xs text-slate-600"
-                >
-                  <option value="">-- بلا مركز --</option>
-                  {costCenters.map(cc => (
-                    <option key={cc.id} value={cc.id}>{cc.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="col-span-2">
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={line.debit}
-                  onChange={(e) => handleLineChange(index, 'debit' as any, e.target.value)}
-                  onFocus={(e) => e.target.select()}
-                  className="w-full text-center border border-slate-200 rounded px-2 py-1.5 focus:outline-none focus:border-blue-500 text-sm font-bold text-slate-700"
-                />
-              </div>
-              <div className="col-span-2">
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={line.credit}
-                  onChange={(e) => handleLineChange(index, 'credit' as any, e.target.value)}
-                  onFocus={(e) => e.target.select()}
-                  className="w-full text-center border border-slate-200 rounded px-2 py-1.5 focus:outline-none focus:border-blue-500 text-sm font-bold text-slate-700"
-                />
-              </div>
-              <div className="col-span-1 text-center">
-                {lines.length > 2 && (
-                  <button type="button" onClick={() => removeLine(index)} className="text-red-400 hover:text-red-600">
-                    <Trash2 size={16} />
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <div className="flex justify-between items-center mb-6 px-2">

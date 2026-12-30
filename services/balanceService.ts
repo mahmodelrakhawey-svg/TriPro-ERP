@@ -134,6 +134,9 @@ export interface JournalLineRecord {
   debit?: number | string | null;
   credit?: number | string | null;
   account_id?: string | null;
+  description?: string | null;
+  party_type?: string | null;
+  party_id?: string | null;
   journal_entries?: JournalEntryRelationMeta | JournalEntryRelationMeta[] | null;
   accounts?: AccountRelationMeta | AccountRelationMeta[] | null;
 }
@@ -282,7 +285,7 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
     // قيود اليومية اليدوية المؤثرة على حسابات الموردين
     fetchCompleteDataset(async (from, to) => {
       let q = supabase.from('journal_lines')
-        .select('debit, credit, account_id, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type), accounts!inner(code, name)')
+        .select('debit, credit, account_id, description, party_type, party_id, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type), accounts!inner(code, name)')
         .eq('journal_entries.status', 'posted')
         .or('code.ilike.201%,code.ilike.221%,code.ilike.2101%,code.ilike.2201%,code.eq.211,name.ilike.%الموردين%,name.ilike.%موردين%', { foreignTable: 'accounts' });
       if (orgId) {
@@ -293,7 +296,7 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
     // قيود الأرصدة الافتتاحية للموردين
     fetchCompleteDataset(async (from, to) => {
       let q = supabase.from('journal_lines')
-        .select('debit, credit, account_id, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type), accounts!inner(code, name)')
+        .select('debit, credit, account_id, description, party_type, party_id, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type), accounts!inner(code, name)')
         .eq('journal_entries.status', 'posted')
         .eq('journal_entries.related_document_type', 'opening_balance')
         .or('code.ilike.201%,code.ilike.221%,code.ilike.2101%,code.ilike.2201%,code.eq.211,name.ilike.%الموردين%,name.ilike.%موردين%', { foreignTable: 'accounts' });
@@ -381,7 +384,11 @@ export async function fetchAllSupplierBalances(orgId: string): Promise<Map<strin
       const acc = Array.isArray(line.accounts) ? line.accounts[0] : line.accounts;
       if (!je || !isSupplierControlAccount(acc)) return;
 
-      if (!matchesJournalEntryToSupplier(je, supplier, docRefs, suppliers)) return;
+      if (!matchesJournalEntryToSupplier(je, supplier, docRefs, suppliers, {
+        party_type: line.party_type,
+        party_id: line.party_id,
+        description: line.description,
+      })) return;
 
       if (isOpeningBalanceEntry(je)) {
         if (!hasOpeningInEntries) {
@@ -587,35 +594,41 @@ export async function fetchSupplierStatementLedger(
     }
   }
 
-  // 4. جلب قيود اليومية اليدوية والافتتاحية المؤثرة على حسابات الموردين (مع فلترة المنظمة على journal_entries)
-  const nameVariants = buildArabicSearchVariants(effectiveSupplierName)
-    .map((v) => v.replace(/[,()"%]/g, ' ').trim())
-    .filter(Boolean);
-  const nameOrFilter = nameVariants.map((v) => `description.ilike.%${v}%`).join(',');
+  // 4. جلب قيود اليومية اليدوية والافتتاحية المؤثرة على حسابات الموردين (بدون تصفية نصية مسبقة في PostgREST لتطابق 100% مع محرك قاعدة البيانات)
   const supplierAccountsOr =
     'code.ilike.201%,code.ilike.221%,code.ilike.2101%,code.ilike.2201%,code.eq.211,name.ilike.%الموردين%,name.ilike.%موردين%';
 
-  const [manualEntriesByNameData, allSupplierLinkedEntriesData] = await Promise.all([
-    nameOrFilter
-      ? fetchCompleteDataset<Record<string, any>>(async (from, to) =>
-          supabase
-            .from('journal_lines')
-            .select(
-              'debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type, organization_id), accounts!inner(code, name)'
-            )
-            .eq('journal_entries.status', 'posted')
-            .is('journal_entries.related_document_id', null)
-            .or(supplierAccountsOr, { foreignTable: 'accounts' })
-            .or(nameOrFilter, { foreignTable: 'journal_entries' })
-            .or(orgOrNullFilter, { foreignTable: 'journal_entries' })
-            .range(from, to)
-        )
-      : Promise.resolve([]),
+  const [unlinkedSupplierAccountLinesData, directPartySupplierLinesData, allSupplierLinkedEntriesData] = await Promise.all([
     fetchCompleteDataset<Record<string, any>>(async (from, to) =>
       supabase
         .from('journal_lines')
         .select(
-          'debit, credit, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type, organization_id), accounts!inner(code, name)'
+          'id, debit, credit, description, party_type, party_id, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type, organization_id), accounts!inner(code, name)'
+        )
+        .eq('journal_entries.status', 'posted')
+        .is('journal_entries.related_document_id', null)
+        .or(supplierAccountsOr, { foreignTable: 'accounts' })
+        .or(orgOrNullFilter, { foreignTable: 'journal_entries' })
+        .range(from, to)
+    ),
+    fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+      supabase
+        .from('journal_lines')
+        .select(
+          'id, debit, credit, description, party_type, party_id, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type, organization_id), accounts!inner(code, name)'
+        )
+        .eq('journal_entries.status', 'posted')
+        .eq('party_type', 'supplier')
+        .eq('party_id', supplierId)
+        .or(supplierAccountsOr, { foreignTable: 'accounts' })
+        .or(orgOrNullFilter, { foreignTable: 'journal_entries' })
+        .range(from, to)
+    ),
+    fetchCompleteDataset<Record<string, any>>(async (from, to) =>
+      supabase
+        .from('journal_lines')
+        .select(
+          'id, debit, credit, description, party_type, party_id, journal_entries!inner(id, transaction_date, description, reference, status, related_document_id, related_document_type, organization_id), accounts!inner(code, name)'
         )
         .eq('journal_entries.status', 'posted')
         .eq('journal_entries.related_document_id', supplierId)
@@ -743,18 +756,29 @@ export async function fetchSupplierStatementLedger(
   // 6. معالجة القيود الافتتاحية واليدوية بنفس القواعد الموحدة الصارمة
   let hasOpeningInTrans = false;
   const seenJournalLineKeys = new Set<string>();
-  const combinedJournalLines = [...(allSupplierLinkedEntriesData || []), ...(manualEntriesByNameData || [])];
+  const combinedJournalLines = [
+    ...(directPartySupplierLinesData || []),
+    ...(allSupplierLinkedEntriesData || []),
+    ...(unlinkedSupplierAccountLinesData || []),
+  ];
   const supplierMatchTarget = { id: supplierId, name: effectiveSupplierName };
 
   combinedJournalLines.forEach((line, idx) => {
     const je = Array.isArray(line.journal_entries) ? line.journal_entries[0] : line.journal_entries;
     const acc = Array.isArray(line.accounts) ? line.accounts[0] : line.accounts;
     if (!je || !isSupplierControlAccount(acc)) return;
+    if (je.organization_id && je.organization_id !== orgId) return;
 
-    const lineKey = `${je.id || idx}_${Number(line.debit || 0)}_${Number(line.credit || 0)}_${acc?.code || ''}`;
+    const lineKey = line.id
+      ? `id_${line.id}`
+      : `${je.id || idx}_${Number(line.debit || 0)}_${Number(line.credit || 0)}_${acc?.code || ''}`;
     if (seenJournalLineKeys.has(lineKey)) return;
 
-    if (!matchesJournalEntryToSupplier(je, supplierMatchTarget, docRefs, allSuppliersList)) {
+    if (!matchesJournalEntryToSupplier(je, supplierMatchTarget, docRefs, allSuppliersList, {
+      party_type: line.party_type,
+      party_id: line.party_id,
+      description: line.description,
+    })) {
       return;
     }
 
@@ -769,12 +793,18 @@ export async function fetchSupplierStatementLedger(
       hasOpeningInTrans = true;
     }
 
+    const lineDesc = (line.description || '').trim();
+    const jeDesc = (je.description || '').trim();
+    const displayDesc = lineDesc && jeDesc && lineDesc !== jeDesc
+      ? `${jeDesc} — ${lineDesc}`
+      : (lineDesc || jeDesc || (isOpening ? `رصيد افتتاحي للمورد: ${effectiveSupplierName}` : 'قيد يومية'));
+
     allTrans.push({
       docId: je.id,
       date: normalizeDateOnly(je.transaction_date),
       type: 'manual',
       ref: je.reference || (isOpening ? 'OP-SUPP' : 'JV'),
-      desc: je.description || (isOpening ? `رصيد افتتاحي للمورد: ${effectiveSupplierName}` : 'قيد يومية'),
+      desc: displayDesc,
       credit: Number(line.credit || 0),
       debit: Number(line.debit || 0),
     });
