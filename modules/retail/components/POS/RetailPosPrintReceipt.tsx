@@ -98,6 +98,22 @@ export function buildRetailPosReceiptHtml({
   const deliveryFee = Number(receiptOrder.deliveryFee || 0);
   const totalVal = Number(receiptOrder.total || 0);
   const changeVal = Number(receiptOrder.change || 0);
+  const loyaltyEarnedVal = Number(receiptOrder.loyaltyEarned || 0);
+  const loyaltyRedeemedVal = Number(receiptOrder.loyaltyRedeemed || 0);
+  const loyaltyBalanceVal =
+    receiptOrder.loyaltyBalance !== undefined && receiptOrder.loyaltyBalance !== null
+      ? Number(receiptOrder.loyaltyBalance)
+      : null;
+
+  const loyaltyHtml =
+    loyaltyEarnedVal > 0 || loyaltyRedeemedVal > 0 || (receiptOrder.customerName && loyaltyBalanceVal !== null && loyaltyBalanceVal > 0)
+      ? `<div style="margin:6px 0;padding:4px;border:1px dashed #000;border-radius:4px;font-size:10px;">
+          <div class="black-font" style="font-size:10.5px;text-align:center;margin-bottom:2px;">⭐ برنامج نقاط الولاء</div>
+          ${loyaltyEarnedVal > 0 ? `<div class="row"><span>النقاط المكتسبة:</span><span class="nowrap">+${loyaltyEarnedVal} نقطة</span></div>` : ''}
+          ${loyaltyRedeemedVal > 0 ? `<div class="row"><span>النقاط المستبدلة:</span><span class="nowrap">-${loyaltyRedeemedVal} نقطة</span></div>` : ''}
+          ${loyaltyBalanceVal !== null ? `<div class="row black-font"><span>رصيدك الحالي:</span><span class="nowrap">${loyaltyBalanceVal} نقطة</span></div>` : ''}
+        </div>`
+      : '';
 
   return `<!DOCTYPE html>
 <html lang="ar" dir="ltr">
@@ -199,6 +215,7 @@ export function buildRetailPosReceiptHtml({
         <div class="black-font" style="font-size:11px;">🎉 لقد وفرت في هذه الفاتورة: ${totalSavings.toFixed(2)} ${cur} 🎉</div>
         <div style="font-size:10px;">شكراً لتسوقكم معنا واستفادتكم من عروضنا!</div>
       </div>` : ''}
+    ${loyaltyHtml}
     <hr class="hr-dashed" />
     <div class="center" style="font-size:10.5px;padding-top:4px;">
       <div>شكراً لزيارتكم</div>
@@ -414,6 +431,21 @@ export const RetailPosPrintReceipt: React.FC<RetailPosPrintReceiptProps> = ({
                 🎉 لقد وفرت في هذه الفاتورة: {receiptOrder.totalSavings.toFixed(2)} {currencySymbol} 🎉
               </p>
               <p className="text-[10px]">شكراً لتسوقكم معنا واستفادتكم من عروضنا!</p>
+            </div>
+          )}
+
+          {(Number(receiptOrder.loyaltyEarned || 0) > 0 || Number(receiptOrder.loyaltyRedeemed || 0) > 0) && (
+            <div className="my-1.5 p-1 border border-dashed border-black rounded text-[10px] space-y-0.5">
+              <p className="font-black text-[10.5px] text-center">⭐ برنامج نقاط الولاء</p>
+              {Number(receiptOrder.loyaltyEarned || 0) > 0 && (
+                <div className="flex justify-between gap-2"><span>النقاط المكتسبة:</span><span className="whitespace-nowrap">+{receiptOrder.loyaltyEarned} نقطة</span></div>
+              )}
+              {Number(receiptOrder.loyaltyRedeemed || 0) > 0 && (
+                <div className="flex justify-between gap-2"><span>النقاط المستبدلة:</span><span className="whitespace-nowrap">-{receiptOrder.loyaltyRedeemed} نقطة</span></div>
+              )}
+              {receiptOrder.loyaltyBalance !== undefined && receiptOrder.loyaltyBalance !== null && (
+                <div className="flex justify-between gap-2 font-black"><span>رصيدك الحالي:</span><span className="whitespace-nowrap">{receiptOrder.loyaltyBalance} نقطة</span></div>
+              )}
             </div>
           )}
 

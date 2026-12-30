@@ -514,6 +514,8 @@
     "email",
     "id",
     "is_active",
+    "loyalty_points",
+    "loyalty_tier",
     "name",
     "national_id",
     "notes",
@@ -524,6 +526,7 @@
     "responsible_user_id",
     "tax_id",
     "tax_number",
+    "total_loyalty_earned",
     "updated_by"
   ],
   "debit_notes": [
@@ -1446,6 +1449,35 @@
     "type",
     "updated_at"
   ],
+  "loyalty_settings": [
+    "cashback_percentage",
+    "enable_wallet",
+    "id",
+    "is_enabled",
+    "min_points_to_redeem",
+    "organization_id",
+    "point_redemption_value",
+    "points_per_100_currency",
+    "tier_gold_min",
+    "tier_platinum_min",
+    "tier_silver_min",
+    "updated_at",
+    "welcome_points"
+  ],
+  "loyalty_transactions": [
+    "balance_after",
+    "created_at",
+    "created_by",
+    "customer_id",
+    "description",
+    "id",
+    "monetary_value",
+    "order_id",
+    "organization_id",
+    "points",
+    "shift_id",
+    "tx_type"
+  ],
   "menu_categories": [
     "created_at",
     "display_order",
@@ -1856,6 +1888,9 @@
     "grand_total",
     "id",
     "is_offline",
+    "loyalty_discount_amount",
+    "loyalty_points_earned",
+    "loyalty_points_redeemed",
     "notes",
     "offline_ref_id",
     "order_number",
@@ -2037,6 +2072,7 @@
     "cashier_id",
     "created_at",
     "custodian_or_payer_name",
+    "customer_id",
     "customer_phone",
     "delivery_date",
     "delivery_fee",
@@ -2298,17 +2334,6 @@
     "weather_condition",
     "work_description"
   ],
-  "project_inspections": [
-    "boq_item_id",
-    "created_at",
-    "id",
-    "inspection_date",
-    "location_in_site",
-    "organization_id",
-    "project_id",
-    "status",
-    "technical_notes"
-  ],
   "project_inspection_requests": [
     "attachments",
     "boq_item_reference",
@@ -2330,6 +2355,17 @@
     "title",
     "updated_at",
     "wir_number"
+  ],
+  "project_inspections": [
+    "boq_item_id",
+    "created_at",
+    "id",
+    "inspection_date",
+    "location_in_site",
+    "organization_id",
+    "project_id",
+    "status",
+    "technical_notes"
   ],
   "project_material_issue_items": [
     "boq_item_id",

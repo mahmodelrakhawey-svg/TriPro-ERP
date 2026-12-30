@@ -369,6 +369,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { to: '/reports/pos-bookings', label: 'تقرير حجوزات الكاشير (منفذ / غير منفذ)', icon: CalendarCheck, color: 'text-teal-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/price-checker', label: 'كاشف الأسعار الذاتي للمتسوقين', icon: Barcode, color: 'text-cyan-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/promotions', label: 'العروض الترويجية والخصومات (BOGO)', icon: Sparkles, color: 'text-amber-400', module: 'retail', permission: 'sales.view' },
+    { to: '/retail/loyalty', label: 'برنامج الولاء ونقاط العملاء', icon: Gift, color: 'text-purple-400', module: 'retail', permission: 'sales.view' },
     { to: '/retail/customer-display', label: 'شاشة العميل المزدوجة (Dual Screen)', icon: Monitor, color: 'text-purple-400', module: 'retail', permission: 'sales.view' },
     { to: '/restaurant/printers', label: 'طابعات وهاردوير الكاشير (WebUSB & ESC/POS)', icon: Printer, color: 'text-indigo-400', module: 'retail', permission: 'sales.view' },
 

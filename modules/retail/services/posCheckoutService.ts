@@ -48,6 +48,10 @@ export interface PosCheckoutResult {
   receiptOrder: any;
   change: number;
   effectivePaid: number;
+  loyaltyEarned: number;
+  loyaltyRedeemed: number;
+  loyaltyBalance?: number;
+  loyaltyTier?: string;
 }
 
 export async function processPosCheckout(params: PosCheckoutParams): Promise<PosCheckoutResult> {
@@ -217,6 +221,11 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
 
   let orderId: string | null = null;
   let actualOrderNumber = '';
+  let loyaltyEarned = 0;
+  let loyaltyRedeemed = 0;
+  let loyaltyDiscountAmount = 0;
+  let loyaltyBalance: number | undefined = undefined;
+  let loyaltyTier: string | undefined = undefined;
 
   if (isOnline) {
     let atomicSuccess = false;
@@ -253,6 +262,15 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
       if (!atomicErr && atomicData?.success) {
         orderId = atomicData.order_id;
         actualOrderNumber = atomicData.order_number;
+        loyaltyEarned = Number(atomicData.loyalty_points_earned || 0);
+        loyaltyRedeemed = Number(atomicData.loyalty_points_redeemed || 0);
+        loyaltyDiscountAmount = Number(atomicData.loyalty_discount_amount || 0);
+        if (atomicData.loyalty_balance !== undefined && atomicData.loyalty_balance !== null) {
+          loyaltyBalance = Number(atomicData.loyalty_balance);
+        }
+        if (atomicData.loyalty_tier) {
+          loyaltyTier = String(atomicData.loyalty_tier);
+        }
         atomicSuccess = true;
       } else if (
         atomicErr &&
@@ -490,7 +508,12 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     total,
     amountPaid: effectivePaid,
     change,
-    splitDetails: splitData
+    splitDetails: splitData,
+    loyaltyEarned: loyaltyEarned > 0 ? loyaltyEarned : undefined,
+    loyaltyRedeemed: loyaltyRedeemed > 0 ? loyaltyRedeemed : undefined,
+    loyaltyDiscountAmount: loyaltyDiscountAmount > 0 ? loyaltyDiscountAmount : undefined,
+    loyaltyBalance,
+    loyaltyTier,
   };
 
   return {
@@ -498,6 +521,10 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     actualOrderNumber,
     receiptOrder,
     change,
-    effectivePaid
+    effectivePaid,
+    loyaltyEarned,
+    loyaltyRedeemed,
+    loyaltyBalance,
+    loyaltyTier,
   };
 }

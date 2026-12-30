@@ -22,6 +22,11 @@ import ScaleConnectModal from './ScaleConnectModal';
 import { scaleService, ScaleReading } from '../../services/scaleService';
 import { evaluatePromotions, type PromotionRule } from '../../services/promotionEngine';
 import { couponService, RetailCoupon } from '../../services/couponService';
+import {
+  loyaltyService,
+  type CentralLoyaltySettings,
+  DEFAULT_CENTRAL_LOYALTY_SETTINGS,
+} from '../../../../services/loyaltyService';
 import { generateCode128Svg } from '../../utils/barcodeSvg';
 import { getLiveShiftFinancials, calculateClosingShiftSummary } from '../../services/posShiftService';
 import {
@@ -293,6 +298,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerResults, setCustomerResults] = useState<any[]>([]);
+  const [loyaltyConfig, setLoyaltyConfig] = useState<CentralLoyaltySettings>(DEFAULT_CENTRAL_LOYALTY_SETTINGS);
   
   // Printing Receipt State
   const [receiptOrder, setReceiptOrder] = useState<any>(null);
@@ -689,6 +695,15 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     } catch (e) {}
   }, [cart, subtotal, totalDiscount, couponDiscount, tax, total, currentUser, organization, selectedCustomer, isBakeryContext]);
 
+  // Load centralized Loyalty Config for POS
+  useEffect(() => {
+    if (!effectiveOrgId || currentUser?.role === 'demo') return;
+    loyaltyService
+      .fetchCentralConfig(effectiveOrgId)
+      .then((cfg) => setLoyaltyConfig(cfg))
+      .catch(() => undefined);
+  }, [effectiveOrgId, currentUser?.role]);
+
   // Customer Search effect (Loyalty)
   useEffect(() => {
     const searchCustomers = async () => {
@@ -697,17 +712,83 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         setCustomerResults([]);
         return;
       }
-      const { data } = await supabase
-        .from('customers')
-        .select('id, name, phone, pricing_tier')
-        .eq('organization_id', targetOrgId)
-        .or(`name.ilike.%${customerSearch}%,phone.ilike.%${customerSearch}%`)
-        .limit(5);
-      setCustomerResults(data || []);
+      const q = customerSearch.trim();
+      try {
+        const res = await supabase
+          .from('customers')
+          .select('id, name, phone, pricing_tier, loyalty_points, loyalty_tier, total_loyalty_earned, deleted_at')
+          .eq('organization_id', targetOrgId)
+          .or(`name.ilike.%${q}%,phone.ilike.%${q}%`)
+          .limit(8);
+        if (!res.error) {
+          setCustomerResults((res.data || []).filter((c: Record<string, any>) => !c.deleted_at));
+        } else {
+          const fallbackRes = await supabase
+            .from('customers')
+            .select('id, name, phone, pricing_tier')
+            .eq('organization_id', targetOrgId)
+            .or(`name.ilike.%${q}%,phone.ilike.%${q}%`)
+            .limit(8);
+          setCustomerResults(fallbackRes.data || []);
+        }
+      } catch {
+        setCustomerResults([]);
+      }
     };
     const timer = setTimeout(searchCustomers, 300);
     return () => clearTimeout(timer);
   }, [customerSearch, effectiveOrgId, currentUser]);
+
+  const handleQuickCreateCustomer = useCallback(async (name: string, phone: string) => {
+    const targetOrgId = effectiveOrgId || currentUser?.organization_id;
+    if (!targetOrgId) {
+      showToast('تعذر تحديد المنشأة لتسجيل العميل.', 'error');
+      return;
+    }
+    try {
+      const { data: custId, error: rpcErr } = await supabase.rpc('resolve_or_create_pos_customer', {
+        p_org_id: targetOrgId,
+        p_name: name.trim() || null,
+        p_phone: phone.trim() || null,
+      });
+
+      let resolvedRow: Record<string, any> | null = null;
+      if (!rpcErr && custId) {
+        const fetchRes = await supabase
+          .from('customers')
+          .select('id, name, phone, pricing_tier, loyalty_points, loyalty_tier, total_loyalty_earned')
+          .eq('id', custId)
+          .maybeSingle();
+        resolvedRow = fetchRes.data || { id: custId, name: name.trim() || phone.trim(), phone: phone.trim(), loyalty_points: 0 };
+      } else {
+        const insertRes = await supabase
+          .from('customers')
+          .insert({
+            organization_id: targetOrgId,
+            name: name.trim() || phone.trim(),
+            phone: phone.trim() || null,
+            customer_type: 'individual',
+            pricing_tier: 'retail',
+            is_active: true,
+          })
+          .select('id, name, phone, pricing_tier')
+          .single();
+        if (insertRes.error) throw insertRes.error;
+        resolvedRow = { ...insertRes.data, loyalty_points: 0 };
+      }
+
+      if (resolvedRow) {
+        setSelectedCustomer(resolvedRow);
+        setCustomerSearch('');
+        setCustomerResults([]);
+        showToast(`تم تسجيل وربط العميل (${resolvedRow.name}) بنجاح ✅`, 'success');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast('تعذر حفظ العميل: ' + msg, 'error');
+      throw err;
+    }
+  }, [effectiveOrgId, currentUser?.organization_id, showToast]);
 
   // 🏷️ ربط فئة التسعير آلياً بالعميل المختار في نقطة البيع (POS)
   useEffect(() => {
@@ -1688,7 +1769,20 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       }
 
       setReceiptOrder(checkoutResult.receiptOrder);
-      showToast(`تم إتمام العملية بنجاح. المتبقي للعميل: ${checkoutResult.change.toFixed(2)} ${currencySymbol}`, 'success');
+      const loyaltyMsgParts: string[] = [];
+      if (checkoutResult.loyaltyEarned > 0) {
+        loyaltyMsgParts.push(`+${checkoutResult.loyaltyEarned} نقطة ولاء`);
+      }
+      if (checkoutResult.loyaltyRedeemed > 0) {
+        loyaltyMsgParts.push(`تم استبدال ${checkoutResult.loyaltyRedeemed} نقطة`);
+      }
+      if (loyaltyMsgParts.length > 0 && checkoutResult.loyaltyBalance !== undefined) {
+        loyaltyMsgParts.push(`الرصيد الحالي: ${checkoutResult.loyaltyBalance} نقطة`);
+      }
+      showToast(
+        `تم إتمام العملية بنجاح. المتبقي للعميل: ${checkoutResult.change.toFixed(2)} ${currencySymbol}${loyaltyMsgParts.length > 0 ? ` | ⭐ ${loyaltyMsgParts.join(' • ')}` : ''}`,
+        'success'
+      );
       
       // Refresh shift financials immediately after sale
       if (activeShift) {
@@ -2200,6 +2294,9 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
                 allowDecimal: true,
                 unitLabel: currencySymbol,
               })}
+              loyaltyPointValue={loyaltyConfig.pointRedemptionValue}
+              loyaltyEnabled={loyaltyConfig.isEnabled}
+              onQuickCreateCustomer={handleQuickCreateCustomer}
             />
             )}
           </section>
@@ -2546,6 +2643,38 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           setIsBookingsModalOpen(false);
           setActivePrefillBooking(booking);
 
+          // ربط العميل صاحب الحجز تلقائياً بالفاتورة لاحتساب واستبدال نقاط الولاء عند الاستلام
+          if (booking.customerId || booking.customerPhone || booking.customerName) {
+            try {
+              const targetOrgId = effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id;
+              let matchedCustomer: Record<string, any> | null = null;
+              if (booking.customerId) {
+                const { data } = await supabase
+                  .from('customers')
+                  .select('id, name, phone, pricing_tier, loyalty_points, loyalty_tier, total_loyalty_earned')
+                  .eq('id', booking.customerId)
+                  .maybeSingle();
+                if (data) matchedCustomer = data;
+              } else if (targetOrgId && booking.customerPhone) {
+                const cleanPhone = booking.customerPhone.trim();
+                const { data } = await supabase
+                  .from('customers')
+                  .select('id, name, phone, pricing_tier, loyalty_points, loyalty_tier, total_loyalty_earned')
+                  .eq('organization_id', targetOrgId)
+                  .is('deleted_at', null)
+                  .eq('phone', cleanPhone)
+                  .limit(1)
+                  .maybeSingle();
+                if (data) matchedCustomer = data;
+              }
+              if (matchedCustomer) {
+                setSelectedCustomer(matchedCustomer);
+              }
+            } catch {
+              // ignore customer prefill lookup error
+            }
+          }
+
           const bookingDelivery = Number(booking.deliveryFee || 0);
           if (bookingDelivery > 0) {
             setDeliveryFee(bookingDelivery);
@@ -2673,6 +2802,8 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         couponCode={appliedCoupon?.code}
         orgId={effectiveOrgId || currentSelectedOrgId || currentUser?.organization_id || ''}
         prefillBooking={activePrefillBooking}
+        loyaltyPointValue={loyaltyConfig.pointRedemptionValue}
+        minPointsToRedeem={loyaltyConfig.minPointsToRedeem}
         onSelectBookingDeliveryFee={(fee) => {
           if (fee > 0) setDeliveryFee(fee);
         }}

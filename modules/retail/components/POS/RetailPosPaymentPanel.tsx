@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { User, Gift, Ticket, Coins, Printer, Pause, Loader2, CalendarCheck, Keyboard, Calculator, Percent, Truck, X, ChevronLeft } from 'lucide-react';
+import { User, UserPlus, Gift, Ticket, Coins, Printer, Pause, Loader2, CalendarCheck, Keyboard, Calculator, Percent, Truck, X, ChevronLeft } from 'lucide-react';
 import { PosCartItem } from '../../hooks/usePosCart';
 import { RetailCoupon } from '../../services/couponService';
 import './retailPosLayout.css';
@@ -118,6 +118,9 @@ export interface RetailPosPaymentPanelProps {
   onOpenTouchCustomerKeyboard?: () => void;
   onOpenTouchCouponKeyboard?: () => void;
   onOpenTouchCashPad?: () => void;
+  loyaltyPointValue?: number;
+  loyaltyEnabled?: boolean;
+  onQuickCreateCustomer?: (name: string, phone: string) => Promise<void>;
 }
 
 export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
@@ -157,9 +160,33 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
   onReprintLastReceipt,
   onOpenTouchCustomerKeyboard,
   onOpenTouchCouponKeyboard,
-  onOpenTouchCashPad
+  onOpenTouchCashPad,
+  loyaltyPointValue = 0.10,
+  loyaltyEnabled = true,
+  onQuickCreateCustomer,
 }) => {
   const [activePickerModal, setActivePickerModal] = useState<PosPickerModalType>(null);
+  const [showQuickAddCustomer, setShowQuickAddCustomer] = useState(false);
+  const [quickCustName, setQuickCustName] = useState('');
+  const [quickCustPhone, setQuickCustPhone] = useState('');
+  const [isCreatingCustomer, setIsCreatingCustomer] = useState(false);
+
+  const handleQuickCustomerSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onQuickCreateCustomer) return;
+    const cleanName = quickCustName.trim();
+    const cleanPhone = quickCustPhone.trim();
+    if (!cleanName && !cleanPhone) return;
+    setIsCreatingCustomer(true);
+    try {
+      await onQuickCreateCustomer(cleanName || cleanPhone, cleanPhone);
+      setQuickCustName('');
+      setQuickCustPhone('');
+      setShowQuickAddCustomer(false);
+    } finally {
+      setIsCreatingCustomer(false);
+    }
+  };
 
   const openPickerModal = (modal: PosPickerModalType) => {
     setActivePickerModal(modal);
@@ -207,57 +234,119 @@ export const RetailPosPaymentPanel: React.FC<RetailPosPaymentPanelProps> = ({
               </div>
 
               {/* Customer Loyalty Points Badge & Quick Redeem */}
-              {Number(selectedCustomer.loyalty_points || 0) > 0 && (
+              {loyaltyEnabled && (
                 <div className="bg-amber-950/30 border border-amber-800/40 p-2 rounded-xl flex items-center justify-between text-[11px] gap-1.5">
                   <span className="text-amber-300 font-bold flex items-center gap-1 truncate">
                     <Gift size={13} className="text-amber-400 shrink-0" />
-                    رصيد: <span className="font-mono font-black text-amber-200">{selectedCustomer.loyalty_points}</span> نقطة
+                    رصيد: <span className="font-mono font-black text-amber-200">{Number(selectedCustomer.loyalty_points || 0)}</span> نقطة
+                    {Number(selectedCustomer.loyalty_points || 0) > 0 && (
+                      <span className="text-[10px] text-emerald-300">
+                        ({(Number(selectedCustomer.loyalty_points || 0) * Math.max(0.01, loyaltyPointValue)).toFixed(2)} {currencySymbol})
+                      </span>
+                    )}
                   </span>
-                  <button
-                    onClick={onOpenSplitPayment}
-                    className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-2 py-0.5 rounded text-[11px] transition-all shrink-0"
-                  >
-                    استبدال النقاط
-                  </button>
+                  {Number(selectedCustomer.loyalty_points || 0) > 0 && (
+                    <button
+                      onClick={onOpenSplitPayment}
+                      className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-2 py-0.5 rounded text-[11px] transition-all shrink-0"
+                    >
+                      استبدال النقاط
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           ) : (
-            <div className="relative flex gap-1.5">
-              <input 
-                type="text" 
-                value={customerSearch} 
-                onChange={e => setCustomerSearch(e.target.value)} 
-                placeholder="ابحث عن العميل بالاسم أو رقم الهاتف..." 
-                className="pos-pay-input flex-1 min-w-0 bg-slate-900 border border-slate-800 rounded-xl text-white placeholder:text-slate-600 focus:border-indigo-500 outline-none" 
-              />
-              {onOpenTouchCustomerKeyboard && (
-                <button
-                  type="button"
-                  onClick={onOpenTouchCustomerKeyboard}
-                  title="فتح كيبورد الشاشة للبحث عن العميل"
-                  className="px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-400 flex items-center justify-center transition-all shrink-0"
-                >
-                  <Keyboard size={14} />
-                </button>
-              )}
-              {customerResults.length > 0 && (
-                <div className="absolute left-0 right-0 top-full mt-1 bg-slate-950 border border-slate-850 rounded-xl shadow-2xl z-50 overflow-hidden max-h-40 overflow-y-auto">
-                  {customerResults.map(c => (
-                    <div 
-                      key={c.id} 
-                      onClick={() => {
-                        setSelectedCustomer(c);
-                        setCustomerSearch('');
-                        setCustomerResults([]);
-                      }}
-                      className="p-2 border-b border-slate-800/50 hover:bg-slate-900 cursor-pointer flex justify-between items-center text-xs transition-all"
+            <div className="space-y-1.5">
+              <div className="relative flex gap-1.5">
+                <input
+                  type="text"
+                  value={customerSearch}
+                  onChange={e => setCustomerSearch(e.target.value)}
+                  placeholder="ابحث عن العميل بالاسم أو رقم الهاتف..."
+                  className="pos-pay-input flex-1 min-w-0 bg-slate-900 border border-slate-800 rounded-xl text-white placeholder:text-slate-600 focus:border-indigo-500 outline-none"
+                />
+                {onQuickCreateCustomer && (
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickAddCustomer(v => !v)}
+                    title="تسجيل عميل جديد سريعاً للولاء"
+                    className="px-2.5 rounded-xl bg-indigo-950/70 hover:bg-indigo-900/70 border border-indigo-700/70 text-indigo-200 flex items-center justify-center transition-all shrink-0"
+                  >
+                    <UserPlus size={14} />
+                  </button>
+                )}
+                {onOpenTouchCustomerKeyboard && (
+                  <button
+                    type="button"
+                    onClick={onOpenTouchCustomerKeyboard}
+                    title="فتح كيبورد الشاشة للبحث عن العميل"
+                    className="px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-sky-400 flex items-center justify-center transition-all shrink-0"
+                  >
+                    <Keyboard size={14} />
+                  </button>
+                )}
+                {customerResults.length > 0 && (
+                  <div className="absolute left-0 right-0 top-full mt-1 bg-slate-950 border border-slate-850 rounded-xl shadow-2xl z-50 overflow-hidden max-h-40 overflow-y-auto">
+                    {customerResults.map(c => (
+                      <div
+                        key={c.id}
+                        onClick={() => {
+                          setSelectedCustomer(c);
+                          setCustomerSearch('');
+                          setCustomerResults([]);
+                        }}
+                        className="p-2 border-b border-slate-800/50 hover:bg-slate-900 cursor-pointer flex justify-between items-center text-xs transition-all"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold text-white block truncate">{c.name}</span>
+                          {Number(c.loyalty_points || 0) > 0 && (
+                            <span className="text-[10px] text-amber-300 font-bold">⭐ {c.loyalty_points} نقطة</span>
+                          )}
+                        </div>
+                        <span className="text-slate-500 font-mono shrink-0">{c.phone}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {showQuickAddCustomer && onQuickCreateCustomer && (
+                <form onSubmit={handleQuickCustomerSubmit} className="p-2 bg-slate-900/90 border border-indigo-800/50 rounded-xl space-y-1.5">
+                  <div className="text-[10px] font-black text-indigo-300">تسجيل عميل جديد لنقاط الولاء</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      value={quickCustName}
+                      onChange={e => setQuickCustName(e.target.value)}
+                      placeholder="اسم العميل *"
+                      className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white outline-none focus:border-indigo-500"
+                    />
+                    <input
+                      type="text"
+                      value={quickCustPhone}
+                      onChange={e => setQuickCustPhone(e.target.value)}
+                      placeholder="رقم الموبايل"
+                      className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white font-mono outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickAddCustomer(false)}
+                      className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 text-[10px] font-bold"
                     >
-                      <span className="font-bold text-white">{c.name}</span>
-                      <span className="text-slate-500 font-mono">{c.phone}</span>
-                    </div>
-                  ))}
-                </div>
+                      إلغاء
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isCreatingCustomer || (!quickCustName.trim() && !quickCustPhone.trim())}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black disabled:opacity-50"
+                    >
+                      {isCreatingCustomer ? 'جاري الحفظ...' : 'حفظ وربط بالفاتورة'}
+                    </button>
+                  </div>
+                </form>
               )}
             </div>
           )}

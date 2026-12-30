@@ -35,6 +35,8 @@ interface SplitPaymentModalProps {
   orgId?: string;
   prefillBooking?: PosBookingRecord | null;
   onSelectBookingDeliveryFee?: (fee: number) => void;
+  loyaltyPointValue?: number;
+  minPointsToRedeem?: number;
 }
 
 export default function SplitPaymentModal({
@@ -48,7 +50,9 @@ export default function SplitPaymentModal({
   couponCode = '',
   orgId,
   prefillBooking = null,
-  onSelectBookingDeliveryFee
+  onSelectBookingDeliveryFee,
+  loyaltyPointValue = 0.10,
+  minPointsToRedeem = 50,
 }: SplitPaymentModalProps) {
   const { showToast } = useToast();
   const [cash, setCash] = useState<number>(0);
@@ -65,10 +69,13 @@ export default function SplitPaymentModal({
     'cash' | 'cashReceived' | 'card' | 'instapay' | 'wallet' | 'deposit' | 'credit' | 'loyalty' | null
   >(null);
 
-  // حساب النقاط المتاحة للعميل (مثال: كل نقطة = 1 جنيه)
+  // حساب النقاط المتاحة للعميل وقيمتها المالية حسب إعدادات الولاء المركزية
   // totalAmount القادم من شاشة الكاشير مخصوم منه الكوبون مسبقاً
-  const customerPoints = selectedCustomer?.loyalty_points || 0;
-  const maxLoyaltyValue = Math.max(0, Math.min(customerPoints, totalAmount));
+  const customerPoints = Number(selectedCustomer?.loyalty_points || 0);
+  const safePointValue = Math.max(0.01, Number(loyaltyPointValue || 0.10));
+  const customerLoyaltyCashValue = Math.max(0, Number((customerPoints * safePointValue).toFixed(2)));
+  const maxLoyaltyValue = Math.max(0, Number(Math.min(customerLoyaltyCashValue, totalAmount).toFixed(2)));
+  const pointsUsedForLoyalty = loyalty > 0 ? Math.round((loyalty / safePointValue) * 100) / 100 : 0;
 
   // جلب الحجوزات غير المنفذة لربطها عند استهلاك العربون
   useEffect(() => {
@@ -144,12 +151,18 @@ export default function SplitPaymentModal({
       showToast('يجب تحديد عميل لاستبدال نقاط الولاء', 'warning');
       return;
     }
-    const currentWithoutLoyalty = totalPaid - loyalty;
-    const needed = Math.max(0, totalAmount - currentWithoutLoyalty);
-    const pointsToUse = Math.min(maxLoyaltyValue, needed);
-    setLoyalty(pointsToUse);
-    if (cash > 0) {
-      setCash(Math.max(0, cash - pointsToUse));
+    if (minPointsToRedeem > 0 && customerPoints < minPointsToRedeem) {
+      showToast(`الحد الأدنى لاستبدال النقاط هو ${minPointsToRedeem} نقطة (رصيد العميل: ${customerPoints} نقطة)`, 'warning');
+      return;
+    }
+    const nonCashWithoutLoyalty = totalPaid - loyalty - cash;
+    const maxApplicable = Math.max(0, Number((totalAmount - nonCashWithoutLoyalty).toFixed(2)));
+    const cashDiscountToUse = Math.min(maxLoyaltyValue, maxApplicable);
+    const nextCash = Math.max(0, Number((totalAmount - nonCashWithoutLoyalty - cashDiscountToUse).toFixed(2)));
+    setLoyalty(cashDiscountToUse);
+    setCash(nextCash);
+    if (cashReceived === cash) {
+      setCashReceived(nextCash);
     }
   };
 
@@ -163,6 +176,20 @@ export default function SplitPaymentModal({
       showToast('لا يمكن تسجيل مبلغ آجل بدون اختيار عميل مسجل!', 'error');
       return;
     }
+    if (loyalty > 0) {
+      if (!selectedCustomer) {
+        showToast('يجب تحديد عميل لاستبدال نقاط الولاء!', 'error');
+        return;
+      }
+      if (loyalty > customerLoyaltyCashValue + 0.01) {
+        showToast(`قيمة نقاط الولاء المدخلة (${loyalty.toFixed(2)}) تتجاوز رصيد العميل (${customerLoyaltyCashValue.toFixed(2)} ${currencySymbol})!`, 'error');
+        return;
+      }
+      if (minPointsToRedeem > 0 && customerPoints < minPointsToRedeem) {
+        showToast(`الحد الأدنى لاستبدال النقاط هو ${minPointsToRedeem} نقطة!`, 'error');
+        return;
+      }
+    }
     onConfirm({
       cash: Number(cash) || 0,
       card: Number(card) || 0,
@@ -174,7 +201,7 @@ export default function SplitPaymentModal({
       loyalty: Number(loyalty) || 0,
       couponDiscount: Number(couponDiscount) || 0,
       couponCode,
-      loyaltyPointsUsed: Number(loyalty) || 0,
+      loyaltyPointsUsed: pointsUsedForLoyalty,
       cashReceived: Number(cashReceived) || Number(cash) || 0
     });
   };
@@ -539,19 +566,24 @@ export default function SplitPaymentModal({
           {/* 6. Loyalty Points / نقاط الولاء */}
           {selectedCustomer && customerPoints > 0 && (
             <div className="p-3 bg-amber-950/20 border border-amber-800/40 rounded-xl space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-black text-amber-300 flex items-center gap-2">
                   <Gift size={16} className="text-amber-400" />
-                  استبدال رصيد نقاط الولاء (المتاح: {customerPoints} نقطة)
+                  استبدال نقاط الولاء ({customerPoints} نقطة = {customerLoyaltyCashValue.toFixed(2)} {currencySymbol})
                 </label>
                 <button
                   type="button"
                   onClick={handleApplyLoyalty}
-                  className="text-[11px] text-amber-400 hover:text-amber-300 font-bold hover:underline"
+                  className="text-[11px] text-amber-400 hover:text-amber-300 font-bold hover:underline shrink-0"
                 >
                   أقصى استبدال متاح
                 </button>
               </div>
+              {loyalty > 0 && (
+                <div className="text-[10px] text-amber-200/80 font-bold">
+                  سيتم خصم {pointsUsedForLoyalty} نقطة مقابل {loyalty.toFixed(2)} {currencySymbol}
+                </div>
+              )}
               <div className="flex gap-1.5">
                 <input
                   type="number"

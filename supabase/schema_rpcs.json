@@ -566,6 +566,14 @@
     "p_org_id",
     "p_start_date"
   ],
+  "get_loyalty_customers_report_rpc": [
+    "p_limit",
+    "p_org_id",
+    "p_search"
+  ],
+  "get_loyalty_settings_rpc": [
+    "p_org_id"
+  ],
   "get_manufacturing_analysis": [
     "p_end_date",
     "p_org_id",
@@ -1117,6 +1125,7 @@
     "p_amount",
     "p_booking_notes",
     "p_custodian_name",
+    "p_customer_id",
     "p_customer_phone",
     "p_delivery_date",
     "p_delivery_fee",
@@ -1193,6 +1202,11 @@
   ],
   "resolve_mfg_wip_account": [
     "p_org_id"
+  ],
+  "resolve_or_create_pos_customer": [
+    "p_name",
+    "p_org_id",
+    "p_phone"
   ],
   "restock_pos_return_item": [
     "p_product_id",
@@ -1420,6 +1434,19 @@
   ],
   "upload_backup_to_s3": [
     "p_org_id"
+  ],
+  "upsert_loyalty_settings_rpc": [
+    "p_cashback_percentage",
+    "p_enable_wallet",
+    "p_is_enabled",
+    "p_min_points_to_redeem",
+    "p_org_id",
+    "p_point_redemption_value",
+    "p_points_per_100_currency",
+    "p_tier_gold_min",
+    "p_tier_platinum_min",
+    "p_tier_silver_min",
+    "p_welcome_points"
   ],
   "upsert_offline_auth_token": [
     "p_org_id",

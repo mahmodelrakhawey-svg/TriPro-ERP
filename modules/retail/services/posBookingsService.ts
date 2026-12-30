@@ -27,6 +27,7 @@ export interface PosBookingRecord {
   referenceNumber: string;
   createdAt: string;
   deliveryDate: string | null;
+  customerId?: string | null;
   customerName: string;
   customerPhone: string;
   bookingNotes: string;
@@ -118,7 +119,7 @@ export async function fetchPosBookings(params: {
   const fullRes = await supabase
     .from('pos_drawer_transactions')
     .select(
-      'id, organization_id, shift_id, cashier_id, transaction_type, amount, payment_method, reason, custodian_or_payer_name, customer_phone, delivery_date, booking_notes, reserved_items, delivery_fee, reference_number, booking_status, fulfilled_order_id, fulfilled_at, created_at'
+      'id, organization_id, shift_id, cashier_id, transaction_type, amount, payment_method, reason, custodian_or_payer_name, customer_phone, customer_id, delivery_date, booking_notes, reserved_items, delivery_fee, reference_number, booking_status, fulfilled_order_id, fulfilled_at, created_at'
     )
     .eq('organization_id', orgId)
     .in('transaction_type', BOOKING_TYPES)
@@ -212,6 +213,7 @@ export async function fetchPosBookings(params: {
       referenceNumber: String(r.reference_number || `DEP-${String(r.id).slice(0, 6).toUpperCase()}`),
       createdAt: String(r.created_at || ''),
       deliveryDate: r.delivery_date ? String(r.delivery_date) : null,
+      customerId: r.customer_id ? String(r.customer_id) : null,
       customerName: String(r.custodian_or_payer_name || 'عميل حجز'),
       customerPhone: String(r.customer_phone || ''),
       bookingNotes: cleanBookingDescription(r.booking_notes, r.reason),

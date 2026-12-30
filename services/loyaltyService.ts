@@ -6,8 +6,49 @@
  */
 
 import { secureStorage } from '../utils/securityMiddleware';
+import { supabase } from '../supabaseClient';
 
 export type LoyaltyTier = 'BRONZE' | 'SILVER' | 'GOLD' | 'PLATINUM';
+
+export interface CentralLoyaltySettings {
+  organizationId?: string;
+  isEnabled: boolean;
+  pointsPer100Currency: number;
+  pointRedemptionValue: number;
+  minPointsToRedeem: number;
+  cashbackPercentage: number;
+  enableWallet: boolean;
+  welcomePoints: number;
+  tierSilverMin: number;
+  tierGoldMin: number;
+  tierPlatinumMin: number;
+}
+
+export interface CentralLoyaltyCustomerRow {
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  loyaltyPoints: number;
+  totalLoyaltyEarned: number;
+  tier: LoyaltyTier;
+  totalOrders: number;
+  totalBookings: number;
+  totalSpent: number;
+  lastVisitDate: string;
+}
+
+export const DEFAULT_CENTRAL_LOYALTY_SETTINGS: CentralLoyaltySettings = {
+  isEnabled: true,
+  pointsPer100Currency: 10,
+  pointRedemptionValue: 0.10,
+  minPointsToRedeem: 50,
+  cashbackPercentage: 0,
+  enableWallet: false,
+  welcomePoints: 0,
+  tierSilverMin: 500,
+  tierGoldMin: 1500,
+  tierPlatinumMin: 3500,
+};
 
 export interface LoyaltyConfig {
   pointsPer100Currency: number; // e.g. 10 points per 100 EGP (10%)
@@ -291,6 +332,143 @@ class LoyaltyService {
       ...tx
     });
     secureStorage.setItem(LOYALTY_TRANSACTIONS_KEY, txs.slice(0, 100));
+  }
+
+  /**
+   * جلب إعدادات برنامج الولاء المركزية من قاعدة البيانات (مع Fallback محلي)
+   */
+  public async fetchCentralConfig(orgId?: string | null): Promise<CentralLoyaltySettings> {
+    try {
+      const { data, error } = await supabase.rpc('get_loyalty_settings_rpc', {
+        p_org_id: orgId || null,
+      });
+      if (!error && data && typeof data === 'object') {
+        const d = data as Record<string, any>;
+        return {
+          organizationId: d.organization_id ? String(d.organization_id) : orgId || undefined,
+          isEnabled: d.is_enabled !== false,
+          pointsPer100Currency: Number(d.points_per_100_currency ?? 10),
+          pointRedemptionValue: Math.max(0.01, Number(d.point_redemption_value ?? 0.10)),
+          minPointsToRedeem: Math.max(0, Number(d.min_points_to_redeem ?? 50)),
+          cashbackPercentage: Math.max(0, Number(d.cashback_percentage ?? 0)),
+          enableWallet: Boolean(d.enable_wallet),
+          welcomePoints: Math.max(0, Number(d.welcome_points ?? 0)),
+          tierSilverMin: Math.max(0, Number(d.tier_silver_min ?? 500)),
+          tierGoldMin: Math.max(0, Number(d.tier_gold_min ?? 1500)),
+          tierPlatinumMin: Math.max(0, Number(d.tier_platinum_min ?? 3500)),
+        };
+      }
+    } catch {
+      // ignore and fall back cleanly
+    }
+    const local = this.getConfig();
+    return {
+      organizationId: orgId || undefined,
+      isEnabled: true,
+      pointsPer100Currency: local.pointsPer100Currency,
+      pointRedemptionValue: local.pointRedemptionValue,
+      minPointsToRedeem: local.minPointsToRedeem,
+      cashbackPercentage: local.cashbackPercentage,
+      enableWallet: local.enableWallet,
+      welcomePoints: 0,
+      tierSilverMin: local.tierPerks.SILVER.minPoints,
+      tierGoldMin: local.tierPerks.GOLD.minPoints,
+      tierPlatinumMin: local.tierPerks.PLATINUM.minPoints,
+    };
+  }
+
+  /**
+   * حفظ إعدادات برنامج الولاء المركزية في قاعدة البيانات
+   */
+  public async saveCentralConfig(orgId: string | null | undefined, cfg: CentralLoyaltySettings): Promise<CentralLoyaltySettings> {
+    this.saveConfig({
+      pointsPer100Currency: cfg.pointsPer100Currency,
+      pointRedemptionValue: cfg.pointRedemptionValue,
+      minPointsToRedeem: cfg.minPointsToRedeem,
+      cashbackPercentage: cfg.cashbackPercentage,
+      enableWallet: cfg.enableWallet,
+      tierPerks: {
+        BRONZE: { discountPct: 0, minPoints: 0 },
+        SILVER: { discountPct: 5, minPoints: cfg.tierSilverMin },
+        GOLD: { discountPct: 10, minPoints: cfg.tierGoldMin },
+        PLATINUM: { discountPct: 15, minPoints: cfg.tierPlatinumMin },
+      },
+    });
+
+    const { data, error } = await supabase.rpc('upsert_loyalty_settings_rpc', {
+      p_org_id: orgId || null,
+      p_is_enabled: cfg.isEnabled,
+      p_points_per_100_currency: cfg.pointsPer100Currency,
+      p_point_redemption_value: cfg.pointRedemptionValue,
+      p_min_points_to_redeem: cfg.minPointsToRedeem,
+      p_cashback_percentage: cfg.cashbackPercentage,
+      p_enable_wallet: cfg.enableWallet,
+      p_welcome_points: cfg.welcomePoints,
+      p_tier_silver_min: cfg.tierSilverMin,
+      p_tier_gold_min: cfg.tierGoldMin,
+      p_tier_platinum_min: cfg.tierPlatinumMin,
+    });
+
+    if (error) throw error;
+    if (data && typeof data === 'object') {
+      return this.fetchCentralConfig(orgId);
+    }
+    return cfg;
+  }
+
+  /**
+   * جلب قائمة عملاء الولاء والحجوزات من قاعدة البيانات المركزية
+   */
+  public async fetchCentralCustomers(orgId?: string | null, search?: string, limit = 200): Promise<CentralLoyaltyCustomerRow[]> {
+    const { data, error } = await supabase.rpc('get_loyalty_customers_report_rpc', {
+      p_org_id: orgId || null,
+      p_search: search?.trim() || null,
+      p_limit: limit,
+    });
+
+    if (!error && Array.isArray(data)) {
+      return data.map((row: Record<string, any>) => ({
+        customerId: String(row.customer_id),
+        customerName: String(row.customer_name || ''),
+        customerPhone: String(row.customer_phone || ''),
+        loyaltyPoints: Number(row.loyalty_points || 0),
+        totalLoyaltyEarned: Number(row.total_loyalty_earned || 0),
+        tier: (String(row.loyalty_tier || 'BRONZE').toUpperCase() as LoyaltyTier),
+        totalOrders: Number(row.total_orders || 0),
+        totalBookings: Number(row.total_bookings || 0),
+        totalSpent: Number(row.total_spent || 0),
+        lastVisitDate: String(row.last_visit_date || ''),
+      }));
+    }
+
+    if (orgId) {
+      let query = supabase
+        .from('customers')
+        .select('id, name, phone, loyalty_points, total_loyalty_earned, loyalty_tier, created_at')
+        .eq('organization_id', orgId)
+        .is('deleted_at', null)
+        .limit(limit);
+      if (search?.trim()) {
+        query = query.or(`name.ilike.%${search.trim()}%,phone.ilike.%${search.trim()}%`);
+      }
+      const res = await query;
+      if (!res.error && Array.isArray(res.data)) {
+        return res.data.map((c: Record<string, any>) => ({
+          customerId: String(c.id),
+          customerName: String(c.name || ''),
+          customerPhone: String(c.phone || ''),
+          loyaltyPoints: Number(c.loyalty_points || 0),
+          totalLoyaltyEarned: Number(c.total_loyalty_earned || 0),
+          tier: (String(c.loyalty_tier || 'BRONZE').toUpperCase() as LoyaltyTier),
+          totalOrders: 0,
+          totalBookings: 0,
+          totalSpent: 0,
+          lastVisitDate: c.created_at ? String(c.created_at).slice(0, 10) : '',
+        }));
+      }
+    }
+
+    return [];
   }
 }
 
