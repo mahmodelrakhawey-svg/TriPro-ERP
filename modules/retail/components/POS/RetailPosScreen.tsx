@@ -1203,7 +1203,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           .catch(() => undefined);
       }
 
-      // 🛡️ 1. فحص إذا كان هناك وردية مفتوحة بالفعل في قاعدة البيانات لاستئنافها مباشرة
+      const validTerminalId = isValidUUID(termToUse?.id) ? termToUse.id : null;
+      const validUserId = (currentUser?.id && isValidUUID(currentUser.id)) ? currentUser.id : null;
+
+      // 🛡️ 1. فحص إذا كان لدى المستخدم نفسه وردية مفتوحة بالفعل في قاعدة البيانات
       try {
         let openCheckQuery = supabase
           .from('shifts')
@@ -1221,6 +1224,18 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
           .maybeSingle();
 
         if (alreadyOpen && alreadyOpen.id) {
+          if (validTerminalId && alreadyOpen.terminal_id && alreadyOpen.terminal_id !== validTerminalId) {
+            const otherTermName =
+              alreadyOpen.pos_terminals?.name ||
+              terminals.find((t: Record<string, any>) => t.id === alreadyOpen.terminal_id)?.name ||
+              'نقطة بيع أخرى';
+            showToast(
+              `لديك وردية مفتوحة بالفعل على نقطة البيع (${otherTermName}). يرجى إغلاقها أو اختيارها للاستئناف أولاً.`,
+              'error'
+            );
+            return;
+          }
+
           setActiveShift(alreadyOpen);
           const resolvedTerm = alreadyOpen.pos_terminals || (terminals && terminals.find((t: Record<string, any>) => t.id === alreadyOpen.terminal_id)) || termToUse;
           setSelectedTerminal(resolvedTerm);
@@ -1230,6 +1245,52 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         }
       } catch (checkErr) {
         logger.warn('Check existing shift failed:', checkErr);
+      }
+
+      // 🛡️ 1.5 فحص إذا كانت نقطة البيع المختارة مفتوحة حالياً بمستخدم آخر لمنع تداخل ورديات الفروع
+      if (validTerminalId) {
+        try {
+          let terminalCheckQuery = supabase
+            .from('shifts')
+            .select('id, user_id, start_time')
+            .eq('terminal_id', validTerminalId)
+            .is('end_time', null);
+
+          if (targetOrg) {
+            terminalCheckQuery = terminalCheckQuery.eq('organization_id', targetOrg);
+          }
+
+          const { data: terminalActiveShift } = await terminalCheckQuery
+            .order('start_time', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (
+            terminalActiveShift &&
+            terminalActiveShift.user_id &&
+            terminalActiveShift.user_id !== (validUserId || currentUser.id)
+          ) {
+            let ownerLabel = 'مستخدم آخر';
+            try {
+              const { data: ownerProfile } = await supabase
+                .from('profiles')
+                .select('full_name')
+                .eq('id', terminalActiveShift.user_id)
+                .maybeSingle();
+              if (ownerProfile?.full_name) {
+                ownerLabel = ownerProfile.full_name;
+              }
+            } catch {}
+
+            showToast(
+              `نقطة البيع (${termToUse.name}) مفتوحة حالياً بوردية نشطة للمستخدم (${ownerLabel}). لا يمكن فتحها بمستخدم آخر قبل إغلاق الوردية الحالية.`,
+              'error'
+            );
+            return;
+          }
+        } catch (termCheckErr) {
+          logger.warn('Check terminal active shift failed:', termCheckErr);
+        }
       }
 
       // Resolve treasury account linked to terminal or fetch default
@@ -1247,9 +1308,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       }
 
       const validTreasuryId = isValidUUID(treasuryId) ? treasuryId : null;
-      const validTerminalId = isValidUUID(termToUse?.id) ? termToUse.id : null;
       const validOrgId = targetOrg;
-      const validUserId = (currentUser?.id && isValidUUID(currentUser.id)) ? currentUser.id : null;
 
       // 🛡️ 2. استدعاء start_pos_shift مع دعم ذكي لتعدد التواقيع (Overload Ambiguity Resilience)
       let newShift: Record<string, any> | null = null;
@@ -1307,9 +1366,19 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         }
       }
 
-      // إذا ردت قاعدة البيانات بأن هناك وردية مفتوحة بالفعل، نستأنفها فوراً
+      // إذا ردت قاعدة البيانات بأن نقطة البيع مشغولة بمستخدم آخر أو للمستخدم وردية على جهاز آخر، نمنع الفتح فوراً
       if (rpcError) {
         const errorMsg = String(rpcError.message || rpcError.details || '');
+        if (
+          errorMsg.includes('SHIFT_TERMINAL_BUSY') ||
+          errorMsg.includes('SHIFT_USER_BUSY') ||
+          errorMsg.includes('مفتوحة حالياً') ||
+          errorMsg.includes('بمستخدم آخر')
+        ) {
+          showToast(errorMsg.replace(/^SHIFT_(TERMINAL|USER)_BUSY:\s*/i, ''), 'error');
+          return;
+        }
+
         if (errorMsg.includes('مفتوحة بالفعل') || errorMsg.includes('already open') || errorMsg.includes('already')) {
           const { data: dbExistingShift } = await supabase
             .from('shifts')
@@ -1321,6 +1390,17 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
             .maybeSingle();
 
           if (dbExistingShift && dbExistingShift.id) {
+            if (validTerminalId && dbExistingShift.terminal_id && dbExistingShift.terminal_id !== validTerminalId) {
+              const otherTermName =
+                dbExistingShift.pos_terminals?.name ||
+                terminals.find((t: Record<string, any>) => t.id === dbExistingShift.terminal_id)?.name ||
+                'نقطة بيع أخرى';
+              showToast(
+                `لديك وردية مفتوحة بالفعل على نقطة البيع (${otherTermName}). يرجى إغلاقها أو اختيارها للاستئناف أولاً.`,
+                'error'
+              );
+              return;
+            }
             setActiveShift(dbExistingShift);
             secureStorage.setItem(`tripro_shift_${currentUser.id}`, dbExistingShift);
             showToast('تم العثور على وردية مفتوحة واستئنافها بنجاح ✅', 'success');
@@ -1345,9 +1425,32 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
         secureStorage.setItem(`tripro_shift_${currentUser.id}`, fullShift);
         showToast('تم فتح الوردية بنجاح ✅', 'success');
       }
-    } catch (err) {
+    } catch (err: unknown) {
       logger.error('handleOpenShift error:', err);
-      // Fallback offline shift
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String((err as { message?: unknown }).message ?? '')
+            : String(err ?? '');
+      const errCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      const isBusinessGuard =
+        errCode === 'P0001' ||
+        errMsg.includes('SHIFT_TERMINAL_BUSY') ||
+        errMsg.includes('SHIFT_USER_BUSY') ||
+        errMsg.includes('مفتوحة حالياً') ||
+        errMsg.includes('بمستخدم آخر') ||
+        errMsg.includes('لديك وردية مفتوحة');
+
+      if (isBusinessGuard) {
+        showToast(errMsg.replace(/^SHIFT_(TERMINAL|USER)_BUSY:\s*/i, ''), 'error');
+        return;
+      }
+
+      // Fallback offline shift ONLY on real connectivity / network issues
       const termToUse = selectedTerminal || (terminals.length > 0 ? terminals[0] : null);
       const offlineShift = {
         id: 'shift-retail-offline-' + Date.now(),
@@ -1362,7 +1465,7 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
       };
       setActiveShift(offlineShift);
       secureStorage.setItem(`tripro_shift_${currentUser.id}`, offlineShift);
-      showToast(`تم فتح الوردية محلياً (وضع أوفلاين) - ${err?.message || 'قاعدة البيانات غير متاحة'}`, 'warning');
+      showToast(`تم فتح الوردية محلياً (وضع أوفلاين) - ${errMsg || 'قاعدة البيانات غير متاحة'}`, 'warning');
     } finally {
       setIsOpeningShift(false);
     }
