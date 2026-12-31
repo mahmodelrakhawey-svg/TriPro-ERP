@@ -10,6 +10,9 @@ import { getLocalDateString } from '../../../../utils/formatters';
 import { POS_FRONTLINE_ROLES } from '../../../../utils/permissionEngine';
 import PosBookingsReportModal from './PosBookingsReportModal';
 import PaginationBar from '../../../../components/PaginationBar';
+import RetailPosShiftCloseModal, { type ShiftReconciliationPayload } from './RetailPosShiftCloseModal';
+import { calculateClosingShiftSummary } from '../../services/posShiftService';
+import type { ShiftSummaryData } from '../../../../types';
 import {
   ShiftDrawerTransaction,
   ShiftRecord,
@@ -73,6 +76,13 @@ export default function CashierShiftsHistory() {
   const normalizedRole = String(currentUser?.role || '').toLowerCase().trim();
   const isFrontlineCashier = POS_FRONTLINE_ROLES.has(normalizedRole);
   const isPrivilegedBackoffice = ['super_admin', 'admin', 'owner', 'manager', 'demo'].includes(normalizedRole);
+  const canCloseOpenShift =
+    !isFrontlineCashier &&
+    (isPrivilegedBackoffice ||
+      !can ||
+      can('retail', 'shifts_manage') ||
+      can('accounting', 'manage') ||
+      can('restaurant', 'manage'));
   const hasShiftReportAccess =
     !isFrontlineCashier &&
     (isPrivilegedBackoffice ||
@@ -141,6 +151,14 @@ export default function CashierShiftsHistory() {
   const [loadingShiftOrders, setLoadingShiftOrders] = useState(false);
   const [repostingShiftId, setRepostingShiftId] = useState<string | null>(null);
   const [isBatchReposting, setIsBatchReposting] = useState(false);
+
+  // 4. Close Open Shift Modal State
+  const [shiftToClose, setShiftToClose] = useState<ShiftRecord | null>(null);
+  const [closeShiftSummary, setCloseShiftSummary] = useState<ShiftSummaryData | null>(null);
+  const [preparingCloseShiftId, setPreparingCloseShiftId] = useState<string | null>(null);
+  const [actualCashToClose, setActualCashToClose] = useState<number>(0);
+  const [closingNotesInput, setClosingNotesInput] = useState<string>('');
+  const [isClosingShift, setIsClosingShift] = useState<boolean>(false);
 
   // Load Branches & Cashiers lists
   useEffect(() => {
@@ -333,6 +351,76 @@ export default function CashierShiftsHistory() {
       showToast('تعذر الترحيل الجماعي: ' + msg, 'error');
     } finally {
       setIsBatchReposting(false);
+    }
+  };
+
+  // 🔒 فتح نافذة جرد وإغلاق وردية مفتوحة من سجل الورديات
+  const handleOpenCloseShiftModal = async (shift: ShiftRecord) => {
+    setPreparingCloseShiftId(shift.id);
+    try {
+      const { summary, calculatedExpectedCash } = await calculateClosingShiftSummary(
+        supabase,
+        {
+          id: shift.id,
+          opening_balance: shift.opening_balance,
+          start_time: shift.start_time,
+        },
+        shift.user_id,
+        0
+      );
+      setShiftToClose(shift);
+      setCloseShiftSummary(summary as ShiftSummaryData);
+      setActualCashToClose(calculatedExpectedCash);
+      setClosingNotesInput(`إغلاق إداري للوردية (${shift.id.substring(0, 6)}) من سجل الورديات`);
+    } catch (err: unknown) {
+      logger.error('Error preparing shift close from history:', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast('تعذر تحميل ملخص إغلاق الوردية: ' + msg, 'error');
+    } finally {
+      setPreparingCloseShiftId(null);
+    }
+  };
+
+  const handleConfirmCloseOpenShift = async (reconciliation?: ShiftReconciliationPayload) => {
+    if (!shiftToClose) return;
+    const expectedCashVal = Number(closeShiftSummary?.expected_cash || 0);
+    if (
+      actualCashToClose === 0 &&
+      expectedCashVal > 0 &&
+      !window.confirm(
+        `تنبيه هام: المبلغ الفعلي المدخل 0.00 ${currencySymbol} بينما المتوقع ${expectedCashVal.toFixed(2)} ${currencySymbol}. سيتم تسجيل هذا الفارق كعجز بالكامل. هل تريد المتابعة؟`
+      )
+    ) {
+      return;
+    }
+
+    setIsClosingShift(true);
+    try {
+      const targetOrgId =
+        shiftToClose.organization_id ||
+        (organization as { id?: string } | null)?.id ||
+        currentUser?.organization_id;
+
+      const { error } = await supabase.rpc('close_shift', {
+        p_shift_id: shiftToClose.id,
+        p_actual_cash: Number(actualCashToClose),
+        p_notes: closingNotesInput.trim() || 'إغلاق إداري للوردية من سجل الورديات',
+        p_org_id: targetOrgId,
+        p_reconciliation: reconciliation || null,
+      });
+
+      if (error) throw error;
+
+      showToast('تم إغلاق الوردية وترحيل القيد المحاسبي بنجاح ✔️', 'success');
+      setShiftToClose(null);
+      setCloseShiftSummary(null);
+      await fetchShifts();
+    } catch (err: unknown) {
+      logger.error('Error closing open shift from history:', err);
+      const msg = err instanceof Error ? err.message : (err as { message?: string })?.message || String(err);
+      showToast('فشل إغلاق الوردية: ' + msg, 'error');
+    } finally {
+      setIsClosingShift(false);
     }
   };
 
@@ -1134,6 +1222,24 @@ export default function CashierShiftsHistory() {
                             <Printer size={15} />
                           </button>
 
+                          {/* Close Open Shift */}
+                          {!isClosed && canCloseOpenShift && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCloseShiftModal(s)}
+                              disabled={preparingCloseShiftId === s.id}
+                              className="p-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700 disabled:opacity-60 transition shadow-xs flex items-center gap-1"
+                              title="جرد وإغلاق الوردية المفتوحة وترحيل قيدها المحاسبي"
+                            >
+                              {preparingCloseShiftId === s.id ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <Lock size={14} />
+                              )}
+                              <span className="text-[10px] font-bold">إغلاق الوردية</span>
+                            </button>
+                          )}
+
                           {/* View Cashier Sales Orders */}
                           <button
                             type="button"
@@ -1215,6 +1321,25 @@ export default function CashierShiftsHistory() {
         }
         orgName={(organization as { name?: string } | null)?.name || 'TriPro POS'}
         currencySymbol={currencySymbol}
+      />
+
+      <RetailPosShiftCloseModal
+        key={shiftToClose?.id || 'history-close-shift'}
+        isOpen={Boolean(shiftToClose && closeShiftSummary)}
+        shiftSummary={closeShiftSummary}
+        currencySymbol={currencySymbol}
+        actualCash={actualCashToClose}
+        setActualCash={setActualCashToClose}
+        closingNotes={closingNotesInput}
+        setClosingNotes={setClosingNotesInput}
+        isClosingShift={isClosingShift}
+        onClose={() => {
+          if (!isClosingShift) {
+            setShiftToClose(null);
+            setCloseShiftSummary(null);
+          }
+        }}
+        onConfirmCloseShift={handleConfirmCloseOpenShift}
       />
     </div>
   );
