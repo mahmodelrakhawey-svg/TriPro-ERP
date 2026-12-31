@@ -733,11 +733,20 @@ const Settings = () => {
           return;
       }
 
-      const confirm1 = window.confirm("هل أنت متأكد من إقفال السنة المالية؟\n\nسيقوم النظام بـ:\n1. ترحيل صافي الربح/الخسارة إلى الأرباح المبقاة.\n2. إنشاء قيد إقفال للمصروفات والإيرادات.\n\nملاحظة: هذا الإجراء محاسبي ولا يقوم بمسح البيانات.");
+      const now = new Date();
+      const defaultYear = now.getMonth() === 11 ? now.getFullYear() : now.getFullYear() - 1;
+      const yearInput = window.prompt('أدخل السنة المالية المراد إقفالها (مثال: 2026):', String(defaultYear));
+      if (!yearInput) return;
+      const year = parseInt(yearInput.trim(), 10);
+      if (isNaN(year) || year < 2000 || year > 2099) {
+          showToast('يرجى إدخال سنة مالية صحيحة.', 'error');
+          return;
+      }
+
+      const confirm1 = window.confirm(`هل أنت متأكد من إقفال السنة المالية ${year}؟\n\nسيقوم النظام بـ:\n1. ترحيل صافي الربح/الخسارة إلى الأرباح المبقاة (32).\n2. إنشاء قيد إقفال للمصروفات والإيرادات CLOSE-${year}.\n3. تهيئة وفتح السنة الجديدة ${year + 1}.\n\nملاحظة: هذا الإجراء محاسبي ولا يقوم بمسح البيانات.`);
       if (confirm1) {
-          const confirm2 = window.prompt("للتأكيد، يرجى كتابة 'اقفال السنة' في المربع أدناه:");
+          const confirm2 = window.prompt(`للتأكيد، يرجى كتابة 'اقفال السنة' في المربع أدناه:`);
           if (confirm2 === 'اقفال السنة') {
-              const year = new Date().getFullYear() - 1; // افتراضياً نقفل السنة الماضية
               const closingDate = `${year}-12-31`;
               const success = await closeFinancialYear(year, closingDate);
               if (success) {

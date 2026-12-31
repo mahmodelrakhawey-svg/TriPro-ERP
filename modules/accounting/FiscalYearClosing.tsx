@@ -30,11 +30,15 @@ const FiscalYearClosing: React.FC = () => {
   const { closeFinancialYear, reopenFinancialYear, settings, organization, currentUser, currentSelectedOrgId, accounts } = useAccounting();
   const { showToast } = useToast();
 
-  const currentYear = new Date().getFullYear();
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const defaultClosingYear = now.getMonth() === 11
+    ? currentYear
+    : (currentYear - 1 > 2020 ? currentYear - 1 : 2026);
   const [activeTab, setActiveTab] = useState<'wizard' | 'quick_close' | 'reopen'>('wizard');
   const [wizardStep, setWizardStep] = useState<number>(1); // 1: Diagnostics, 2: Depreciation, 3: Tax Provision, 4: Retained Earnings Closing
 
-  const [year, setYear] = useState<number>(currentYear - 1 > 2020 ? currentYear - 1 : 2026);
+  const [year, setYear] = useState<number>(defaultClosingYear);
   const [closingDate, setClosingDate] = useState<string>(`${year}-12-31`);
   const [reopenYearVal, setReopenYearVal] = useState(settings?.lastClosedYear || year);
   const [loading, setLoading] = useState<boolean>(false);
