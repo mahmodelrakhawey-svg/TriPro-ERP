@@ -643,6 +643,46 @@ describe('Pastry POS Touch & Component Enhancements', () => {
     });
   });
 
+  it('SplitPaymentModal auto-rebalances cash when InstaPay is entered and blocks overpayment', () => {
+    const onConfirm = vi.fn();
+    render(
+      <SplitPaymentModal
+        isOpen
+        onClose={vi.fn()}
+        totalAmount={1432.63}
+        selectedCustomer={null}
+        currencySymbol="ج.م"
+        onConfirm={onConfirm}
+      />
+    );
+
+    const numberInputs = document.querySelectorAll('input[type="number"]') as NodeListOf<HTMLInputElement>;
+    // [0] cash, [1] cashReceived, [2] card, [3] instapay, [4] wallet, [5] deposit, [6] credit
+    const cashInput = numberInputs[0];
+    const instapayInput = numberInputs[3];
+
+    expect(cashInput.value).toBe('1432.63');
+
+    // Entering 750 in InstaPay automatically deducts it from pre-filled cash -> 682.63 (prevents ORD-000084 double payment)
+    fireEvent.change(instapayInput, { target: { value: '750' } });
+    expect(cashInput.value).toBe('682.63');
+
+    fireEvent.click(screen.getByRole('button', { name: /تأكيد الدفع المتعدد \(1432\.63/ }));
+    expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cash: 682.63,
+        instapay: 750,
+      })
+    );
+
+    // Entering InstaPay > totalAmount triggers overpayment error and disables submit
+    fireEvent.change(instapayInput, { target: { value: '1500' } });
+    expect(cashInput.value).toBe('');
+    expect(screen.getByText(/مجموع قنوات الدفع \(1500\.00\) أكبر من إجمالي الفاتورة \(1432\.63\)/)).toBeDefined();
+    const submitBtn = screen.getByRole('button', { name: /تأكيد الدفع المتعدد/ }) as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(true);
+  });
+
   it('SupervisorPinModal refuses default 1234 fallback when custom PIN is not configured', () => {
     const onSuccess = vi.fn();
     render(

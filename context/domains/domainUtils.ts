@@ -228,7 +228,10 @@ export function resolveSystemAccount(
     return accounts.find(a => a.code === '10301' || a.code === '1211' || a.code === '103' || a.name?.includes('خامات') || a.name?.includes('مواد خام') || a.name?.includes('المخزون') || a.name?.includes('مخزون'));
   }
   if (key === 'COGS') {
-    return accounts.find(a => a.code === '511' || a.code === '311' || a.code?.startsWith('51') || a.name?.includes('تكلفة المبيعات') || a.name?.includes('تكلفة البضاعة'));
+    return (
+      accounts.find(a => (a.code === '511' || a.code === '311') && !a.isGroup) ||
+      accounts.find(a => !a.isGroup && a.code !== '5102' && !a.name?.includes('خصم مكتسب') && (a.name?.includes('تكلفة المبيعات') || a.name?.includes('تكلفة البضاعة') || a.code?.startsWith('511')))
+    );
   }
   if (key === 'SALES_REVENUE') {
     return accounts.find(a => a.code === '411' || a.code === '41' || a.code?.startsWith('41') || a.name?.includes('المبيعات') || a.name?.includes('إيراد المبيعات'));

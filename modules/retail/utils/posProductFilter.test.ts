@@ -14,6 +14,7 @@ describe('posProductFilter', () => {
     expect(isPosSellableProduct({ id: '3', name: 'علبة كرتون تورتة', category_id: 'cat-pack', product_type: 'STOCK' }, categories)).toBe(false);
     expect(isPosSellableProduct({ id: '4', name: 'شيكولاتة خام', category_id: 'cat-raw' }, categories)).toBe(false);
     expect(isPosSellableProduct({ id: '5', name: 'صنف موقوف', product_type: 'MANUFACTURED', is_active: false }, categories)).toBe(false);
+    expect(isPosSellableProduct({ id: '6', name: 'تورتة لوتس (تجريبي) موقوف', product_type: 'MANUFACTURED', is_active: true }, categories)).toBe(false);
   });
 
   it('allows manufactured, stock, and legacy items without product_type', () => {

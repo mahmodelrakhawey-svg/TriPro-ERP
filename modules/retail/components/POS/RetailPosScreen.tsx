@@ -1715,6 +1715,10 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
     }
 
     const proceedSelect = () => {
+      if (getItemEffectivePrice(product) <= 0) {
+        showToast(`لا يمكن بيع الصنف (${product.name}) بسعر صفر — يرجى تحديد سعر البيع من بطاقة الصنف أولاً.`, 'warning');
+        return;
+      }
       if (isWeightProduct(product)) {
         const initialWeight = scaleReading.connected && scaleReading.weight > 0
           ? scaleReading.weight.toFixed(3)
@@ -1817,6 +1821,11 @@ export default function RetailPosScreen({ defaultLayoutMode }: RetailPosScreenPr
 
     if (cart.length === 0) {
       showToast('سلة التسوق فارغة!', 'error');
+      return;
+    }
+
+    if (cart.some(it => getItemEffectivePrice(it.product, it.customPrice) <= 0)) {
+      showToast('يوجد صنف بسعر 0 في السلة — لا يمكن إتمام البيع المجاني.', 'error');
       return;
     }
 

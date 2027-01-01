@@ -105,17 +105,58 @@ export default function SplitPaymentModal({
 
   if (!isOpen) return null;
 
-  const totalPaid = Number(cash || 0) + 
-                    Number(card || 0) + 
-                    Number(instapay || 0) + 
-                    Number(wallet || 0) + 
-                    Number(deposit || 0) + 
-                    Number(credit || 0) + 
-                    Number(loyalty || 0);
+  const roundMoney = (val: number): number =>
+    Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 
-  const remaining = Math.max(0, Number((totalAmount - totalPaid).toFixed(2)));
+  const totalPaid = roundMoney(
+    Number(cash || 0) +
+    Number(card || 0) +
+    Number(instapay || 0) +
+    Number(wallet || 0) +
+    Number(deposit || 0) +
+    Number(credit || 0) +
+    Number(loyalty || 0)
+  );
+
+  const remaining = Math.max(0, roundMoney(totalAmount - totalPaid));
+  const overpayment = Math.max(0, roundMoney(totalPaid - totalAmount));
+  const isOverpaid = totalPaid > totalAmount + 0.01;
   const isFullyCovered = totalPaid >= totalAmount - 0.01;
-  const cashChange = Math.max(0, (cashReceived || 0) - (cash || 0));
+  const cashChange = Math.max(0, roundMoney((cashReceived || 0) - (cash || 0)));
+
+  const syncCashWithNonCash = (overrides: Partial<{
+    card: number;
+    instapay: number;
+    wallet: number;
+    deposit: number;
+    credit: number;
+    loyalty: number;
+  }>) => {
+    const nextCard = overrides.card ?? card;
+    const nextInstapay = overrides.instapay ?? instapay;
+    const nextWallet = overrides.wallet ?? wallet;
+    const nextDeposit = overrides.deposit ?? deposit;
+    const nextCredit = overrides.credit ?? credit;
+    const nextLoyalty = overrides.loyalty ?? loyalty;
+
+    const nonCashSum = roundMoney(
+      Number(nextCard || 0) +
+      Number(nextInstapay || 0) +
+      Number(nextWallet || 0) +
+      Number(nextDeposit || 0) +
+      Number(nextCredit || 0) +
+      Number(nextLoyalty || 0)
+    );
+    const nextCash = Math.max(0, roundMoney(totalAmount - nonCashSum));
+    const wasSyncedWithCash = Math.abs(cashReceived - cash) <= 0.01;
+
+    setCash(nextCash);
+    if (nextCash === 0) {
+      setCashReceived(0);
+    } else if (wasSyncedWithCash || cashReceived < nextCash) {
+      setCashReceived(nextCash);
+    }
+  };
 
   const handleFillRemaining = (type: 'cash' | 'card' | 'instapay' | 'wallet' | 'deposit' | 'credit') => {
     const currentVal = type === 'cash' ? cash :
@@ -123,26 +164,31 @@ export default function SplitPaymentModal({
                        type === 'instapay' ? instapay :
                        type === 'wallet' ? wallet :
                        type === 'deposit' ? deposit : credit;
-    const currentOthers = totalPaid - currentVal;
-    const need = Math.max(0, Number((totalAmount - currentOthers).toFixed(2)));
+    const currentOthers = roundMoney(totalPaid - currentVal);
+    const need = Math.max(0, roundMoney(totalAmount - currentOthers));
 
     if (type === 'cash') {
       setCash(need);
       setCashReceived(need);
     } else if (type === 'card') {
       setCard(need);
+      syncCashWithNonCash({ card: need });
     } else if (type === 'instapay') {
       setInstapay(need);
+      syncCashWithNonCash({ instapay: need });
     } else if (type === 'wallet') {
       setWallet(need);
+      syncCashWithNonCash({ wallet: need });
     } else if (type === 'deposit') {
       setDeposit(need);
+      syncCashWithNonCash({ deposit: need });
     } else if (type === 'credit') {
       if (!selectedCustomer) {
         showToast('يجب تحديد عميل أولاً لاستخدام الدفع الآجل', 'warning');
         return;
       }
       setCredit(need);
+      syncCashWithNonCash({ credit: need });
     }
   };
 
@@ -156,12 +202,12 @@ export default function SplitPaymentModal({
       return;
     }
     const nonCashWithoutLoyalty = totalPaid - loyalty - cash;
-    const maxApplicable = Math.max(0, Number((totalAmount - nonCashWithoutLoyalty).toFixed(2)));
+    const maxApplicable = Math.max(0, roundMoney(totalAmount - nonCashWithoutLoyalty));
     const cashDiscountToUse = Math.min(maxLoyaltyValue, maxApplicable);
-    const nextCash = Math.max(0, Number((totalAmount - nonCashWithoutLoyalty - cashDiscountToUse).toFixed(2)));
+    const nextCash = Math.max(0, roundMoney(totalAmount - nonCashWithoutLoyalty - cashDiscountToUse));
     setLoyalty(cashDiscountToUse);
     setCash(nextCash);
-    if (cashReceived === cash) {
+    if (cashReceived === cash || nextCash === 0) {
       setCashReceived(nextCash);
     }
   };
@@ -170,6 +216,13 @@ export default function SplitPaymentModal({
     e.preventDefault();
     if (!isFullyCovered) {
       showToast(`المبلغ المسدد (${totalPaid.toFixed(2)}) أقل من إجمالي الفاتورة (${totalAmount.toFixed(2)})!`, 'error');
+      return;
+    }
+    if (isOverpaid) {
+      showToast(
+        `مجموع قنوات الدفع (${totalPaid.toFixed(2)}) يتجاوز إجمالي الفاتورة (${totalAmount.toFixed(2)}) بمقدار ${overpayment.toFixed(2)}. يرجى تعديل القيم (أو إدخال المبلغ المستلم لحساب الفكة في خانة المستلم من العميل).`,
+        'error'
+      );
       return;
     }
     if (credit > 0 && !selectedCustomer) {
@@ -240,14 +293,14 @@ export default function SplitPaymentModal({
           <div className="flex items-center gap-6">
             <div>
               <div className="text-xs text-slate-400 font-bold">المسدد حتى الآن</div>
-              <div className={`text-xl font-black font-mono ${isFullyCovered ? 'text-emerald-400' : 'text-slate-300'}`}>
+              <div className={`text-xl font-black font-mono ${isOverpaid ? 'text-rose-400' : isFullyCovered ? 'text-emerald-400' : 'text-slate-300'}`}>
                 {totalPaid.toFixed(2)} <span className="text-xs font-normal">{currencySymbol}</span>
               </div>
             </div>
             <div>
-              <div className="text-xs text-slate-400 font-bold">المتبقي المطلوب</div>
-              <div className={`text-xl font-black font-mono ${remaining > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                {remaining.toFixed(2)} <span className="text-xs font-normal">{currencySymbol}</span>
+              <div className="text-xs text-slate-400 font-bold">{isOverpaid ? 'زيادة غير مسموحة' : 'المتبقي المطلوب'}</div>
+              <div className={`text-xl font-black font-mono ${isOverpaid || remaining > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                {(isOverpaid ? overpayment : remaining).toFixed(2)} <span className="text-xs font-normal">{currencySymbol}</span>
               </div>
             </div>
           </div>
@@ -255,6 +308,15 @@ export default function SplitPaymentModal({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-3.5 flex-1 text-xs">
+          {isOverpaid && (
+            <div className="p-3 bg-rose-950/60 border border-rose-700/70 rounded-xl flex items-start gap-2.5 text-rose-200 text-xs font-bold">
+              <AlertCircle size={16} className="text-rose-400 shrink-0 mt-0.5" />
+              <span>
+                مجموع قنوات الدفع ({totalPaid.toFixed(2)}) أكبر من إجمالي الفاتورة ({totalAmount.toFixed(2)}) بمقدار {overpayment.toFixed(2)} {currencySymbol}.
+                {' '}يرجى تعديل المبالغ (لحساب الفكة أدخل المبلغ المستلم في خانة &quot;المبلغ المستلم من العميل&quot; وليس في خانة المبلغ المحسوب).
+              </span>
+            </div>
+          )}
           {/* Coupon Display if applied */}
           {couponDiscount > 0 && (
             <div className="p-3 bg-amber-950/30 border border-amber-800/50 rounded-xl flex items-center justify-between text-amber-300 text-sm font-bold">
@@ -360,7 +422,11 @@ export default function SplitPaymentModal({
                 step="0.01"
                 min="0"
                 value={card || ''}
-                onChange={e => setCard(parseFloat(e.target.value) || 0)}
+                onChange={e => {
+                  const val = Math.max(0, parseFloat(e.target.value) || 0);
+                  setCard(val);
+                  syncCashWithNonCash({ card: val });
+                }}
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
                 placeholder="0.00"
               />
@@ -398,7 +464,11 @@ export default function SplitPaymentModal({
                   step="0.01"
                   min="0"
                   value={instapay || ''}
-                  onChange={e => setInstapay(parseFloat(e.target.value) || 0)}
+                  onChange={e => {
+                    const val = Math.max(0, parseFloat(e.target.value) || 0);
+                    setInstapay(val);
+                    syncCashWithNonCash({ instapay: val });
+                  }}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
                   placeholder="0.00"
                 />
@@ -434,7 +504,11 @@ export default function SplitPaymentModal({
                   step="0.01"
                   min="0"
                   value={wallet || ''}
-                  onChange={e => setWallet(parseFloat(e.target.value) || 0)}
+                  onChange={e => {
+                    const val = Math.max(0, parseFloat(e.target.value) || 0);
+                    setWallet(val);
+                    syncCashWithNonCash({ wallet: val });
+                  }}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
                   placeholder="0.00"
                 />
@@ -502,7 +576,11 @@ export default function SplitPaymentModal({
                 step="0.01"
                 min="0"
                 value={deposit || ''}
-                onChange={e => setDeposit(parseFloat(e.target.value) || 0)}
+                onChange={e => {
+                  const val = Math.max(0, parseFloat(e.target.value) || 0);
+                  setDeposit(val);
+                  syncCashWithNonCash({ deposit: val });
+                }}
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none"
                 placeholder="0.00 (لا يتطلب كاش من الدرج)"
               />
@@ -546,7 +624,11 @@ export default function SplitPaymentModal({
                 min="0"
                 disabled={!selectedCustomer}
                 value={credit || ''}
-                onChange={e => setCredit(parseFloat(e.target.value) || 0)}
+                onChange={e => {
+                  const val = Math.max(0, parseFloat(e.target.value) || 0);
+                  setCredit(val);
+                  syncCashWithNonCash({ credit: val });
+                }}
                 className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-white font-mono font-bold focus:border-indigo-500 focus:outline-none disabled:bg-slate-950 disabled:text-slate-600"
                 placeholder={selectedCustomer ? "0.00" : "اختر عميلاً أولاً لتفعيل الآجل"}
               />
@@ -591,7 +673,11 @@ export default function SplitPaymentModal({
                   min="0"
                   max={maxLoyaltyValue}
                   value={loyalty || ''}
-                  onChange={e => setLoyalty(parseFloat(e.target.value) || 0)}
+                  onChange={e => {
+                    const val = Math.min(maxLoyaltyValue, Math.max(0, parseFloat(e.target.value) || 0));
+                    setLoyalty(val);
+                    syncCashWithNonCash({ loyalty: val });
+                  }}
                   className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 text-amber-300 font-mono font-bold focus:border-indigo-500 focus:outline-none"
                   placeholder="0.00"
                 />
@@ -618,9 +704,9 @@ export default function SplitPaymentModal({
             </button>
             <button
               type="submit"
-              disabled={!isFullyCovered}
+              disabled={!isFullyCovered || isOverpaid}
               className={`w-2/3 py-2.5 font-black rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg ${
-                isFullyCovered 
+                isFullyCovered && !isOverpaid
                   ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/30' 
                   : 'bg-slate-800 text-slate-500 cursor-not-allowed'
               }`}
@@ -665,7 +751,12 @@ export default function SplitPaymentModal({
                 { label: `المتبقي (${remaining.toFixed(2)})`, value: remaining.toFixed(2) },
                 { label: '0 (تصفير)', value: '0' }
               ]
-            : [{ label: '0 (تصفير)', value: '0' }]
+            : activeTouchField && !['cash', 'cashReceived', 'loyalty'].includes(activeTouchField) && cash > 0
+              ? [
+                  { label: `تحويل الكاش (${cash.toFixed(2)})`, value: cash.toFixed(2) },
+                  { label: '0 (تصفير)', value: '0' }
+                ]
+              : [{ label: '0 (تصفير)', value: '0' }]
         }
         onClose={() => setActiveTouchField(null)}
         onConfirm={(val) => {
@@ -677,16 +768,23 @@ export default function SplitPaymentModal({
             setCashReceived(num);
           } else if (activeTouchField === 'card') {
             setCard(num);
+            syncCashWithNonCash({ card: num });
           } else if (activeTouchField === 'instapay') {
             setInstapay(num);
+            syncCashWithNonCash({ instapay: num });
           } else if (activeTouchField === 'wallet') {
             setWallet(num);
+            syncCashWithNonCash({ wallet: num });
           } else if (activeTouchField === 'deposit') {
             setDeposit(num);
+            syncCashWithNonCash({ deposit: num });
           } else if (activeTouchField === 'credit') {
             setCredit(num);
+            syncCashWithNonCash({ credit: num });
           } else if (activeTouchField === 'loyalty') {
-            setLoyalty(Math.min(maxLoyaltyValue, num));
+            const clamped = Math.min(maxLoyaltyValue, num);
+            setLoyalty(clamped);
+            syncCashWithNonCash({ loyalty: clamped });
           }
           setActiveTouchField(null);
         }}

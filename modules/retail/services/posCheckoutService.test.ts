@@ -106,4 +106,52 @@ describe('posCheckoutService line-level notes & fallback handling', () => {
 
     expect(orderItemUpdates).toEqual([{ id: 'row-2', notes: 'كل عام وأنتم بخير' }]);
   });
+
+  it('rejects zero-price items and mismatched split payments exceeding invoice total', async () => {
+    const baseParams = {
+      currentUser: { id: '11111111-1111-1111-1111-111111111111', organization_id: '22222222-2222-2222-2222-222222222222' },
+      organization: { id: '22222222-2222-2222-2222-222222222222' },
+      selectedTerminal: null,
+      activeShift: null,
+      selectedCustomer: null,
+      paymentMethod: 'CASH' as const,
+      amountPaid: 400,
+      total: 400,
+      subtotal: 400,
+      tax: 0,
+      totalDiscount: 0,
+      totalPromoDiscount: 0,
+      appliedPromotions: [],
+      appliedCoupon: null,
+      couponDiscount: 0,
+      settings: {},
+      warehouses: [],
+      isOnline: true,
+      getItemEffectivePrice: (p: any) => Number(p.sales_price || 0),
+      isItemOfferActive: () => false,
+    };
+
+    await expect(
+      processPosCheckout({
+        ...baseParams,
+        cart: [{ lineId: 'z-1', product: { id: 'p-zero', name: 'تورتة مجانية', sales_price: 0 } as never, quantity: 1 }],
+      })
+    ).rejects.toThrow(/صفر/);
+
+    await expect(
+      processPosCheckout({
+        ...baseParams,
+        cart: [{ lineId: 'ok-1', product: { id: 'p-ok', name: 'تورتة', sales_price: 400 } as never, quantity: 1 }],
+        splitData: {
+          cash: 400,
+          card: 0,
+          instapay: 400,
+          credit: 0,
+          loyalty: 0,
+          couponDiscount: 0,
+          cashReceived: 400,
+        },
+      })
+    ).rejects.toThrow(/مجموع قنوات الدفع/);
+  });
 });

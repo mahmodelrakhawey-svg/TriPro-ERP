@@ -98,6 +98,11 @@ export function isPosSellableProduct(
   if (product.is_active === false) return false;
   if (product.deleted_at) return false;
 
+  const productName = String(product.name || '').trim();
+  if (productName.includes('موقوف')) {
+    return false;
+  }
+
   const pType = String(product.product_type || product.item_type || '').toUpperCase().trim();
   if (pType && NON_SELLABLE_TYPES.has(pType)) {
     return false;

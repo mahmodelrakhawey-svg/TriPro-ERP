@@ -138,6 +138,10 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     notes: item.note?.trim() || null
   }));
 
+  if (itemsPayload.some(item => Number(item.unit_price || 0) <= 0)) {
+    throw new Error('لا يمكن إتمام عملية البيع لوجود صنف بسعر صفر أو أقل.');
+  }
+
   const effectiveWarehouseId = selectedTerminal?.warehouse_id || settings?.defaultWarehouseId || settings?.default_warehouse_id || (warehouses && warehouses[0]?.id) || '00000000-0000-0000-0000-000000000000';
 
   const cachedValidOrg = secureStorage.getItem<string>('tripro_last_valid_org_id') || 
@@ -215,6 +219,13 @@ export async function processPosCheckout(params: PosCheckoutParams): Promise<Pos
     if (splitData.deposit && splitData.deposit > 0) paymentsPayload.push({ amount: roundMoney(splitData.deposit), method: 'DEPOSIT_REDEEMED', sub_method: 'DEPOSIT_REDEEMED' });
     if (splitData.credit > 0) paymentsPayload.push({ amount: roundMoney(splitData.credit), method: 'CREDIT', sub_method: 'CREDIT' });
     if (splitData.loyalty > 0) paymentsPayload.push({ amount: roundMoney(splitData.loyalty), method: 'LOYALTY', sub_method: 'LOYALTY' });
+
+    const splitPaymentsSum = roundMoney(paymentsPayload.reduce((acc, p) => acc + Number(p.amount || 0), 0));
+    if (Math.abs(splitPaymentsSum - roundedTotal) > 0.05) {
+      throw new Error(
+        `مجموع قنوات الدفع (${splitPaymentsSum.toFixed(2)}) لا يطابق إجمالي الفاتورة (${roundedTotal.toFixed(2)}).`
+      );
+    }
   } else {
     paymentsPayload.push({ amount: roundedTotal, method: effectiveMethod, sub_method: effectiveMethod });
   }
