@@ -10,6 +10,24 @@ import { supabase } from './supabaseClient';
 const VALID_MODELS = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
 
 /**
+ * إرجاع مفتاح Gemini الاحتياطي في بيئة التطوير المحلية فقط (DEV).
+ * في بيئة الإنتاج يجب الاعتماد حصراً على مسارات الخادم (/api/*) أو المفتاح الشخصي الذي يدخله المستخدم.
+ */
+export const resolveDevFallbackGeminiKey = (
+  isDev: boolean = Boolean(import.meta.env.DEV),
+  viteKey?: string
+): string => {
+  if (!isDev) return '';
+  const envViteKey = viteKey ?? (import.meta.env.DEV ? import.meta.env.VITE_GEMINI_API_KEY : undefined);
+  const rawKey =
+    envViteKey ||
+    (typeof process !== 'undefined'
+      ? (process.env.GEMINI_API_KEY || process.env.API_KEY)
+      : undefined);
+  return typeof rawKey === 'string' ? rawKey.trim().replace(/["'\s]/g, '') : '';
+};
+
+/**
  * دالة مساعدة لجلب ترويسة المصادقة الموثقة لتمريرها مع طلبات الخادم
  */
 const getAuthHeaders = async (): Promise<Record<string, string>> => {
@@ -76,9 +94,8 @@ export const analyzeTransactionText = async (text: string, accounts: Account[]) 
     if (serverErr?.message) lastServerErrorMessage = serverErr.message;
   }
 
-  // 2. التراجع المحلي (Client Fallback) في حالة البيئة المحلية ومفتاح GEMINI_API_KEY / VITE_GEMINI_API_KEY
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || 
-                 (typeof process !== 'undefined' ? (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || process.env.API_KEY) : undefined);
+  // 2. التراجع المحلي في بيئة التطوير فقط (Client Fallback - DEV only)
+  const apiKey = resolveDevFallbackGeminiKey();
   if (!apiKey) {
     throw new Error(lastServerErrorMessage || "مفتاح API مفقود. يرجى التأكد من ضبط GEMINI_API_KEY في إعدادات Vercel Dashboard.");
   }
@@ -324,12 +341,10 @@ export const scanNationalID = async (base64Data: string, mimeType: string) => {
     }
   }
 
-  // 2. التراجع المحلي المباشر في حالة وجود مفتاح بيئة VITE_GEMINI_API_KEY
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || 
-                 (typeof process !== 'undefined' ? (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || process.env.API_KEY) : undefined);
-  if (apiKey && apiKey.trim()) {
-    const cleanApiKey = apiKey.trim().replace(/["'\s]/g, '');
-    return await callGeminiRestDirect(base64Data, mimeType, cleanApiKey);
+  // 2. التراجع المحلي المباشر في بيئة التطوير فقط (DEV only)
+  const apiKey = resolveDevFallbackGeminiKey();
+  if (apiKey) {
+    return await callGeminiRestDirect(base64Data, mimeType, apiKey);
   }
 
   throw new Error(
@@ -527,12 +542,10 @@ export const scanPurchaseInvoiceOCR = async (base64Data: string, mimeType: strin
     }
   }
 
-  // 2. التراجع المحلي المباشر في حالة وجود مفتاح بيئة VITE_GEMINI_API_KEY
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY || 
-                 (typeof process !== 'undefined' ? (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || process.env.API_KEY) : undefined);
-  if (apiKey && apiKey.trim()) {
-    const cleanApiKey = apiKey.trim().replace(/["'\s]/g, '');
-    return await callGeminiInvoiceRestDirect(cleanBase64, mimeType, cleanApiKey);
+  // 2. التراجع المحلي المباشر في بيئة التطوير فقط (DEV only)
+  const apiKey = resolveDevFallbackGeminiKey();
+  if (apiKey) {
+    return await callGeminiInvoiceRestDirect(cleanBase64, mimeType, apiKey);
   }
 
   throw new Error(
@@ -555,8 +568,7 @@ export const analyzeBudgetVariance = async (
   const customKey = typeof window !== 'undefined' ? ((secureStorage.getItem('user_gemini_api_key') as string) || '') : '';
   const cleanCustomKey = customKey ? customKey.replace(/["'\s]/g, '').trim() : '';
 
-  const apiKey = cleanCustomKey || import.meta.env.VITE_GEMINI_API_KEY || 
-                 (typeof process !== 'undefined' ? (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || process.env.API_KEY) : undefined);
+  const apiKey = cleanCustomKey || resolveDevFallbackGeminiKey();
 
   if (!apiKey || !apiKey.trim()) {
     throw new Error('مفتاح Gemini API غير معرف. يرجى إدخال مفتاح الذكاء الاصطناعي الخاص بك من شاشة الإعدادات أو زر المفتاح 🔑.');

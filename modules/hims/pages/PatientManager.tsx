@@ -292,7 +292,7 @@ const PatientManager = () => {
         /^[A-Za-z0-9._\-]+$/.test(storedKey.trim())
       );
 
-      if (!hasStoredValidKey && !import.meta.env.VITE_GEMINI_API_KEY) {
+      if (!hasStoredValidKey && !(import.meta.env.DEV && import.meta.env.VITE_GEMINI_API_KEY)) {
         // لا يوجد مفتاح محفوظ بالمرة — افتح مودال الإدخال
         showToast('🔑 يجب إدخال مفتاح Gemini API أولاً لتفعيل مسح البطاقة.', 'error');
         setIsKeyModalOpen(true);

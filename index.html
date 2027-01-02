@@ -56,15 +56,15 @@
               <div style="max-width:500px;background:#1e293b;padding:32px;border-radius:12px;border:1px solid #ef4444;box-shadow:0 20px 25px -5px rgba(0,0,0,0.5);">
                 <h2 style="color:#ef4444;font-size:20px;margin-bottom:12px;">تعذر تحميل واجهة البرنامج</h2>
                 <p style="color:#94a3b8;font-size:14px;margin-bottom:16px;">حدث تعارض أو تلف في الذاكرة المؤقتة للمتصفح:</p>
-                <div style="background:#0f172a;padding:12px;border-radius:6px;color:#fca5a5;font-family:monospace;font-size:12px;margin-bottom:20px;text-align:left;direction:ltr;overflow:auto;max-height:100px;">
-                  ${errMsg}
-                </div>
+                <div id="tripro-boot-error-msg" style="background:#0f172a;padding:12px;border-radius:6px;color:#fca5a5;font-family:monospace;font-size:12px;margin-bottom:20px;text-align:left;direction:ltr;overflow:auto;max-height:100px;"></div>
                 <button onclick="localStorage.clear();sessionStorage.clear();if('caches' in window){caches.keys().then(k=>Promise.all(k.map(n=>caches.delete(n))))};window.location.reload(true);" style="background:#2563eb;color:#fff;border:none;padding:10px 20px;border-radius:8px;cursor:pointer;font-weight:bold;font-size:14px;">
                   مسح الكاش وإعادة التشغيل
                 </button>
               </div>
             </div>
           `;
+          const errEl = document.getElementById('tripro-boot-error-msg');
+          if (errEl) errEl.textContent = String(errMsg);
         }
       });
     </script>

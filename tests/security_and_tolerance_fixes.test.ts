@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { secureStorage } from '../utils/securityMiddleware';
 import { BALANCE_TOLERANCE, validateEntryBalance } from '../utils/financialSafety';
 import { createJournalEntrySchema } from '../utils/validationSchemas';
+import { resolveDevFallbackGeminiKey } from '../services/geminiService';
 
 describe('🛡️ Security & Tolerance Hardening Tests (التحقق من سد الثغرات)', () => {
   it('1. secureStorage يقوم بتشفير مفتاح الذكاء الاصطناعي في الذاكرة المحلية ولا يخزنه كنص صريح', () => {
@@ -85,5 +86,10 @@ describe('🛡️ Security & Tolerance Hardening Tests (التحقق من سد �
       ]
     };
     expect(createJournalEntrySchema.safeParse(invalidEntryData).success).toBe(false);
+  });
+
+  it('5. resolveDevFallbackGeminiKey يمنع استخدام مفتاح البيئة الاحتياطي في الإنتاج (isDev = false)', () => {
+    expect(resolveDevFallbackGeminiKey(false, 'AIzaSyShouldNeverBeUsedInProd123456')).toBe('');
+    expect(resolveDevFallbackGeminiKey(true, ' "AIzaSyDevKey1234567890" ')).toBe('AIzaSyDevKey1234567890');
   });
 });
